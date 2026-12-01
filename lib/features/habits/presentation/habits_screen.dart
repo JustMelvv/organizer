@@ -175,6 +175,37 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
       }
     }
 
+    final areaFilterButton = areas.isEmpty
+        ? null
+        : AppFilterMenuButton<String?>(
+            label: selectedAreaId == null
+                ? 'Все сферы'
+                : (areaById[selectedAreaId]?.name ?? 'Сфера'),
+            dotColor: selectedAreaId != null
+                ? c.dotColor(areaById[selectedAreaId]?.colorToken)
+                : null,
+            active: selectedAreaId != null,
+            tooltip: 'Фильтр по сфере',
+            items: <({String? value, String label, Color? dotColor, bool selected})>[
+              (
+                value: null,
+                label: 'Все сферы',
+                dotColor: null,
+                selected: selectedAreaId == null,
+              ),
+              for (final area in areas)
+                (
+                  value: area.id,
+                  label: area.name,
+                  dotColor: c.dotColor(area.colorToken),
+                  selected: selectedAreaId == area.id,
+                ),
+            ],
+            onSelected: (areaId) => ref
+                .read(selectedHabitAreaFilterProvider.notifier)
+                .select(areaId),
+          );
+
     final mainColumn = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
@@ -191,11 +222,11 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
             onPressed: () => showHabitEditorDialog(context),
           ),
         ),
-        // Mode switcher, week switcher & Area filter bar
+        // Compact mode, week, grouping & area menu bar
         Container(
           padding: EdgeInsets.symmetric(
             horizontal: AppSpacing.pagePadding(isDesktop),
-            vertical: 10,
+            vertical: 8,
           ),
           decoration: BoxDecoration(
             color: c.bgCanvas,
@@ -213,7 +244,7 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
                             .setMode(m),
                       ),
                       if (mode == HabitScreenMode.tracker) ...<Widget>[
-                        const SizedBox(width: 12),
+                        const SizedBox(width: 10),
                         AppIconButton(
                           icon: Icons.chevron_left_rounded,
                           tooltip: 'Предыдущая неделя',
@@ -221,7 +252,7 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
                               .read(selectedWeekStartProvider.notifier)
                               .previousWeek(),
                         ),
-                        const SizedBox(width: 6),
+                        const SizedBox(width: 4),
                         AppButton(
                           label: isCurrentWeek ? 'Эта неделя' : weekRangeLabel,
                           size: AppButtonSize.sm,
@@ -232,7 +263,7 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
                               .read(selectedWeekStartProvider.notifier)
                               .goToCurrentWeek(),
                         ),
-                        const SizedBox(width: 6),
+                        const SizedBox(width: 4),
                         AppIconButton(
                           icon: Icons.chevron_right_rounded,
                           tooltip: 'Следующая неделя',
@@ -250,28 +281,9 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
                               .setHabitGroupBy(g),
                         ),
                       ],
-                      if (areas.isNotEmpty) ...<Widget>[
-                        const SizedBox(width: 12),
-                        _AreaFilterPill(
-                          label: 'Все сферы',
-                          selected: selectedAreaId == null,
-                          onTap: () => ref
-                              .read(selectedHabitAreaFilterProvider.notifier)
-                              .select(null),
-                        ),
-                        for (final area in areas) ...<Widget>[
-                          const SizedBox(width: 6),
-                          _AreaFilterPill(
-                            label: area.name,
-                            colorToken: area.colorToken,
-                            selected: selectedAreaId == area.id,
-                            onTap: () => ref
-                                .read(
-                                  selectedHabitAreaFilterProvider.notifier,
-                                )
-                                .select(area.id),
-                          ),
-                        ],
+                      if (areaFilterButton != null) ...<Widget>[
+                        const SizedBox(width: 8),
+                        areaFilterButton,
                       ],
                     ],
                   ),
@@ -279,32 +291,41 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
               : Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: <Widget>[
-                    _HabitModeSwitcher(
-                      current: mode,
-                      expanded: true,
-                      onSelect: (m) => ref
-                          .read(habitScreenModeProvider.notifier)
-                          .setMode(m),
+                    Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: _HabitModeSwitcher(
+                            current: mode,
+                            expanded: true,
+                            onSelect: (m) => ref
+                                .read(habitScreenModeProvider.notifier)
+                                .setMode(m),
+                          ),
+                        ),
+                        if (areaFilterButton != null) ...<Widget>[
+                          const SizedBox(width: 8),
+                          areaFilterButton,
+                        ],
+                      ],
                     ),
                     if (mode == HabitScreenMode.tracker) ...<Widget>[
                       const SizedBox(height: 8),
-                      Row(
-                        children: <Widget>[
-                          AppIconButton(
-                            icon: Icons.chevron_left_rounded,
-                            tooltip: 'Предыдущая неделя',
-                            onPressed: () => ref
-                                .read(selectedWeekStartProvider.notifier)
-                                .previousWeek(),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: AppButton(
+                      HorizontalWheelScrollView(
+                        child: Row(
+                          children: <Widget>[
+                            AppIconButton(
+                              icon: Icons.chevron_left_rounded,
+                              tooltip: 'Предыдущая неделя',
+                              onPressed: () => ref
+                                  .read(selectedWeekStartProvider.notifier)
+                                  .previousWeek(),
+                            ),
+                            const SizedBox(width: 4),
+                            AppButton(
                               label: isCurrentWeek
                                   ? 'Эта неделя'
                                   : weekRangeLabel,
                               size: AppButtonSize.sm,
-                              expanded: true,
                               variant: isCurrentWeek
                                   ? AppButtonVariant.secondary
                                   : AppButtonVariant.ghost,
@@ -312,55 +333,23 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
                                   .read(selectedWeekStartProvider.notifier)
                                   .goToCurrentWeek(),
                             ),
-                          ),
-                          const SizedBox(width: 8),
-                          AppIconButton(
-                            icon: Icons.chevron_right_rounded,
-                            tooltip: 'Следующая неделя',
-                            onPressed: isCurrentWeek
-                                ? null
-                                : () => ref
-                                    .read(selectedWeekStartProvider.notifier)
-                                    .nextWeek(),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      _HabitGroupSwitcher(
-                        groupBy: habitGroupBy,
-                        expanded: true,
-                        onSelect: (g) => ref
-                            .read(uiPrefsProvider.notifier)
-                            .setHabitGroupBy(g),
-                      ),
-                    ],
-                    if (areas.isNotEmpty) ...<Widget>[
-                      const SizedBox(height: 8),
-                      HorizontalWheelScrollView(
-                        child: Row(
-                          children: <Widget>[
-                            _AreaFilterPill(
-                              label: 'Все сферы',
-                              selected: selectedAreaId == null,
-                              onTap: () => ref
-                                  .read(
-                                    selectedHabitAreaFilterProvider.notifier,
-                                  )
-                                  .select(null),
+                            const SizedBox(width: 4),
+                            AppIconButton(
+                              icon: Icons.chevron_right_rounded,
+                              tooltip: 'Следующая неделя',
+                              onPressed: isCurrentWeek
+                                  ? null
+                                  : () => ref
+                                      .read(selectedWeekStartProvider.notifier)
+                                      .nextWeek(),
                             ),
-                            for (final area in areas) ...<Widget>[
-                              const SizedBox(width: 6),
-                              _AreaFilterPill(
-                                label: area.name,
-                                colorToken: area.colorToken,
-                                selected: selectedAreaId == area.id,
-                                onTap: () => ref
-                                    .read(
-                                      selectedHabitAreaFilterProvider.notifier,
-                                    )
-                                    .select(area.id),
-                              ),
-                            ],
+                            const SizedBox(width: 8),
+                            _HabitGroupSwitcher(
+                              groupBy: habitGroupBy,
+                              onSelect: (g) => ref
+                                  .read(uiPrefsProvider.notifier)
+                                  .setHabitGroupBy(g),
+                            ),
                           ],
                         ),
                       ),
@@ -836,12 +825,10 @@ class _TrackerSectionHeader extends StatelessWidget {
 class _HabitGroupSwitcher extends StatelessWidget {
   final String groupBy;
   final ValueChanged<String> onSelect;
-  final bool expanded;
 
   const _HabitGroupSwitcher({
     required this.groupBy,
     required this.onSelect,
-    this.expanded = false,
   });
 
   @override
@@ -852,7 +839,6 @@ class _HabitGroupSwitcher extends StatelessWidget {
         (value: 'area', label: 'По сферам'),
       ],
       selected: groupBy,
-      expanded: expanded,
       onChanged: onSelect,
     );
   }
@@ -941,30 +927,6 @@ class _MatrixWeekHeaderRow extends StatelessWidget {
           ),
         ],
       ),
-    );
-  }
-}
-
-class _AreaFilterPill extends StatelessWidget {
-  final String label;
-  final String? colorToken;
-  final bool selected;
-  final VoidCallback onTap;
-
-  const _AreaFilterPill({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-    this.colorToken,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return AppChoiceChip(
-      label: label,
-      dotToken: colorToken,
-      selected: selected,
-      onTap: onTap,
     );
   }
 }

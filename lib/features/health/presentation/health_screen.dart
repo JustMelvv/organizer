@@ -116,7 +116,22 @@ class _HealthScreenState extends ConsumerState<HealthScreen> {
             ScreenHeader(
               title: 'Здоровье и состояние',
               subtitle: isCompact ? null : subtitle,
-              trailing: modeSwitcher,
+            ),
+            Container(
+              padding: EdgeInsets.symmetric(
+                horizontal: AppSpacing.pagePadding(isDesktop),
+                vertical: 8,
+              ),
+              decoration: BoxDecoration(
+                color: c.bgCanvas,
+                border: Border(
+                  bottom: BorderSide(color: c.borderSubtle, width: 1),
+                ),
+              ),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: modeSwitcher,
+              ),
             ),
             if (mode == HealthScreenMode.correlations)
               const Expanded(child: HealthCorrelationsView())
@@ -213,8 +228,8 @@ class _HealthScreenState extends ConsumerState<HealthScreen> {
                     ],
                     // Sleep card
                     AppSurface(
-                      level: AppSurfaceLevel.surface2,
-                      padding: const EdgeInsets.all(14),
+                      level: AppSurfaceLevel.surface1,
+                      padding: const EdgeInsets.all(AppSpacing.lg),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: <Widget>[
@@ -364,8 +379,8 @@ class _HealthScreenState extends ConsumerState<HealthScreen> {
                             SizedBox(
                               width: w,
                               child: AppSurface(
-                                level: AppSurfaceLevel.surface2,
-                                padding: const EdgeInsets.all(14),
+                                level: AppSurfaceLevel.surface1,
+                                padding: const EdgeInsets.all(AppSpacing.lg),
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: <Widget>[
@@ -392,8 +407,8 @@ class _HealthScreenState extends ConsumerState<HealthScreen> {
                             SizedBox(
                               width: w,
                               child: AppSurface(
-                                level: AppSurfaceLevel.surface2,
-                                padding: const EdgeInsets.all(14),
+                                level: AppSurfaceLevel.surface1,
+                                padding: const EdgeInsets.all(AppSpacing.lg),
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: <Widget>[
@@ -436,8 +451,8 @@ class _HealthScreenState extends ConsumerState<HealthScreen> {
                             SizedBox(
                               width: w,
                               child: AppSurface(
-                                level: AppSurfaceLevel.surface2,
-                                padding: const EdgeInsets.all(14),
+                                level: AppSurfaceLevel.surface1,
+                                padding: const EdgeInsets.all(AppSpacing.lg),
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: <Widget>[
@@ -589,8 +604,8 @@ class _HealthScreenState extends ConsumerState<HealthScreen> {
                             SizedBox(
                               width: w,
                               child: AppSurface(
-                                level: AppSurfaceLevel.surface2,
-                                padding: const EdgeInsets.all(14),
+                                level: AppSurfaceLevel.surface1,
+                                padding: const EdgeInsets.all(AppSpacing.lg),
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: <Widget>[
@@ -691,8 +706,8 @@ class _HealthScreenState extends ConsumerState<HealthScreen> {
                     const SizedBox(height: 12),
                     // Daily note card -> opens full-screen Markdown editor
                     AppSurface(
-                      level: AppSurfaceLevel.surface2,
-                      padding: const EdgeInsets.all(14),
+                      level: AppSurfaceLevel.surface1,
+                      padding: const EdgeInsets.all(AppSpacing.lg),
                       onTap: () => openDailyNoteEditor(context, selectedDate),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,

@@ -306,7 +306,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: <Widget>[
-                        _SettingsHeading('СИНХРОНИЗАЦИЯ WEBDAV'),
+                        _SettingsHeading('Синхронизация WebDAV'),
                         const SizedBox(height: 10),
                         AppSurface(
                           level: AppSurfaceLevel.surface1,
@@ -558,7 +558,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           ),
                         ),
                         const SizedBox(height: AppSpacing.xl),
-                        _SettingsHeading('РЕЗЕРВНОЕ КОПИРОВАНИЕ И ЭКСПОРТ'),
+                        _SettingsHeading('Резервное копирование и экспорт'),
                         const SizedBox(height: 10),
                         AppSurface(
                           level: AppSurfaceLevel.surface1,
@@ -603,7 +603,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           ),
                         ),
                         const SizedBox(height: AppSpacing.xl),
-                        _SettingsHeading('ПРАВИЛА ЗАДАЧ И ПРИВЫЧЕК'),
+                        _SettingsHeading('Правила задач и привычек'),
                         const SizedBox(height: 10),
                         AppSurface(
                           level: AppSurfaceLevel.surface1,
@@ -865,7 +865,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           ),
                         ),
                         const SizedBox(height: AppSpacing.xl),
-                        _SettingsHeading('ОФОРМЛЕНИЕ'),
+                        _SettingsHeading('Оформление'),
                         const SizedBox(height: 10),
                         AppSurface(
                           level: AppSurfaceLevel.surface1,
@@ -951,7 +951,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         ),
                         if (PlatformInfo.isWindows) ...<Widget>[
                           const SizedBox(height: AppSpacing.xl),
-                          const _SettingsHeading('ИНТЕГРАЦИЯ WINDOWS'),
+                          const _SettingsHeading('Интеграция Windows'),
                           const SizedBox(height: 10),
                           AppSurface(
                             level: AppSurfaceLevel.surface1,
@@ -1030,7 +1030,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         ],
                         if (PlatformInfo.isAndroid) ...<Widget>[
                           const SizedBox(height: 24),
-                          const _SettingsHeading('MI BAND И HEALTH CONNECT'),
+                          const _SettingsHeading('Mi Band и Health Connect'),
                           const SizedBox(height: 10),
                           AppSurface(
                             level: AppSurfaceLevel.surface1,
@@ -1279,7 +1279,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           ),
                         ),
                         const SizedBox(height: 24),
-                        const _SettingsHeading('СБРОС ДАННЫХ'),
+                        const _SettingsHeading('Сброс данных'),
                         const SizedBox(height: 10),
                         AppSurface(
                           level: AppSurfaceLevel.surface1,
@@ -1441,7 +1441,6 @@ class _SettingsHeading extends StatelessWidget {
     return Text(
       text,
       style: AppTypography.meta(c).copyWith(
-        letterSpacing: 0.6,
         color: c.textMuted,
       ),
     );

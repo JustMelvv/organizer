@@ -157,7 +157,7 @@ class DesktopSidebar extends ConsumerWidget {
                       'СФЕРЫ И ПРОЕКТЫ',
                       style: AppTypography.meta(c).copyWith(
                         fontSize: 11,
-                        letterSpacing: 0.6,
+                        letterSpacing: 0.2,
                         color: c.textMuted,
                       ),
                     ),

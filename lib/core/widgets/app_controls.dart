@@ -469,3 +469,116 @@ class AppMetricCard extends StatelessWidget {
     );
   }
 }
+
+/// Compact dropdown filter trigger that collapses multi-chip filter bars into
+/// a single quiet control while keeping 1-click selection.
+class AppFilterMenuButton<T> extends StatelessWidget {
+  final String label;
+  final Color? dotColor;
+  final bool active;
+  final List<({T value, String label, Color? dotColor, bool selected})> items;
+  final ValueChanged<T> onSelected;
+  final String? tooltip;
+
+  const AppFilterMenuButton({
+    super.key,
+    required this.label,
+    required this.items,
+    required this.onSelected,
+    this.dotColor,
+    this.active = false,
+    this.tooltip,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final isMobile =
+        MediaQuery.sizeOf(context).width < AppSpacing.desktopBreakpoint;
+    final height =
+        isMobile ? AppSpacing.controlHeightSmMobile : AppSpacing.controlHeightSm;
+
+    return Semantics(
+      button: true,
+      label: tooltip ?? label,
+      child: PopupMenuButton<int>(
+        tooltip: tooltip ?? label,
+        color: c.bgSurface2,
+        onSelected: (index) {
+          if (index >= 0 && index < items.length) {
+            onSelected(items[index].value);
+          }
+        },
+        itemBuilder: (_) => <PopupMenuEntry<int>>[
+          for (var i = 0; i < items.length; i++)
+            PopupMenuItem<int>(
+              value: i,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  if (items[i].dotColor != null) ...<Widget>[
+                    ColorDot(color: items[i].dotColor!, size: 7),
+                    const SizedBox(width: 8),
+                  ],
+                  Flexible(
+                    child: Text(
+                      items[i].label,
+                      style: AppTypography.bodyDesktop(c).copyWith(
+                        fontWeight: items[i].selected
+                            ? FontWeight.w600
+                            : FontWeight.w400,
+                      ),
+                    ),
+                  ),
+                  if (items[i].selected) ...<Widget>[
+                    const SizedBox(width: 10),
+                    Icon(
+                      Icons.check_rounded,
+                      size: 16,
+                      color: c.accentPrimary,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+        ],
+        child: Container(
+          height: height,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          decoration: BoxDecoration(
+            color: active ? c.bgSurface2 : c.bgSurface1,
+            borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
+            border: Border.all(
+              color: active ? c.borderStrong : c.borderSubtle,
+              width: 1,
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              if (dotColor != null) ...<Widget>[
+                ColorDot(color: dotColor!, size: 6),
+                const SizedBox(width: 6),
+              ],
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppTypography.meta(c).copyWith(
+                  fontSize: 12,
+                  color: active ? c.textPrimary : c.textSecondary,
+                ),
+              ),
+              const SizedBox(width: 4),
+              Icon(
+                Icons.keyboard_arrow_down_rounded,
+                size: 16,
+                color: c.textSecondary,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

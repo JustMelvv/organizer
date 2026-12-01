@@ -81,93 +81,113 @@ class GoalsScreen extends ConsumerWidget {
           subtitle: isCompact
               ? null
               : 'Активных: $activeCount · Достигнуто: $achievedCount',
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              modeSwitcher,
-              if (mode == GoalScreenMode.goals) ...<Widget>[
-                const SizedBox(width: 8),
-                AppButton(
+          trailing: mode == GoalScreenMode.goals
+              ? AppButton(
                   label: isCompact ? 'Цель' : 'Новая цель',
                   icon: Icons.add_rounded,
                   variant: AppButtonVariant.primary,
-                  size: isCompact ? AppButtonSize.sm : AppButtonSize.md,
+                  size: AppButtonSize.sm,
                   onPressed: () => showGoalEditorDialog(context),
-                ),
-              ],
-            ],
-          ),
+                )
+              : null,
         ),
-        if (mode == GoalScreenMode.goals) ...<Widget>[
-          // Filter strip
-          Container(
-            padding: EdgeInsets.symmetric(
-              horizontal: AppSpacing.pagePadding(isDesktop),
-              vertical: 10,
+        // Single compact toolbar for mode & dropdown filters
+        Container(
+          padding: EdgeInsets.symmetric(
+            horizontal: AppSpacing.pagePadding(isDesktop),
+            vertical: 8,
+          ),
+          decoration: BoxDecoration(
+            color: c.bgCanvas,
+            border: Border(
+              bottom: BorderSide(color: c.borderSubtle, width: 1),
             ),
-            decoration: BoxDecoration(
-              color: c.bgCanvas,
-              border: Border(
-                bottom: BorderSide(color: c.borderSubtle, width: 1),
-              ),
-            ),
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: <Widget>[
-                  _FilterPill(
-                    label: 'Все сроки',
-                    selected: selectedHorizon == null,
-                    onTap: () => ref
-                        .read(selectedGoalHorizonFilterProvider.notifier)
-                        .select(null),
-                  ),
-                  const SizedBox(width: 6),
-                  for (final h in GoalHorizon.values) ...<Widget>[
-                    _FilterPill(
-                      label: h.label,
-                      selected: selectedHorizon == h,
-                      onTap: () => ref
-                          .read(selectedGoalHorizonFilterProvider.notifier)
-                          .select(selectedHorizon == h ? null : h),
-                    ),
-                    const SizedBox(width: 6),
-                  ],
-                  if (areas.isNotEmpty) ...<Widget>[
-                    Container(
-                      width: 1,
-                      height: 18,
-                      color: c.borderSubtle,
-                      margin: const EdgeInsets.symmetric(horizontal: 6),
-                    ),
-                    for (final a in areas) ...<Widget>[
-                      _FilterPill(
-                        label: a.name,
-                        dotColor: c.dotColor(a.colorToken),
-                        selected: selectedAreaId == a.id,
-                        onTap: () => ref
-                            .read(selectedGoalAreaFilterProvider.notifier)
-                            .select(selectedAreaId == a.id ? null : a.id),
+          ),
+          child: HorizontalWheelScrollView(
+            child: Row(
+              children: <Widget>[
+                modeSwitcher,
+                if (mode == GoalScreenMode.goals) ...<Widget>[
+                  const SizedBox(width: 8),
+                  AppFilterMenuButton<GoalHorizon?>(
+                    label: selectedHorizon == null
+                        ? 'Все сроки'
+                        : selectedHorizon.label,
+                    active: selectedHorizon != null,
+                    tooltip: 'Срок цели',
+                    items: <({
+                      GoalHorizon? value,
+                      String label,
+                      Color? dotColor,
+                      bool selected
+                    })>[
+                      (
+                        value: null,
+                        label: 'Все сроки',
+                        dotColor: null,
+                        selected: selectedHorizon == null,
                       ),
-                      const SizedBox(width: 6),
+                      for (final h in GoalHorizon.values)
+                        (
+                          value: h,
+                          label: h.label,
+                          dotColor: null,
+                          selected: selectedHorizon == h,
+                        ),
                     ],
-                  ],
-                  Container(
-                    width: 1,
-                    height: 18,
-                    color: c.borderSubtle,
-                    margin: const EdgeInsets.symmetric(horizontal: 6),
+                    onSelected: (h) => ref
+                        .read(selectedGoalHorizonFilterProvider.notifier)
+                        .select(h),
                   ),
-                  _FilterPill(
-                    label: showClosed ? 'Скрыть закрытые' : 'Показать закрытые',
+                  if (areas.isNotEmpty) ...<Widget>[
+                    const SizedBox(width: 6),
+                    AppFilterMenuButton<String?>(
+                      label: selectedAreaId == null
+                          ? 'Все сферы'
+                          : (areaById[selectedAreaId]?.name ?? 'Сфера'),
+                      dotColor: selectedAreaId != null
+                          ? c.dotColor(areaById[selectedAreaId]?.colorToken)
+                          : null,
+                      active: selectedAreaId != null,
+                      tooltip: 'Сфера',
+                      items: <({
+                        String? value,
+                        String label,
+                        Color? dotColor,
+                        bool selected
+                      })>[
+                        (
+                          value: null,
+                          label: 'Все сферы',
+                          dotColor: null,
+                          selected: selectedAreaId == null,
+                        ),
+                        for (final a in areas)
+                          (
+                            value: a.id,
+                            label: a.name,
+                            dotColor: c.dotColor(a.colorToken),
+                            selected: selectedAreaId == a.id,
+                          ),
+                      ],
+                      onSelected: (id) => ref
+                          .read(selectedGoalAreaFilterProvider.notifier)
+                          .select(id),
+                    ),
+                  ],
+                  const SizedBox(width: 6),
+                  AppChoiceChip(
+                    label: showClosed ? 'Закрытые: вкл' : 'Закрытые',
                     selected: showClosed,
                     onTap: () =>
                         ref.read(showClosedGoalsProvider.notifier).toggle(),
                   ),
                 ],
-              ),
+              ],
             ),
           ),
+        ),
+        if (mode == GoalScreenMode.goals) ...<Widget>[
           Expanded(
             child: filteredGoals.isEmpty
                 ? EmptyState(
@@ -400,30 +420,6 @@ class _GoalCard extends StatelessWidget {
           ),
         ],
       ),
-    );
-  }
-}
-
-class _FilterPill extends StatelessWidget {
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-  final Color? dotColor;
-
-  const _FilterPill({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-    this.dotColor,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return AppChoiceChip(
-      label: label,
-      dotColor: dotColor,
-      selected: selected,
-      onTap: onTap,
     );
   }
 }

@@ -131,8 +131,8 @@ try {
             if ($LASTEXITCODE -ne 0) { throw "git commit failed" }
         }
 
-        git rev-parse --verify "refs/tags/$tag" 2>$null | Out-Null
-        if ($LASTEXITCODE -ne 0) {
+        $existingTag = git tag -l $tag
+        if ([string]::IsNullOrWhiteSpace($existingTag)) {
             git tag -a $tag -m "Organizer $tag"
             if ($LASTEXITCODE -ne 0) { throw "git tag failed" }
         }

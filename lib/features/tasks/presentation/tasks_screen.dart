@@ -313,293 +313,394 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
       await repo.deleteProject(projectId);
     }
 
+    final scopeMenuItems =
+        <({TaskListScope value, String label, Color? dotColor, bool selected})>[
+      for (final key in orderedScopeKeys)
+        if (key == 'inbox')
+          (
+            value: const TaskListScope.inbox(),
+            label: inboxCount > 0 ? 'Входящие ($inboxCount)' : 'Входящие',
+            dotColor: null,
+            selected: scope == const TaskListScope.inbox(),
+          )
+        else if (key == 'upcoming')
+          (
+            value: const TaskListScope.upcoming(),
+            label: 'Предстоящие',
+            dotColor: null,
+            selected: scope == const TaskListScope.upcoming(),
+          )
+        else if (key == 'all')
+          (
+            value: const TaskListScope.all(),
+            label: 'Все',
+            dotColor: null,
+            selected: scope == const TaskListScope.all(),
+          )
+        else if (key.startsWith('area:') &&
+            areaById.containsKey(key.substring(5)))
+          (
+            value: TaskListScope.area(key.substring(5)),
+            label: areaById[key.substring(5)]!.name,
+            dotColor: c.dotColor(areaById[key.substring(5)]!.colorToken),
+            selected: scope == TaskListScope.area(key.substring(5)),
+          )
+        else if (key.startsWith('project:') &&
+            projectById.containsKey(key.substring(8)))
+          (
+            value: TaskListScope.project(key.substring(8)),
+            label: projectById[key.substring(8)]!.name,
+            dotColor: c.dotColor(projectById[key.substring(8)]!.colorToken),
+            selected: scope == TaskListScope.project(key.substring(8)),
+          ),
+    ];
+
     final listContent = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         ScreenHeader(
           title: scopeTitle,
           subtitle: 'Задач: ${scopedTasks.length}',
-          trailing: isDesktop
-              ? Wrap(
-                  spacing: 8,
-                  children: <Widget>[
-                    if (scope.kind == TaskScopeKind.project &&
-                        scope.targetId != null)
-                      AppButton(
-                        label: '+ Секция',
-                        size: AppButtonSize.sm,
-                        onPressed: createSectionPrompt,
-                      ),
-                    AppButton(
-                      label: '+ Проект',
-                      size: AppButtonSize.sm,
-                      onPressed: createProjectPrompt,
-                    ),
-                    AppButton(
-                      label: '+ Сфера',
-                      size: AppButtonSize.sm,
-                      onPressed: createAreaPrompt,
-                    ),
-                    if (scope.kind == TaskScopeKind.area &&
-                        scope.targetId != null) ...<Widget>[
-                      AppButton(
-                        label: 'Изменить сферу',
-                        size: AppButtonSize.sm,
-                        onPressed: editAreaPrompt,
-                      ),
-                      AppButton(
-                        label: 'Удалить сферу',
-                        variant: AppButtonVariant.danger,
-                        size: AppButtonSize.sm,
-                        onPressed: deleteAreaPrompt,
-                      ),
-                    ],
-                    if (scope.kind == TaskScopeKind.project &&
-                        scope.targetId != null) ...<Widget>[
-                      AppButton(
-                        label: 'Изменить проект',
-                        size: AppButtonSize.sm,
-                        onPressed: editProjectPrompt,
-                      ),
-                      AppButton(
-                        label: 'Удалить проект',
-                        variant: AppButtonVariant.danger,
-                        size: AppButtonSize.sm,
-                        onPressed: deleteProjectPrompt,
-                      ),
-                    ],
-                  ],
-                )
-              : PopupMenuButton<String>(
-                  color: c.bgSurface2,
-                  tooltip: 'Действия раздела',
-                  onSelected: (action) {
-                    switch (action) {
-                      case 'add_section':
-                        createSectionPrompt();
-                      case 'add_project':
-                        createProjectPrompt();
-                      case 'add_area':
-                        createAreaPrompt();
-                      case 'edit_area':
-                        editAreaPrompt();
-                      case 'edit_project':
-                        editProjectPrompt();
-                      case 'delete_area':
-                        deleteAreaPrompt();
-                      case 'delete_project':
-                        deleteProjectPrompt();
-                    }
-                  },
-                  itemBuilder: (_) => <PopupMenuEntry<String>>[
-                    if (scope.kind == TaskScopeKind.project &&
-                        scope.targetId != null)
-                      PopupMenuItem<String>(
-                        value: 'add_section',
-                        child: Text(
-                          '+ Новая секция',
-                          style: AppTypography.bodyDesktop(c),
-                        ),
-                      ),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              if (isDesktop) ...<Widget>[
+                if (scope.kind == TaskScopeKind.project &&
+                    scope.targetId != null)
+                  AppButton(
+                    label: 'Секция',
+                    icon: Icons.add_rounded,
+                    size: AppButtonSize.sm,
+                    onPressed: createSectionPrompt,
+                  )
+                else
+                  AppButton(
+                    label: 'Проект',
+                    icon: Icons.add_rounded,
+                    size: AppButtonSize.sm,
+                    onPressed: createProjectPrompt,
+                  ),
+                const SizedBox(width: 6),
+              ],
+              PopupMenuButton<String>(
+                color: c.bgSurface2,
+                tooltip: 'Действия раздела',
+                onSelected: (action) {
+                  switch (action) {
+                    case 'add_section':
+                      createSectionPrompt();
+                    case 'add_project':
+                      createProjectPrompt();
+                    case 'add_area':
+                      createAreaPrompt();
+                    case 'edit_area':
+                      editAreaPrompt();
+                    case 'edit_project':
+                      editProjectPrompt();
+                    case 'delete_area':
+                      deleteAreaPrompt();
+                    case 'delete_project':
+                      deleteProjectPrompt();
+                  }
+                },
+                itemBuilder: (_) => <PopupMenuEntry<String>>[
+                  if (scope.kind == TaskScopeKind.project &&
+                      scope.targetId != null)
                     PopupMenuItem<String>(
-                      value: 'add_project',
+                      value: 'add_section',
                       child: Text(
-                        '+ Новый проект',
+                        'Новая секция',
+                        style: AppTypography.bodyDesktop(c),
+                      ),
+                    ),
+                  PopupMenuItem<String>(
+                    value: 'add_project',
+                    child: Text(
+                      'Новый проект',
+                      style: AppTypography.bodyDesktop(c),
+                    ),
+                  ),
+                  PopupMenuItem<String>(
+                    value: 'add_area',
+                    child: Text(
+                      'Новая сфера',
+                      style: AppTypography.bodyDesktop(c),
+                    ),
+                  ),
+                  if (scope.kind == TaskScopeKind.area &&
+                      scope.targetId != null) ...<PopupMenuEntry<String>>[
+                    const PopupMenuDivider(),
+                    PopupMenuItem<String>(
+                      value: 'edit_area',
+                      child: Text(
+                        'Изменить сферу',
                         style: AppTypography.bodyDesktop(c),
                       ),
                     ),
                     PopupMenuItem<String>(
-                      value: 'add_area',
+                      value: 'delete_area',
                       child: Text(
-                        '+ Новая сфера',
+                        'Удалить сферу',
+                        style: AppTypography.bodyDesktop(c)
+                            .copyWith(color: c.semanticDanger),
+                      ),
+                    ),
+                  ],
+                  if (scope.kind == TaskScopeKind.project &&
+                      scope.targetId != null) ...<PopupMenuEntry<String>>[
+                    const PopupMenuDivider(),
+                    PopupMenuItem<String>(
+                      value: 'edit_project',
+                      child: Text(
+                        'Изменить проект',
                         style: AppTypography.bodyDesktop(c),
                       ),
                     ),
-                    if (scope.kind == TaskScopeKind.area &&
-                        scope.targetId != null) ...<PopupMenuEntry<String>>[
-                      const PopupMenuDivider(),
-                      PopupMenuItem<String>(
-                        value: 'edit_area',
-                        child: Text(
-                          'Изменить сферу',
-                          style: AppTypography.bodyDesktop(c),
-                        ),
+                    PopupMenuItem<String>(
+                      value: 'delete_project',
+                      child: Text(
+                        'Удалить проект',
+                        style: AppTypography.bodyDesktop(c)
+                            .copyWith(color: c.semanticDanger),
                       ),
-                      PopupMenuItem<String>(
-                        value: 'delete_area',
-                        child: Text(
-                          'Удалить сферу',
-                          style: AppTypography.bodyDesktop(c)
-                              .copyWith(color: c.semanticDanger),
-                        ),
-                      ),
-                    ],
-                    if (scope.kind == TaskScopeKind.project &&
-                        scope.targetId != null) ...<PopupMenuEntry<String>>[
-                      const PopupMenuDivider(),
-                      PopupMenuItem<String>(
-                        value: 'edit_project',
-                        child: Text(
-                          'Изменить проект',
-                          style: AppTypography.bodyDesktop(c),
-                        ),
-                      ),
-                      PopupMenuItem<String>(
-                        value: 'delete_project',
-                        child: Text(
-                          'Удалить проект',
-                          style: AppTypography.bodyDesktop(c)
-                              .copyWith(color: c.semanticDanger),
-                        ),
-                      ),
-                    ],
+                    ),
                   ],
-                  child: Semantics(
-                    button: true,
-                    label: 'Действия раздела',
-                    child: Container(
-                      width: AppSpacing.touchTargetMobile,
-                      height: AppSpacing.touchTargetMobile,
-                      decoration: BoxDecoration(
-                        color: c.bgSurface2,
-                        borderRadius: BorderRadius.circular(
-                          AppSpacing.radiusControl,
-                        ),
-                        border: Border.all(color: c.borderSubtle, width: 1),
-                      ),
-                      child: Icon(
-                        Icons.more_horiz_rounded,
-                        size: 20,
-                        color: c.textSecondary,
-                      ),
+                ],
+                child: Semantics(
+                  button: true,
+                  label: 'Действия раздела',
+                  child: Container(
+                    width: isDesktop
+                        ? AppSpacing.controlHeightSm
+                        : AppSpacing.touchTargetMobile,
+                    height: isDesktop
+                        ? AppSpacing.controlHeightSm
+                        : AppSpacing.touchTargetMobile,
+                    decoration: BoxDecoration(
+                      color: c.bgSurface1,
+                      borderRadius:
+                          BorderRadius.circular(AppSpacing.radiusControl),
+                      border: Border.all(color: c.borderSubtle, width: 1),
+                    ),
+                    child: Icon(
+                      Icons.more_horiz_rounded,
+                      size: 18,
+                      color: c.textSecondary,
                     ),
                   ),
                 ),
+              ),
+            ],
+          ),
         ),
-        // View mode switcher + Scope switcher bar
+        // Single compact view + filter toolbar
         Container(
           padding: EdgeInsets.symmetric(
             horizontal: AppSpacing.pagePadding(isDesktop),
-            vertical: 10,
+            vertical: 8,
           ),
           decoration: BoxDecoration(
             color: c.bgCanvas,
             border: Border(bottom: BorderSide(color: c.borderSubtle, width: 1)),
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              HorizontalWheelScrollView(
-                child: Row(
-                  children: <Widget>[
-                    _ViewModeBar(
-                      modes: orderedModes,
-                      current: viewMode,
-                      onSelect: (mode) => ref
-                          .read(taskViewModeProvider.notifier)
-                          .setMode(mode),
-                      onReorder: (dragged, target) => ref
-                          .read(uiPrefsProvider.notifier)
-                          .reorderViewModes(dragged, target),
-                    ),
-                    if ((viewMode == TaskViewMode.list &&
-                            !projectUseStatusSections) ||
-                        viewMode == TaskViewMode.timeline) ...<Widget>[
-                      const SizedBox(width: 12),
-                      _ScopePill(
-                        label: showCompleted
-                            ? 'Скрыть готовые'
-                            : 'Показать готовые',
-                        selected: showCompleted,
-                        onTap: () => ref
+          child: HorizontalWheelScrollView(
+            child: Row(
+              children: <Widget>[
+                _ViewModeBar(
+                  modes: orderedModes,
+                  current: viewMode,
+                  onSelect: (mode) =>
+                      ref.read(taskViewModeProvider.notifier).setMode(mode),
+                  onReorder: (dragged, target) => ref
+                      .read(uiPrefsProvider.notifier)
+                      .reorderViewModes(dragged, target),
+                ),
+                if (viewMode != TaskViewMode.table) ...<Widget>[
+                  const SizedBox(width: 8),
+                  AppFilterMenuButton<TaskListScope>(
+                    label: scopeTitle,
+                    dotColor: scope.kind == TaskScopeKind.area
+                        ? c.dotColor(areaById[scope.targetId]?.colorToken)
+                        : (scope.kind == TaskScopeKind.project
+                            ? c.dotColor(projectById[scope.targetId]?.colorToken)
+                            : null),
+                    active: scope != const TaskListScope.inbox(),
+                    items: scopeMenuItems,
+                    tooltip: 'Выбрать раздел',
+                    onSelected: (nextScope) => ref
+                        .read(taskListScopeProvider.notifier)
+                        .setScope(nextScope),
+                  ),
+                ],
+                if (viewMode == TaskViewMode.list ||
+                    viewMode == TaskViewMode.timeline ||
+                    (activeProject != null &&
+                        viewMode == TaskViewMode.kanban)) ...<Widget>[
+                  const SizedBox(width: 6),
+                  PopupMenuButton<String>(
+                    color: c.bgSurface2,
+                    tooltip: 'Параметры отображения',
+                    onSelected: (value) {
+                      if (value == 'toggle_completed') {
+                        ref
                             .read(uiPrefsProvider.notifier)
-                            .setShowCompletedTasks(!showCompleted),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-              if (viewMode != TaskViewMode.table) ...<Widget>[
-                const SizedBox(height: 8),
-                HorizontalWheelScrollView(
-                  child: Row(
-                    children: <Widget>[
-                      for (int idx = 0;
-                          idx < orderedScopeKeys.length;
-                          idx++) ...<Widget>[
-                        if (idx > 0) const SizedBox(width: 6),
-                        _buildGlobalScopePill(
-                          key: orderedScopeKeys[idx],
-                          allKeys: orderedScopeKeys,
-                          activeScope: scope,
-                          inboxCount: inboxCount,
-                          areaById: areaById,
-                          projectById: projectById,
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              ],
-              if (activeProject != null &&
-                  (viewMode == TaskViewMode.list ||
-                      viewMode == TaskViewMode.kanban)) ...<Widget>[
-                const SizedBox(height: 8),
-                HorizontalWheelScrollView(
-                  child: Row(
-                    children: <Widget>[
-                      if (viewMode == TaskViewMode.list) ...<Widget>[
-                        _ScopePill(
-                          label: 'Секции по статусам',
-                          selected: projectUseStatusSections,
-                          onTap: () => repo.updateProject(
-                            activeProject.id,
-                            useStatusSections: !projectUseStatusSections,
+                            .setShowCompletedTasks(!showCompleted);
+                      } else if (value == 'toggle_status_sections' &&
+                          activeProject != null) {
+                        repo.updateProject(
+                          activeProject.id,
+                          useStatusSections: !projectUseStatusSections,
+                        );
+                      } else if (value.startsWith('status:') &&
+                          activeProject != null &&
+                          projectVisibleStatuses != null) {
+                        final statusVal = value.substring(7);
+                        final st = TaskStatus.fromValue(statusVal);
+                        final next =
+                            Set<TaskStatus>.from(projectVisibleStatuses);
+                        if (next.contains(st)) {
+                          if (next.length <= 1) return;
+                          next.remove(st);
+                        } else {
+                          next.add(st);
+                        }
+                        repo.updateProject(
+                          activeProject.id,
+                          visibleStatusesJson:
+                              ProjectStatusConfigHelper.encodeVisibleStatuses(
+                            next,
                           ),
-                        ),
-                        const SizedBox(width: 8),
-                      ],
+                          updateVisibleStatuses: true,
+                        );
+                      }
+                    },
+                    itemBuilder: (_) => <PopupMenuEntry<String>>[
                       if ((viewMode == TaskViewMode.list &&
-                              projectUseStatusSections) ||
-                          viewMode == TaskViewMode.kanban) ...<Widget>[
-                        Text(
-                          'Статусы:',
-                          style: AppTypography.meta(c).copyWith(
-                            color: c.textMuted,
+                              !projectUseStatusSections) ||
+                          viewMode == TaskViewMode.timeline)
+                        PopupMenuItem<String>(
+                          value: 'toggle_completed',
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              Icon(
+                                showCompleted
+                                    ? Icons.check_box_rounded
+                                    : Icons.check_box_outline_blank_rounded,
+                                size: 16,
+                                color: showCompleted
+                                    ? c.accentPrimary
+                                    : c.textSecondary,
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                'Показывать готовые',
+                                style: AppTypography.bodyDesktop(c),
+                              ),
+                            ],
                           ),
                         ),
-                        const SizedBox(width: 6),
-                        for (final st in TaskStatus.values) ...<Widget>[
-                          _StatusFilterPill(
-                            status: st,
-                            selected: projectVisibleStatuses!.contains(st),
-                            onTap: () {
-                              final next = Set<TaskStatus>.from(
-                                projectVisibleStatuses,
-                              );
-                              if (next.contains(st)) {
-                                if (next.length <= 1) return;
-                                next.remove(st);
-                              } else {
-                                next.add(st);
-                              }
-                              repo.updateProject(
-                                activeProject.id,
-                                visibleStatusesJson:
-                                    ProjectStatusConfigHelper
-                                        .encodeVisibleStatuses(next),
-                                updateVisibleStatuses: true,
-                              );
-                            },
+                      if (activeProject != null &&
+                          viewMode == TaskViewMode.list)
+                        PopupMenuItem<String>(
+                          value: 'toggle_status_sections',
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              Icon(
+                                projectUseStatusSections
+                                    ? Icons.check_box_rounded
+                                    : Icons.check_box_outline_blank_rounded,
+                                size: 16,
+                                color: projectUseStatusSections
+                                    ? c.accentPrimary
+                                    : c.textSecondary,
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                'Секции по статусам',
+                                style: AppTypography.bodyDesktop(c),
+                              ),
+                            ],
                           ),
-                          const SizedBox(width: 5),
-                        ],
+                        ),
+                      if (activeProject != null &&
+                          ((viewMode == TaskViewMode.list &&
+                                  projectUseStatusSections) ||
+                              viewMode == TaskViewMode.kanban)) ...<PopupMenuEntry<String>>[
+                        const PopupMenuDivider(),
+                        for (final st in TaskStatus.values)
+                          PopupMenuItem<String>(
+                            value: 'status:${st.value}',
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                Icon(
+                                  projectVisibleStatuses!.contains(st)
+                                      ? Icons.check_box_rounded
+                                      : Icons.check_box_outline_blank_rounded,
+                                  size: 16,
+                                  color: projectVisibleStatuses.contains(st)
+                                      ? c.accentPrimary
+                                      : c.textSecondary,
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  st.label,
+                                  style: AppTypography.bodyDesktop(c),
+                                ),
+                              ],
+                            ),
+                          ),
                       ],
                     ],
+                    child: Semantics(
+                      button: true,
+                      label: 'Параметры отображения',
+                      child: Container(
+                        height: isDesktop
+                            ? AppSpacing.controlHeightSm
+                            : AppSpacing.controlHeightSmMobile,
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        decoration: BoxDecoration(
+                          color: showCompleted ? c.bgSurface2 : c.bgSurface1,
+                          borderRadius:
+                              BorderRadius.circular(AppSpacing.radiusControl),
+                          border: Border.all(
+                            color: showCompleted
+                                ? c.borderStrong
+                                : c.borderSubtle,
+                            width: 1,
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            Icon(
+                              Icons.tune_rounded,
+                              size: 15,
+                              color: showCompleted
+                                  ? c.textPrimary
+                                  : c.textSecondary,
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              'Фильтры',
+                              style: AppTypography.meta(c).copyWith(
+                                fontSize: 12,
+                                color: showCompleted
+                                    ? c.textPrimary
+                                    : c.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
                   ),
-                ),
+                ],
               ],
-            ],
+            ),
           ),
         ),
         Expanded(
@@ -1145,86 +1246,6 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
       TaskScopeKind.project => projects[scope.targetId]?.name ?? 'Проект',
     };
   }
-
-  Widget _buildGlobalScopePill({
-    required String key,
-    required List<String> allKeys,
-    required TaskListScope activeScope,
-    required int inboxCount,
-    required Map<String, Area> areaById,
-    required Map<String, Project> projectById,
-  }) {
-    late final String label;
-    late final TaskListScope targetScope;
-    String? colorToken;
-    int? badgeCount;
-
-    if (key == 'inbox') {
-      label = 'Входящие';
-      targetScope = const TaskListScope.inbox();
-      badgeCount = inboxCount > 0 ? inboxCount : null;
-    } else if (key == 'upcoming') {
-      label = 'Предстоящие';
-      targetScope = const TaskListScope.upcoming();
-    } else if (key == 'all') {
-      label = 'Все';
-      targetScope = const TaskListScope.all();
-    } else if (key.startsWith('area:')) {
-      final id = key.substring(5);
-      final area = areaById[id];
-      if (area == null) return const SizedBox.shrink();
-      label = area.name;
-      colorToken = area.colorToken;
-      targetScope = TaskListScope.area(id);
-    } else if (key.startsWith('project:')) {
-      final id = key.substring(8);
-      final proj = projectById[id];
-      if (proj == null) return const SizedBox.shrink();
-      label = proj.name;
-      colorToken = proj.colorToken;
-      targetScope = TaskListScope.project(id);
-    } else {
-      return const SizedBox.shrink();
-    }
-
-    final selected = activeScope == targetScope;
-
-    Widget buildPill({bool highlightDrop = false}) {
-      return _ScopePill(
-        label: label,
-        colorToken: colorToken,
-        badgeCount: badgeCount,
-        selected: selected,
-        highlightDrop: highlightDrop,
-        onTap: () =>
-            ref.read(taskListScopeProvider.notifier).setScope(targetScope),
-      );
-    }
-
-    return DragTarget<String>(
-      onWillAcceptWithDetails: (details) => details.data != key,
-      onAcceptWithDetails: (details) => ref
-          .read(uiPrefsProvider.notifier)
-          .reorderGlobalScope(details.data, key, allKeys),
-      builder: (ctx, candidateData, _) {
-        final highlight = candidateData.isNotEmpty;
-        final pill = buildPill(highlightDrop: highlight);
-        return LongPressDraggable<String>(
-          data: key,
-          delay: PlatformInfo.isMobile
-              ? const Duration(milliseconds: 520)
-              : const Duration(milliseconds: 280),
-          onDragStarted: () => HapticFeedback.selectionClick(),
-          feedback: Material(
-            color: Colors.transparent,
-            child: Opacity(opacity: 0.9, child: buildPill()),
-          ),
-          childWhenDragging: Opacity(opacity: 0.35, child: pill),
-          child: pill,
-        );
-      },
-    );
-  }
 }
 
 class _ViewModeBar extends StatelessWidget {
@@ -1357,137 +1378,6 @@ class _GroupHeader extends StatelessWidget {
             ),
           ],
         ],
-      ),
-    );
-  }
-}
-
-class _StatusFilterPill extends StatelessWidget {
-  final TaskStatus status;
-  final bool selected;
-  final VoidCallback onTap;
-
-  const _StatusFilterPill({
-    required this.status,
-    required this.selected,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    final dotColor = switch (status) {
-      TaskStatus.todo => c.textSecondary,
-      TaskStatus.inProgress => c.accentPrimary,
-      TaskStatus.done => c.semanticSuccess,
-      TaskStatus.cancelled => c.semanticDanger,
-    };
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      child: Container(
-        height: 26,
-        padding: const EdgeInsets.symmetric(horizontal: 8),
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: selected ? c.bgSurface3 : c.bgSurface1,
-          borderRadius: BorderRadius.circular(6),
-          border: Border.all(
-            color: selected ? dotColor.withValues(alpha: 0.65) : c.borderSubtle,
-            width: 1,
-          ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            Container(
-              width: 6,
-              height: 6,
-              decoration: BoxDecoration(
-                color: selected ? dotColor : c.textMuted.withValues(alpha: 0.5),
-                shape: BoxShape.circle,
-              ),
-            ),
-            const SizedBox(width: 5),
-            Text(
-              status.label,
-              maxLines: 1,
-              softWrap: false,
-              style: AppTypography.meta(c).copyWith(
-                fontSize: 11.5,
-                color: selected ? c.textPrimary : c.textMuted,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _ScopePill extends StatelessWidget {
-  final String label;
-  final String? colorToken;
-  final int? badgeCount;
-  final bool selected;
-  final bool highlightDrop;
-  final VoidCallback onTap;
-
-  const _ScopePill({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-    this.colorToken,
-    this.badgeCount,
-    this.highlightDrop = false,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      child: Container(
-        height: AppSpacing.controlHeightSm,
-        alignment: Alignment.center,
-        padding: const EdgeInsets.symmetric(horizontal: 10),
-        decoration: BoxDecoration(
-          color: highlightDrop
-              ? c.accentPrimary.withValues(alpha: 0.14)
-              : (selected ? c.bgSurface3 : c.bgSurface1),
-          borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
-          border: Border.all(
-            color: highlightDrop
-                ? c.accentPrimary
-                : (selected ? c.borderStrong : c.borderSubtle),
-            width: 1,
-          ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            if (colorToken != null) ...<Widget>[
-              ColorDot(token: colorToken, size: 6),
-              const SizedBox(width: 6),
-            ],
-            Text(
-              label,
-              maxLines: 1,
-              softWrap: false,
-              style: AppTypography.meta(c).copyWith(
-                color: selected ? c.textPrimary : c.textSecondary,
-              ),
-            ),
-            if (badgeCount != null) ...<Widget>[
-              const SizedBox(width: 6),
-              Text(
-                '$badgeCount',
-                style: AppTypography.meta(c).copyWith(color: c.accentPrimary),
-              ),
-            ],
-          ],
-        ),
       ),
     );
   }
