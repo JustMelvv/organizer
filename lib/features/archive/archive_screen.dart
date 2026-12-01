@@ -11,6 +11,8 @@ import '../../data/db/app_database.dart';
 import '../habits/domain/habit_engine.dart';
 import '../habits/domain/habit_models.dart';
 import '../habits/presentation/habits_providers.dart';
+import '../health/presentation/health_providers.dart';
+import '../health/presentation/widgets/daily_note_editor_screen.dart';
 import '../tasks/domain/task_models.dart';
 import '../tasks/presentation/tasks_providers.dart';
 import '../tasks/presentation/widgets/project_area_dialogs.dart';
@@ -50,6 +52,7 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
     final archivedHabits =
         ref.watch(archivedHabitsProvider).asData?.value ?? const <Habit>[];
     final logsByHabit = ref.watch(habitLogsMapProvider);
+    final healthLogsMap = ref.watch(healthLogsMapProvider);
     final areas = ref.watch(areasProvider).asData?.value ?? const <Area>[];
     final projects =
         ref.watch(projectsProvider).asData?.value ?? const <Project>[];
@@ -84,6 +87,21 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
           areaName.toLowerCase().contains(query);
     }).toList();
 
+    final dailyNotes = healthLogsMap.entries
+        .where((e) {
+          final log = e.value;
+          if (log.deletedAt != null) return false;
+          final text = log.notesMd?.trim() ?? '';
+          if (text.isEmpty) return false;
+          if (query.isEmpty) return true;
+          return text.toLowerCase().contains(query) ||
+              e.key.formatFullRussian().toLowerCase().contains(query) ||
+              e.key.toIsoString().contains(query);
+        })
+        .map((e) => (date: e.key, log: e.value))
+        .toList()
+      ..sort((a, b) => b.date.compareTo(a.date));
+
     final taskRepo = ref.read(taskRepositoryProvider);
     final habitRepo = ref.read(habitRepositoryProvider);
 
@@ -93,7 +111,7 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
         ScreenHeader(
           title: 'Архив',
           subtitle:
-              'Завершённые задачи: ${completedTasks.length} · Архивные привычки: ${filteredHabits.length}',
+              'Задачи: ${completedTasks.length} · Привычки: ${filteredHabits.length} · Заметки: ${dailyNotes.length}',
           onBack: isDesktop ? null : () => context.go('/today'),
         ),
         Container(
@@ -114,6 +132,7 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
                       selectedIndex: _tabIndex,
                       tasksCount: completedTasks.length,
                       habitsCount: filteredHabits.length,
+                      notesCount: dailyNotes.length,
                       onSelect: (idx) => setState(() => _tabIndex = idx),
                     ),
                     const SizedBox(width: 12),
@@ -141,6 +160,7 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
                       selectedIndex: _tabIndex,
                       tasksCount: completedTasks.length,
                       habitsCount: filteredHabits.length,
+                      notesCount: dailyNotes.length,
                       expanded: true,
                       onSelect: (idx) => setState(() => _tabIndex = idx),
                     ),
@@ -161,61 +181,68 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
                 ),
         ),
         Expanded(
-          child: _tabIndex == 0
-              ? _buildTasksTable(
-                  context: context,
-                  c: c,
-                  isDesktop: isDesktop,
-                  tasks: completedTasks,
-                  projectById: projectById,
-                  areaById: areaById,
-                  onOpenTask: (t) {
-                    if (isDesktop) {
-                      setState(() => _selectedTaskId = t.id);
-                    } else {
-                      showTaskDetailBottomSheet(context, taskId: t.id);
-                    }
-                  },
-                  onRestoreTask: (t) => taskRepo.patchTask(
-                    t.id,
-                    const <String, Object?>{
-                      'status': 'todo',
-                      'completedAt': null,
-                    },
-                  ),
-                  onDeleteTask: (t) async {
-                    final confirmed = await showConfirmDeleteDialog(
-                      context,
-                      title: 'Удалить задачу «${t.title}»?',
-                      message: 'Это действие нельзя отменить.',
-                    );
-                    if (!confirmed || !mounted) return;
-                    if (_selectedTaskId == t.id) {
-                      setState(() => _selectedTaskId = null);
-                    }
-                    await taskRepo.deleteTask(t.id);
-                  },
-                )
-              : _buildHabitsTable(
-                  context: context,
-                  c: c,
-                  isDesktop: isDesktop,
-                  today: today,
-                  habits: filteredHabits,
-                  logsByHabit: logsByHabit,
-                  areaById: areaById,
-                  onRestoreHabit: (h) => habitRepo.restoreHabit(h),
-                  onDeleteHabit: (h) async {
-                    final confirmed = await showConfirmDeleteDialog(
-                      context,
-                      title: 'Удалить привычку «${h.name}»?',
-                      message:
-                          'Привычка и вся её история отметок будут удалены безвозвратно.',
-                    );
-                    if (!confirmed || !mounted) return;
-                    await habitRepo.deleteHabit(h.id);
+          child: switch (_tabIndex) {
+            0 => _buildTasksTable(
+                context: context,
+                c: c,
+                isDesktop: isDesktop,
+                tasks: completedTasks,
+                projectById: projectById,
+                areaById: areaById,
+                onOpenTask: (t) {
+                  if (isDesktop) {
+                    setState(() => _selectedTaskId = t.id);
+                  } else {
+                    showTaskDetailBottomSheet(context, taskId: t.id);
+                  }
+                },
+                onRestoreTask: (t) => taskRepo.patchTask(
+                  t.id,
+                  const <String, Object?>{
+                    'status': 'todo',
+                    'completedAt': null,
                   },
                 ),
+                onDeleteTask: (t) async {
+                  final confirmed = await showConfirmDeleteDialog(
+                    context,
+                    title: 'Удалить задачу «${t.title}»?',
+                    message: 'Это действие нельзя отменить.',
+                  );
+                  if (!confirmed || !mounted) return;
+                  if (_selectedTaskId == t.id) {
+                    setState(() => _selectedTaskId = null);
+                  }
+                  await taskRepo.deleteTask(t.id);
+                },
+              ),
+            1 => _buildHabitsTable(
+                context: context,
+                c: c,
+                isDesktop: isDesktop,
+                today: today,
+                habits: filteredHabits,
+                logsByHabit: logsByHabit,
+                areaById: areaById,
+                onRestoreHabit: (h) => habitRepo.restoreHabit(h),
+                onDeleteHabit: (h) async {
+                  final confirmed = await showConfirmDeleteDialog(
+                    context,
+                    title: 'Удалить привычку «${h.name}»?',
+                    message:
+                        'Привычка и вся её история отметок будут удалены безвозвратно.',
+                  );
+                  if (!confirmed || !mounted) return;
+                  await habitRepo.deleteHabit(h.id);
+                },
+              ),
+            _ => _buildDailyNotesList(
+                context: context,
+                c: c,
+                isDesktop: isDesktop,
+                notes: dailyNotes,
+              ),
+          },
         ),
       ],
     );
@@ -725,12 +752,84 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
       },
     );
   }
+
+  Widget _buildDailyNotesList({
+    required BuildContext context,
+    required AppColors c,
+    required bool isDesktop,
+    required List<({LocalDate date, HealthDailyLog log})> notes,
+  }) {
+    if (notes.isEmpty) {
+      return EmptyState(
+        icon: Icons.edit_note_rounded,
+        title: _searchQuery.trim().isNotEmpty
+            ? 'Ничего не найдено'
+            : 'Нет ежедневных заметок',
+        description:
+            'Ежедневные заметки появляются после записи на вкладках «Сегодня» или «Здоровье».',
+      );
+    }
+    return ListView.separated(
+      padding: EdgeInsets.symmetric(
+        horizontal: AppSpacing.pagePadding(isDesktop),
+        vertical: AppSpacing.lg,
+      ),
+      itemCount: notes.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 8),
+      itemBuilder: (ctx, i) {
+        final entry = notes[i];
+        final text = entry.log.notesMd!.trim();
+        return AppSurface(
+          level: AppSurfaceLevel.surface1,
+          padding: const EdgeInsets.all(AppSpacing.lg),
+          onTap: () => openDailyNoteEditor(context, entry.date),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Row(
+                children: <Widget>[
+                  Text(
+                    entry.date.formatFullRussian(),
+                    style: AppTypography.sectionTitle(c)
+                        .copyWith(color: c.textPrimary),
+                  ),
+                  const Spacer(),
+                  if (entry.log.sleepHours != null)
+                    Text(
+                      'Сон ${entry.log.sleepHours!.toStringAsFixed(1)} ч',
+                      style: AppTypography.meta(c).copyWith(color: c.textMuted),
+                    ),
+                  const SizedBox(width: 6),
+                  Icon(
+                    Icons.chevron_right_rounded,
+                    size: 16,
+                    color: c.textMuted,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                text,
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: AppTypography.bodyDesktop(c).copyWith(
+                  fontSize: 13.5,
+                  color: c.textSecondary,
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
 }
 
 class _ArchiveTabBar extends StatelessWidget {
   final int selectedIndex;
   final int tasksCount;
   final int habitsCount;
+  final int notesCount;
   final bool expanded;
   final ValueChanged<int> onSelect;
 
@@ -738,6 +837,7 @@ class _ArchiveTabBar extends StatelessWidget {
     required this.selectedIndex,
     required this.tasksCount,
     required this.habitsCount,
+    required this.notesCount,
     this.expanded = false,
     required this.onSelect,
   });
@@ -746,8 +846,9 @@ class _ArchiveTabBar extends StatelessWidget {
   Widget build(BuildContext context) {
     return AppSegmentedControl<int>(
       items: <({int value, String label})>[
-        (value: 0, label: 'Завершённые задачи ($tasksCount)'),
-        (value: 1, label: 'Архивные привычки ($habitsCount)'),
+        (value: 0, label: 'Задачи ($tasksCount)'),
+        (value: 1, label: 'Привычки ($habitsCount)'),
+        (value: 2, label: 'Заметки ($notesCount)'),
       ],
       selected: selectedIndex,
       expanded: expanded,

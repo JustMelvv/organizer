@@ -133,11 +133,11 @@ abstract final class NotificationPlanner {
       }
     }
 
-    // 2. Active habit reminders (`reminderTime`) with smart cancellation
+    // 2. Active habit reminders (`reminderTime`, supports multi-dose for medication)
     for (final h in habits) {
       if (h.deletedAt != null || h.isArchived) continue;
-      final time = parseTime(h.reminderTime);
-      if (time == null) continue;
+      final parsedTimes = HabitEngine.parseReminderTimes(h.reminderTime);
+      if (parsedTimes.isEmpty) continue;
 
       final logs = logsByHabit[h.id] ?? const <LocalDate, HabitLog>{};
       final type = HabitType.fromValue(h.habitType);
@@ -155,67 +155,85 @@ abstract final class NotificationPlanner {
       final specificDate = LocalDate.tryParse(h.reminderDate);
       final reminderMask = h.reminderWeekdaysMask;
 
-      for (var offset = 0; offset < horizonDays; offset++) {
-        final day = today.addDays(offset);
-        final fireAt = DateTime(
-          day.year,
-          day.month,
-          day.day,
-          time.hour,
-          time.minute,
-        );
-        if (!fireAt.isAfter(now)) continue;
+      for (var doseIdx = 0; doseIdx < parsedTimes.length; doseIdx++) {
+        final timeStr = parsedTimes[doseIdx];
+        final time = parseTime(timeStr);
+        if (time == null) continue;
 
-        // Smart cancellation: if today's habit is already completed (locally
-        // or via Syncthing), never remind today!
-        if (day == today && HabitEngine.isDayCompleted(h, logs[today])) {
-          continue;
-        }
+        for (var offset = 0; offset < horizonDays; offset++) {
+          final day = today.addDays(offset);
+          final fireAt = DateTime(
+            day.year,
+            day.month,
+            day.day,
+            time.hour,
+            time.minute,
+          );
+          if (!fireAt.isAfter(now)) continue;
 
-        final bool shouldNotify;
-        if (specificDate != null) {
-          shouldNotify = day == specificDate;
-        } else if (reminderMask != null && reminderMask != 0) {
-          if (schedule == HabitScheduleType.timesPerWeek &&
-              type != HabitType.anti) {
-            final target = (h.targetPerWeek ?? 3).clamp(1, 6);
-            if (day.isSameWeek(today) && doneInWeek(today) >= target) {
-              continue;
-            }
-          }
-          shouldNotify = (reminderMask & (1 << (day.weekday - 1))) != 0;
-        } else {
-          // For times_per_week, skip remaining days of a week whose target is already met.
-          if (schedule == HabitScheduleType.timesPerWeek &&
-              type != HabitType.anti) {
-            final target = (h.targetPerWeek ?? 3).clamp(1, 6);
-            if (day.isSameWeek(today) && doneInWeek(today) >= target) {
+          // Smart cancellation: skip if today's habit (or specific dose) is done.
+          if (day == today) {
+            if (HabitEngine.isDayCompleted(h, logs[today])) continue;
+            if (type == HabitType.medication &&
+                parsedTimes.length > 1 &&
+                HabitEngine.isMedicationDoseDone(h, logs[today], doseIdx)) {
               continue;
             }
           }
 
-          shouldNotify = HabitEngine.isDueOn(
-            habit: h,
-            date: day,
-            logsByDate: logs,
+          final bool shouldNotify;
+          if (specificDate != null) {
+            shouldNotify = day == specificDate;
+          } else if (reminderMask != null && reminderMask != 0) {
+            if (schedule == HabitScheduleType.timesPerWeek &&
+                type != HabitType.anti) {
+              final target = (h.targetPerWeek ?? 3).clamp(1, 6);
+              if (day.isSameWeek(today) && doneInWeek(today) >= target) {
+                continue;
+              }
+            }
+            shouldNotify = (reminderMask & (1 << (day.weekday - 1))) != 0;
+          } else {
+            if (schedule == HabitScheduleType.timesPerWeek &&
+                type != HabitType.anti) {
+              final target = (h.targetPerWeek ?? 3).clamp(1, 6);
+              if (day.isSameWeek(today) && doneInWeek(today) >= target) {
+                continue;
+              }
+            }
+
+            shouldNotify = HabitEngine.isDueOn(
+              habit: h,
+              date: day,
+              logsByDate: logs,
+            );
+          }
+          if (!shouldNotify) continue;
+
+          final stableKey = parsedTimes.length > 1
+              ? 'habit:${h.id}:${day.toIsoString()}:dose:$doseIdx'
+              : 'habit:${h.id}:${day.toIsoString()}';
+          final body = type == HabitType.anti
+              ? 'Отметить чистый день'
+              : (type == HabitType.medication
+                  ? (parsedTimes.length > 1
+                      ? 'Приём лекарства · $timeStr'
+                      : 'Приём лекарства')
+                  : 'Напоминание о привычке');
+
+          result.add(
+            ScheduledReminder(
+              notificationId: _stableId(stableKey),
+              kind: ReminderTargetKind.habit,
+              entityId: h.id,
+              title: h.name,
+              body: body,
+              date: day,
+              hour: time.hour,
+              minute: time.minute,
+            ),
           );
         }
-        if (!shouldNotify) continue;
-
-        result.add(
-          ScheduledReminder(
-            notificationId: _stableId('habit:${h.id}:${day.toIsoString()}'),
-            kind: ReminderTargetKind.habit,
-            entityId: h.id,
-            title: h.name,
-            body: type == HabitType.anti
-                ? 'Отметить чистый день'
-                : 'Напоминание о привычке',
-            date: day,
-            hour: time.hour,
-            minute: time.minute,
-          ),
-        );
       }
     }
 

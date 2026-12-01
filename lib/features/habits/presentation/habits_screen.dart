@@ -1,7 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../../app/state/ui_prefs_provider.dart';
 import '../../../app/theme/app_colors.dart';
 import '../../../app/theme/app_spacing.dart';
 import '../../../app/theme/app_typography.dart';
@@ -152,7 +151,6 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
     final areaById = <String, Area>{for (final a in areas) a.id: a};
     final selectedAreaId = ref.watch(selectedHabitAreaFilterProvider);
     final mode = ref.watch(habitScreenModeProvider);
-    final habitGroupBy = ref.watch(uiPrefsProvider.select((s) => s.habitGroupBy));
     final selectedHabitId = ref.watch(selectedHabitIdProvider);
     final weekStart = ref.watch(selectedWeekStartProvider);
     final weekDays = weekStart.weekDays;
@@ -206,6 +204,103 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
                 .select(areaId),
           );
 
+    final weekMenuButton = mode != HabitScreenMode.tracker
+        ? null
+        : PopupMenuButton<String>(
+            color: c.bgSurface2,
+            tooltip: 'Выбор недели ($weekRangeLabel)',
+            onSelected: (action) async {
+              final notifier = ref.read(selectedWeekStartProvider.notifier);
+              switch (action) {
+                case 'current':
+                  notifier.goToCurrentWeek();
+                case 'prev':
+                  notifier.previousWeek();
+                case 'next':
+                  notifier.nextWeek();
+                case 'pick':
+                  final picked = await showDatePicker(
+                    context: context,
+                    initialDate: DateTime(
+                      weekStart.year,
+                      weekStart.month,
+                      weekStart.day,
+                    ),
+                    firstDate: DateTime(2020),
+                    lastDate: DateTime(today.year, today.month, today.day),
+                  );
+                  if (picked != null && context.mounted) {
+                    notifier.selectWeek(
+                      LocalDate.fromDateTime(picked).startOfWeek,
+                    );
+                  }
+              }
+            },
+            itemBuilder: (_) => <PopupMenuEntry<String>>[
+              PopupMenuItem<String>(
+                value: 'current',
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Text('Эта неделя', style: AppTypography.bodyDesktop(c)),
+                    if (isCurrentWeek) ...<Widget>[
+                      const SizedBox(width: 8),
+                      Icon(Icons.check_rounded, size: 16, color: c.accentPrimary),
+                    ],
+                  ],
+                ),
+              ),
+              PopupMenuItem<String>(
+                value: 'prev',
+                child: Text(
+                  'Предыдущая неделя',
+                  style: AppTypography.bodyDesktop(c),
+                ),
+              ),
+              if (!isCurrentWeek)
+                PopupMenuItem<String>(
+                  value: 'next',
+                  child: Text(
+                    'Следующая неделя',
+                    style: AppTypography.bodyDesktop(c),
+                  ),
+                ),
+              const PopupMenuDivider(),
+              PopupMenuItem<String>(
+                value: 'pick',
+                child: Text(
+                  'Выбрать дату...',
+                  style: AppTypography.bodyDesktop(c),
+                ),
+              ),
+            ],
+            child: Semantics(
+              button: true,
+              label: 'Выбор недели',
+              child: Container(
+                width: isDesktop
+                    ? AppSpacing.controlHeightSm
+                    : AppSpacing.controlHeightSmMobile,
+                height: isDesktop
+                    ? AppSpacing.controlHeightSm
+                    : AppSpacing.controlHeightSmMobile,
+                decoration: BoxDecoration(
+                  color: !isCurrentWeek ? c.bgSurface2 : c.bgSurface1,
+                  borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
+                  border: Border.all(
+                    color: !isCurrentWeek ? c.accentPrimary : c.borderSubtle,
+                    width: 1,
+                  ),
+                ),
+                child: Icon(
+                  Icons.calendar_today_rounded,
+                  size: 16,
+                  color: !isCurrentWeek ? c.accentPrimary : c.textSecondary,
+                ),
+              ),
+            ),
+          );
+
     final mainColumn = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
@@ -222,7 +317,7 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
             onPressed: () => showHabitEditorDialog(context),
           ),
         ),
-        // Compact mode, week, grouping & area menu bar
+        // Single compact row: Трекер/Статистика + Сфера + календарь недели
         Container(
           padding: EdgeInsets.symmetric(
             horizontal: AppSpacing.pagePadding(isDesktop),
@@ -233,129 +328,21 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
             border:
                 Border(bottom: BorderSide(color: c.borderSubtle, width: 1)),
           ),
-          child: isDesktop
-              ? HorizontalWheelScrollView(
-                  child: Row(
-                    children: <Widget>[
-                      _HabitModeSwitcher(
-                        current: mode,
-                        onSelect: (m) => ref
-                            .read(habitScreenModeProvider.notifier)
-                            .setMode(m),
-                      ),
-                      if (mode == HabitScreenMode.tracker) ...<Widget>[
-                        const SizedBox(width: 10),
-                        AppIconButton(
-                          icon: Icons.chevron_left_rounded,
-                          tooltip: 'Предыдущая неделя',
-                          onPressed: () => ref
-                              .read(selectedWeekStartProvider.notifier)
-                              .previousWeek(),
-                        ),
-                        const SizedBox(width: 4),
-                        AppButton(
-                          label: isCurrentWeek ? 'Эта неделя' : weekRangeLabel,
-                          size: AppButtonSize.sm,
-                          variant: isCurrentWeek
-                              ? AppButtonVariant.secondary
-                              : AppButtonVariant.ghost,
-                          onPressed: () => ref
-                              .read(selectedWeekStartProvider.notifier)
-                              .goToCurrentWeek(),
-                        ),
-                        const SizedBox(width: 4),
-                        AppIconButton(
-                          icon: Icons.chevron_right_rounded,
-                          tooltip: 'Следующая неделя',
-                          onPressed: isCurrentWeek
-                              ? null
-                              : () => ref
-                                  .read(selectedWeekStartProvider.notifier)
-                                  .nextWeek(),
-                        ),
-                        const SizedBox(width: 10),
-                        _HabitGroupSwitcher(
-                          groupBy: habitGroupBy,
-                          onSelect: (g) => ref
-                              .read(uiPrefsProvider.notifier)
-                              .setHabitGroupBy(g),
-                        ),
-                      ],
-                      if (areaFilterButton != null) ...<Widget>[
-                        const SizedBox(width: 8),
-                        areaFilterButton,
-                      ],
-                    ],
-                  ),
-                )
-              : Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: <Widget>[
-                    Row(
-                      children: <Widget>[
-                        Expanded(
-                          child: _HabitModeSwitcher(
-                            current: mode,
-                            expanded: true,
-                            onSelect: (m) => ref
-                                .read(habitScreenModeProvider.notifier)
-                                .setMode(m),
-                          ),
-                        ),
-                        if (areaFilterButton != null) ...<Widget>[
-                          const SizedBox(width: 8),
-                          areaFilterButton,
-                        ],
-                      ],
-                    ),
-                    if (mode == HabitScreenMode.tracker) ...<Widget>[
-                      const SizedBox(height: 8),
-                      HorizontalWheelScrollView(
-                        child: Row(
-                          children: <Widget>[
-                            AppIconButton(
-                              icon: Icons.chevron_left_rounded,
-                              tooltip: 'Предыдущая неделя',
-                              onPressed: () => ref
-                                  .read(selectedWeekStartProvider.notifier)
-                                  .previousWeek(),
-                            ),
-                            const SizedBox(width: 4),
-                            AppButton(
-                              label: isCurrentWeek
-                                  ? 'Эта неделя'
-                                  : weekRangeLabel,
-                              size: AppButtonSize.sm,
-                              variant: isCurrentWeek
-                                  ? AppButtonVariant.secondary
-                                  : AppButtonVariant.ghost,
-                              onPressed: () => ref
-                                  .read(selectedWeekStartProvider.notifier)
-                                  .goToCurrentWeek(),
-                            ),
-                            const SizedBox(width: 4),
-                            AppIconButton(
-                              icon: Icons.chevron_right_rounded,
-                              tooltip: 'Следующая неделя',
-                              onPressed: isCurrentWeek
-                                  ? null
-                                  : () => ref
-                                      .read(selectedWeekStartProvider.notifier)
-                                      .nextWeek(),
-                            ),
-                            const SizedBox(width: 8),
-                            _HabitGroupSwitcher(
-                              groupBy: habitGroupBy,
-                              onSelect: (g) => ref
-                                  .read(uiPrefsProvider.notifier)
-                                  .setHabitGroupBy(g),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
+          child: Row(
+            children: <Widget>[
+              _HabitModeSwitcher(
+                current: mode,
+                onSelect: (m) =>
+                    ref.read(habitScreenModeProvider.notifier).setMode(m),
+              ),
+              if (areaFilterButton != null) ...<Widget>[
+                const SizedBox(width: 8),
+                Flexible(child: areaFilterButton),
+              ],
+              const Spacer(),
+              ?weekMenuButton,
+            ],
+          ),
         ),
         Expanded(
           child: mode == HabitScreenMode.statistics
@@ -385,9 +372,7 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
                       ref: ref,
                       filteredHabits: filteredHabits,
                       logsByHabit: logsByHabit,
-                      areas: areas,
                       areaById: areaById,
-                      habitGroupBy: habitGroupBy,
                       weekDays: weekDays,
                       today: today,
                       atRiskHour: atRiskHour,
@@ -439,8 +424,11 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
   }
 
   static bool _isTodaySectionHabit(Habit habit, HabitEvaluation eval) {
+    if (HabitType.fromValue(habit.habitType) == HabitType.anti) {
+      return true;
+    }
     final schedule = HabitScheduleType.fromValue(habit.scheduleType);
-    if (schedule == HabitScheduleType.timesPerWeek || eval.isAntiWeeklyLimit) {
+    if (schedule == HabitScheduleType.timesPerWeek) {
       return false;
     }
     return eval.isDueToday;
@@ -451,9 +439,7 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
     required WidgetRef ref,
     required List<Habit> filteredHabits,
     required Map<String, Map<LocalDate, HabitLog>> logsByHabit,
-    required List<Area> areas,
     required Map<String, Area> areaById,
-    required String habitGroupBy,
     required List<LocalDate> weekDays,
     required LocalDate today,
     required int atRiskHour,
@@ -488,29 +474,13 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
           weeklyHabits.add(h);
         }
       }
-      bottomHabits.sort(HabitEngine.compareByFrequency);
+      bottomHabits.sort((a, b) => HabitEngine.compareWithArea(a, b, areaById));
     } else {
       weeklyHabits.addAll(filteredHabits);
     }
 
     List<Widget> buildGroupedHabits(List<Habit> source) {
       if (source.isEmpty) return const <Widget>[];
-      if (habitGroupBy == 'area') {
-        return _buildAreaGroups(
-          context: context,
-          ref: ref,
-          habits: source,
-          areas: areas,
-          areaById: areaById,
-          evalById: evalById,
-          logsByHabit: logsByHabit,
-          weekDays: weekDays,
-          today: today,
-          atRiskHour: atRiskHour,
-          selectedHabitId: selectedHabitId,
-          onOpenDetails: onOpenDetails,
-        );
-      }
       return <Widget>[
         for (final tod in HabitTimeOfDay.values)
           ..._buildTimeGroup(
@@ -620,6 +590,9 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
                         habit.areaId != null ? areaById[habit.areaId] : null,
                     selected: selectedHabitId == habit.id,
                     onTapDay: (d) => _handleDayTap(ref, habit, d),
+                    onToggleMedicationDose: (d, doseIdx) => ref
+                        .read(habitRepositoryProvider)
+                        .toggleMedicationDose(habit, d, doseIdx),
                     onLongPressDay: (d) =>
                         _handleDayLongPress(ctx, ref, habit, d, habitLogs[d]),
                     onEdit: () => onOpenDetails(habit.id),
@@ -650,7 +623,7 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
     final groupHabits = habits
         .where((h) => HabitTimeOfDay.fromValue(h.timeOfDay) == timeOfDay)
         .toList()
-      ..sort(HabitEngine.compareByFrequency);
+      ..sort((a, b) => HabitEngine.compareWithArea(a, b, areaById));
     if (groupHabits.isEmpty) return const <Widget>[];
 
     return <Widget>[
@@ -681,6 +654,9 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
               area: habit.areaId != null ? areaById[habit.areaId] : null,
               selected: selectedHabitId == habit.id,
               onTapDay: (d) => _handleDayTap(ref, habit, d),
+              onToggleMedicationDose: (d, doseIdx) => ref
+                  .read(habitRepositoryProvider)
+                  .toggleMedicationDose(habit, d, doseIdx),
               onLongPressDay: (d) =>
                   _handleDayLongPress(ctx, ref, habit, d, habitLogs[d]),
               onEdit: () => onOpenDetails(habit.id),
@@ -689,95 +665,6 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
         ),
       const SizedBox(height: 6),
     ];
-  }
-
-  List<Widget> _buildAreaGroups({
-    required BuildContext context,
-    required WidgetRef ref,
-    required List<Habit> habits,
-    required List<Area> areas,
-    required Map<String, Area> areaById,
-    required Map<String, HabitEvaluation> evalById,
-    required Map<String, Map<LocalDate, HabitLog>> logsByHabit,
-    required List<LocalDate> weekDays,
-    required LocalDate today,
-    required int atRiskHour,
-    required String? selectedHabitId,
-    required ValueChanged<String> onOpenDetails,
-  }) {
-    final c = context.colors;
-    final grouped = <String?, List<Habit>>{};
-    for (final h in habits) {
-      final key = (h.areaId != null && areaById.containsKey(h.areaId))
-          ? h.areaId
-          : null;
-      grouped.putIfAbsent(key, () => <Habit>[]).add(h);
-    }
-    final orderedKeys = <String?>[
-      for (final a in areas)
-        if (grouped.containsKey(a.id)) a.id,
-      if (grouped.containsKey(null)) null,
-    ];
-
-    final widgets = <Widget>[];
-    for (final key in orderedKeys) {
-      final area = key != null ? areaById[key] : null;
-      final groupHabits = grouped[key]!..sort(HabitEngine.compareByFrequency);
-      widgets.add(
-        Padding(
-          padding: const EdgeInsets.fromLTRB(4, 8, 4, 6),
-          child: Row(
-            children: <Widget>[
-              if (area != null) ...<Widget>[
-                ColorDot(token: area.colorToken, size: 7),
-                const SizedBox(width: 7),
-              ],
-              Text(
-                area?.name ?? 'Без сферы',
-                style: AppTypography.sectionTitle(c),
-              ),
-              const SizedBox(width: 6),
-              Text(
-                '${groupHabits.length}',
-                style: AppTypography.meta(c).copyWith(color: c.textMuted),
-              ),
-            ],
-          ),
-        ),
-      );
-      for (final habit in groupHabits) {
-        widgets.add(
-          Builder(
-            builder: (ctx) {
-              final habitLogs =
-                  logsByHabit[habit.id] ?? const <LocalDate, HabitLog>{};
-              final eval = evalById[habit.id] ??
-                  HabitEngine.evaluate(
-                    habit: habit,
-                    logsByDate: habitLogs,
-                    today: today,
-                    defaultAtRiskHour: atRiskHour,
-                  );
-              return HabitMatrixRow(
-                habit: habit,
-                evaluation: eval,
-                logsByDate: habitLogs,
-                weekDays: weekDays,
-                today: today,
-                area: area,
-                selected: selectedHabitId == habit.id,
-                onTapDay: (d) => _handleDayTap(ref, habit, d),
-                onLongPressDay: (d) =>
-                    _handleDayLongPress(ctx, ref, habit, d, habitLogs[d]),
-                onEdit: () => onOpenDetails(habit.id),
-              );
-            },
-          ),
-        );
-      }
-      widgets.add(const SizedBox(height: 6));
-    }
-    return widgets;
   }
 }
 
@@ -822,37 +709,13 @@ class _TrackerSectionHeader extends StatelessWidget {
   }
 }
 
-class _HabitGroupSwitcher extends StatelessWidget {
-  final String groupBy;
-  final ValueChanged<String> onSelect;
-
-  const _HabitGroupSwitcher({
-    required this.groupBy,
-    required this.onSelect,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return AppSegmentedControl<String>(
-      items: const <({String value, String label})>[
-        (value: 'timeOfDay', label: 'По времени'),
-        (value: 'area', label: 'По сферам'),
-      ],
-      selected: groupBy,
-      onChanged: onSelect,
-    );
-  }
-}
-
 class _HabitModeSwitcher extends StatelessWidget {
   final HabitScreenMode current;
   final ValueChanged<HabitScreenMode> onSelect;
-  final bool expanded;
 
   const _HabitModeSwitcher({
     required this.current,
     required this.onSelect,
-    this.expanded = false,
   });
 
   @override
@@ -862,7 +725,6 @@ class _HabitModeSwitcher extends StatelessWidget {
         for (final m in HabitScreenMode.values) (value: m, label: m.label),
       ],
       selected: current,
-      expanded: expanded,
       onChanged: onSelect,
     );
   }

@@ -8,7 +8,6 @@ import '../../../app/theme/app_spacing.dart';
 import '../../../app/theme/app_typography.dart';
 import '../../../core/date/local_date.dart';
 import '../../../core/widgets/widgets.dart';
-import '../../../data/db/app_database.dart';
 import '../../../platform/android/health_connect_service.dart';
 import '../../../platform/platform_info.dart';
 import '../domain/health_analytics.dart';
@@ -25,30 +24,10 @@ class HealthScreen extends ConsumerStatefulWidget {
 }
 
 class _HealthScreenState extends ConsumerState<HealthScreen> {
-  final _weightCtrl = TextEditingController();
-  final _workoutTypeCtrl = TextEditingController();
-  String? _loadedKey;
-
-  @override
-  void dispose() {
-    _weightCtrl.dispose();
-    _workoutTypeCtrl.dispose();
-    super.dispose();
-  }
-
   void _haptic() {
     if (PlatformInfo.isMobile) {
       HapticFeedback.lightImpact();
     }
-  }
-
-  void _syncControllers(LocalDate date, HealthDailyLog? log) {
-    final key = '${date.toIsoString()}:${log?.updatedAt ?? 0}';
-    if (_loadedKey == key) return;
-    _loadedKey = key;
-    _weightCtrl.text =
-        log?.weightKg != null ? log!.weightKg!.toStringAsFixed(1) : '';
-    _workoutTypeCtrl.text = log?.workoutType ?? '';
   }
 
   @override
@@ -72,24 +51,6 @@ class _HealthScreenState extends ConsumerState<HealthScreen> {
     final activeLog =
         (currentLog != null && currentLog.deletedAt == null) ? currentLog : null;
 
-    double? previousWeightKg;
-    LocalDate? latestPrevDate;
-    for (final entry in logsMap.entries) {
-      if (entry.key < selectedDate &&
-          entry.value.deletedAt == null &&
-          entry.value.weightKg != null) {
-        if (latestPrevDate == null || entry.key > latestPrevDate) {
-          latestPrevDate = entry.key;
-          previousWeightKg = entry.value.weightKg;
-        }
-      }
-    }
-    final double? effectiveWeightKg = activeLog?.weightKg ?? previousWeightKg;
-    final bool isWeightCarriedOver =
-        activeLog?.weightKg == null && previousWeightKg != null;
-
-    _syncControllers(selectedDate, activeLog);
-
     final repo = ref.read(healthRepositoryProvider);
 
     final modeSwitcher = AppSegmentedControl<HealthScreenMode>(
@@ -101,8 +62,8 @@ class _HealthScreenState extends ConsumerState<HealthScreen> {
     );
 
     final subtitle = summary7d.avgSleepHours != null
-        ? '7 дн: сон ${summary7d.avgSleepHours!.toStringAsFixed(1)} ч · тренировки: ${summary7d.workoutsCount}'
-        : 'Ежедневный трекер сна, энергии, веса и тренировок';
+        ? '7 дн: средний сон ${summary7d.avgSleepHours!.toStringAsFixed(1)} ч'
+        : 'Ежедневный трекер сна и заметок';
 
     final weekDays = selectedDate.weekDays;
 
@@ -149,12 +110,9 @@ class _HealthScreenState extends ConsumerState<HealthScreen> {
                         AppIconButton(
                           icon: Icons.chevron_left_rounded,
                           tooltip: 'Предыдущий день',
-                          onPressed: () {
-                            ref
-                                .read(selectedHealthDateProvider.notifier)
-                                .shiftDays(-1);
-                            _loadedKey = null;
-                          },
+                          onPressed: () => ref
+                              .read(selectedHealthDateProvider.notifier)
+                              .shiftDays(-1),
                         ),
                         const SizedBox(width: 10),
                         Expanded(
@@ -171,12 +129,9 @@ class _HealthScreenState extends ConsumerState<HealthScreen> {
                             label: 'Сегодня',
                             size: AppButtonSize.sm,
                             variant: AppButtonVariant.ghost,
-                            onPressed: () {
-                              ref
-                                  .read(selectedHealthDateProvider.notifier)
-                                  .resetToToday();
-                              _loadedKey = null;
-                            },
+                            onPressed: () => ref
+                                .read(selectedHealthDateProvider.notifier)
+                                .resetToToday(),
                           ),
                         const SizedBox(width: 6),
                         AppIconButton(
@@ -184,12 +139,9 @@ class _HealthScreenState extends ConsumerState<HealthScreen> {
                           tooltip: 'Следующий день',
                           onPressed: selectedDate >= today
                               ? null
-                              : () {
-                                  ref
-                                      .read(selectedHealthDateProvider.notifier)
-                                      .shiftDays(1);
-                                  _loadedKey = null;
-                                },
+                              : () => ref
+                                  .read(selectedHealthDateProvider.notifier)
+                                  .shiftDays(1),
                         ),
                       ],
                     ),
@@ -205,14 +157,11 @@ class _HealthScreenState extends ConsumerState<HealthScreen> {
                               isFuture: weekDays[i] > today,
                               hasLog: logsMap[weekDays[i]] != null &&
                                   logsMap[weekDays[i]]!.deletedAt == null,
-                              hasWorkout:
-                                  logsMap[weekDays[i]]?.workoutFlag ?? false,
                               onTap: () {
                                 if (weekDays[i] <= today) {
                                   ref
                                       .read(selectedHealthDateProvider.notifier)
                                       .select(weekDays[i]);
-                                  _loadedKey = null;
                                 }
                               },
                             ),
@@ -365,345 +314,6 @@ class _HealthScreenState extends ConsumerState<HealthScreen> {
                       ),
                     ),
                     const SizedBox(height: 12),
-                    // Energy + Mood grid
-                    LayoutBuilder(
-                      builder: (context, constraints) {
-                        final twoCols = constraints.maxWidth >= 600;
-                        final w = twoCols
-                            ? (constraints.maxWidth - 10) / 2
-                            : constraints.maxWidth;
-                        return Wrap(
-                          spacing: 10,
-                          runSpacing: 10,
-                          children: <Widget>[
-                            SizedBox(
-                              width: w,
-                              child: AppSurface(
-                                level: AppSurfaceLevel.surface1,
-                                padding: const EdgeInsets.all(AppSpacing.lg),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: <Widget>[
-                                    Text(
-                                      'Энергия (1–5)',
-                                      style: AppTypography.sectionTitle(c)
-                                          .copyWith(color: c.textPrimary),
-                                    ),
-                                    const SizedBox(height: 10),
-                                    RatingSquarePicker(
-                                      value: activeLog?.energy,
-                                      onSelect: (v) {
-                                        _haptic();
-                                        repo.setEnergy(
-                                          selectedDate,
-                                          activeLog?.energy == v ? null : v,
-                                        );
-                                      },
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                            SizedBox(
-                              width: w,
-                              child: AppSurface(
-                                level: AppSurfaceLevel.surface1,
-                                padding: const EdgeInsets.all(AppSpacing.lg),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: <Widget>[
-                                    Text(
-                                      'Настроение (1–5)',
-                                      style: AppTypography.sectionTitle(c)
-                                          .copyWith(color: c.textPrimary),
-                                    ),
-                                    const SizedBox(height: 10),
-                                    RatingSquarePicker(
-                                      value: activeLog?.mood,
-                                      onSelect: (v) {
-                                        _haptic();
-                                        repo.setMood(
-                                          selectedDate,
-                                          activeLog?.mood == v ? null : v,
-                                        );
-                                      },
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ],
-                        );
-                      },
-                    ),
-                    const SizedBox(height: 12),
-                    // Weight + Workout
-                    LayoutBuilder(
-                      builder: (context, constraints) {
-                        final twoCols = constraints.maxWidth >= 600;
-                        final w = twoCols
-                            ? (constraints.maxWidth - 10) / 2
-                            : constraints.maxWidth;
-                        return Wrap(
-                          spacing: 10,
-                          runSpacing: 10,
-                          children: <Widget>[
-                            SizedBox(
-                              width: w,
-                              child: AppSurface(
-                                level: AppSurfaceLevel.surface1,
-                                padding: const EdgeInsets.all(AppSpacing.lg),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: <Widget>[
-                                    Row(
-                                      children: <Widget>[
-                                        Text(
-                                          'Вес (кг)',
-                                          style: AppTypography.sectionTitle(c)
-                                              .copyWith(color: c.textPrimary),
-                                        ),
-                                        const Spacer(),
-                                        if (isWeightCarriedOver)
-                                          Text(
-                                            'перенесён с прошлого дня',
-                                            style: AppTypography.meta(c).copyWith(
-                                              fontSize: 11,
-                                              color: c.accentPrimary,
-                                            ),
-                                          )
-                                        else if (activeLog?.weightKg != null)
-                                          Text(
-                                            'записано',
-                                            style: AppTypography.meta(c).copyWith(
-                                              fontSize: 11,
-                                              color: c.semanticSuccess,
-                                            ),
-                                          ),
-                                      ],
-                                    ),
-                                    const SizedBox(height: 10),
-                                    Container(
-                                      padding: const EdgeInsets.all(6),
-                                      decoration: BoxDecoration(
-                                        color: c.bgSurface1,
-                                        borderRadius: BorderRadius.circular(
-                                          AppSpacing.radiusControl,
-                                        ),
-                                        border: Border.all(
-                                          color: c.borderSubtle,
-                                          width: 1,
-                                        ),
-                                      ),
-                                      child: Row(
-                                        children: <Widget>[
-                                          AppButton(
-                                            label: '− 100 г',
-                                            size: AppButtonSize.sm,
-                                            onPressed: () {
-                                              _haptic();
-                                              final base =
-                                                  effectiveWeightKg ?? 70.0;
-                                              final next =
-                                                  ((base - 0.1).clamp(20.0, 300.0) *
-                                                              10)
-                                                          .round() /
-                                                      10.0;
-                                              _weightCtrl.text =
-                                                  next.toStringAsFixed(1);
-                                              repo.setWeight(selectedDate, next);
-                                            },
-                                          ),
-                                          Expanded(
-                                            child: Text(
-                                              effectiveWeightKg != null
-                                                  ? '${effectiveWeightKg.toStringAsFixed(1)} кг'
-                                                  : '— кг',
-                                              textAlign: TextAlign.center,
-                                              style: AppTypography.tabular(
-                                                AppTypography.sectionTitle(c)
-                                                    .copyWith(
-                                                  fontSize: 17,
-                                                  color: isWeightCarriedOver
-                                                      ? c.textSecondary
-                                                      : (effectiveWeightKg !=
-                                                              null
-                                                          ? c.textPrimary
-                                                          : c.textMuted),
-                                                ),
-                                              ),
-                                            ),
-                                          ),
-                                          AppButton(
-                                            label: '+ 100 г',
-                                            size: AppButtonSize.sm,
-                                            onPressed: () {
-                                              _haptic();
-                                              final base =
-                                                  effectiveWeightKg ?? 70.0;
-                                              final next =
-                                                  ((base + 0.1).clamp(20.0, 300.0) *
-                                                              10)
-                                                          .round() /
-                                                      10.0;
-                                              _weightCtrl.text =
-                                                  next.toStringAsFixed(1);
-                                              repo.setWeight(selectedDate, next);
-                                            },
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    const SizedBox(height: 8),
-                                    Row(
-                                      children: <Widget>[
-                                        Expanded(
-                                          child: AppInput(
-                                            controller: _weightCtrl,
-                                            compact: true,
-                                            keyboardType: const TextInputType
-                                                .numberWithOptions(
-                                              decimal: true,
-                                            ),
-                                            hintText: previousWeightKg != null
-                                                ? 'Напр: ${previousWeightKg.toStringAsFixed(1)}'
-                                                : 'Например: 74.5',
-                                            onSubmitted: (raw) {
-                                              final parsed = double.tryParse(
-                                                raw.replaceAll(',', '.').trim(),
-                                              );
-                                              repo.setWeight(
-                                                selectedDate,
-                                                parsed,
-                                              );
-                                            },
-                                          ),
-                                        ),
-                                        const SizedBox(width: 8),
-                                        AppButton(
-                                          label: 'Сохранить',
-                                          size: AppButtonSize.sm,
-                                          onPressed: () {
-                                            final parsed = double.tryParse(
-                                              _weightCtrl.text
-                                                  .replaceAll(',', '.')
-                                                  .trim(),
-                                            );
-                                            repo.setWeight(
-                                              selectedDate,
-                                              parsed,
-                                            );
-                                          },
-                                        ),
-                                      ],
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                            SizedBox(
-                              width: w,
-                              child: AppSurface(
-                                level: AppSurfaceLevel.surface1,
-                                padding: const EdgeInsets.all(AppSpacing.lg),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: <Widget>[
-                                    Row(
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.spaceBetween,
-                                      children: <Widget>[
-                                        Text(
-                                          'Тренировка',
-                                          style: AppTypography.sectionTitle(c)
-                                              .copyWith(color: c.textPrimary),
-                                        ),
-                                        GestureDetector(
-                                          behavior: HitTestBehavior.opaque,
-                                          onTap: () {
-                                            _haptic();
-                                            repo.setWorkout(
-                                              selectedDate,
-                                              workoutFlag:
-                                                  !(activeLog?.workoutFlag ??
-                                                      false),
-                                              workoutType:
-                                                  _workoutTypeCtrl.text,
-                                            );
-                                          },
-                                          child: Container(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 10,
-                                              vertical: 5,
-                                            ),
-                                            decoration: BoxDecoration(
-                                              color:
-                                                  activeLog?.workoutFlag == true
-                                                      ? c.semanticSuccess
-                                                          .withValues(alpha: 0.16)
-                                                      : c.bgSurface3,
-                                              borderRadius:
-                                                  BorderRadius.circular(6),
-                                              border: Border.all(
-                                                color: activeLog?.workoutFlag ==
-                                                        true
-                                                    ? c.semanticSuccess
-                                                    : c.borderSubtle,
-                                              ),
-                                            ),
-                                            child: Text(
-                                              activeLog?.workoutFlag == true
-                                                  ? 'Выполнена'
-                                                  : 'Отметить',
-                                              style: AppTypography.meta(c)
-                                                  .copyWith(
-                                                color: activeLog?.workoutFlag ==
-                                                        true
-                                                    ? c.semanticSuccess
-                                                    : c.textSecondary,
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                    const SizedBox(height: 10),
-                                    Wrap(
-                                      spacing: 6,
-                                      runSpacing: 6,
-                                      children: <Widget>[
-                                        for (final wt in const <String>[
-                                          'Силовая',
-                                          'Бег',
-                                          'Прогулка',
-                                          'Растяжка',
-                                        ])
-                                          _MiniChoiceChip(
-                                            label: wt,
-                                            selected: activeLog?.workoutFlag ==
-                                                    true &&
-                                                activeLog?.workoutType == wt,
-                                            onTap: () {
-                                              _haptic();
-                                              _workoutTypeCtrl.text = wt;
-                                              repo.setWorkout(
-                                                selectedDate,
-                                                workoutFlag: true,
-                                                workoutType: wt,
-                                              );
-                                            },
-                                          ),
-                                      ],
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ],
-                        );
-                      },
-                    ),
-                    const SizedBox(height: 12),
                     // Daily note card -> opens full-screen Markdown editor
                     AppSurface(
                       level: AppSurfaceLevel.surface1,
@@ -780,7 +390,6 @@ class _WeekDaySelectorCell extends StatelessWidget {
   final bool isSelected;
   final bool isFuture;
   final bool hasLog;
-  final bool hasWorkout;
   final VoidCallback onTap;
 
   const _WeekDaySelectorCell({
@@ -789,7 +398,6 @@ class _WeekDaySelectorCell extends StatelessWidget {
     required this.isSelected,
     required this.isFuture,
     required this.hasLog,
-    required this.hasWorkout,
     required this.onTap,
   });
 
@@ -834,9 +442,7 @@ class _WeekDaySelectorCell extends StatelessWidget {
               height: 5,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: hasWorkout
-                    ? c.semanticSuccess
-                    : (hasLog ? c.accentPrimary : Colors.transparent),
+                color: hasLog ? c.accentPrimary : Colors.transparent,
               ),
             ),
           ],

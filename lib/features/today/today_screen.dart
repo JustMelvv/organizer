@@ -16,7 +16,8 @@ import '../../platform/platform_info.dart';
 import '../habits/domain/habit_engine.dart';
 import '../habits/domain/habit_models.dart';
 import '../habits/presentation/habits_providers.dart';
-import '../health/presentation/widgets/today_health_strip.dart';
+import '../health/presentation/health_providers.dart';
+import '../health/presentation/widgets/daily_note_editor_screen.dart';
 import '../tasks/domain/task_models.dart';
 import '../tasks/presentation/tasks_providers.dart';
 import '../tasks/presentation/widgets/project_area_dialogs.dart';
@@ -122,6 +123,9 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
         <({Habit habit, HabitEvaluation eval, Map<LocalDate, HabitLog> logs})>[];
 
     bool isWeeklyHabit(Habit h, HabitEvaluation eval) {
+      if (HabitType.fromValue(h.habitType) == HabitType.anti) {
+        return false;
+      }
       return HabitScheduleType.fromValue(h.scheduleType) ==
               HabitScheduleType.timesPerWeek ||
           eval.weeklyTarget != null;
@@ -141,6 +145,8 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
       if (a.eval.isCompletedToday != b.eval.isCompletedToday) {
         return a.eval.isCompletedToday ? 1 : -1;
       }
+      final areaCmp = HabitEngine.compareWithArea(a.habit, b.habit, areaById);
+      if (areaCmp != 0) return areaCmp;
       final riskCmp =
           riskRank(a.eval.riskState).compareTo(riskRank(b.eval.riskState));
       if (riskCmp != 0) return riskCmp;
@@ -390,6 +396,13 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
                               compactPanel: compactPanel,
                               onTap: () =>
                                   _tapHabitChip(group[idx].habit, today),
+                              onToggleDose: (doseIdx) => ref
+                                  .read(habitRepositoryProvider)
+                                  .toggleMedicationDose(
+                                    group[idx].habit,
+                                    today,
+                                    doseIdx,
+                                  ),
                             ),
                           ],
                         ],
@@ -457,6 +470,13 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
                             compactPanel: compactPanel,
                             onTap: () =>
                                 _tapHabitChip(doneDaily[idx].habit, today),
+                            onToggleDose: (doseIdx) => ref
+                                .read(habitRepositoryProvider)
+                                .toggleMedicationDose(
+                                  doneDaily[idx].habit,
+                                  today,
+                                  doseIdx,
+                                ),
                           ),
                         ],
                       ],
@@ -655,8 +675,6 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: <Widget>[
-                            const TodayHealthStrip(),
-                            const SizedBox(height: 12),
                             Expanded(
                               child: DecoratedBox(
                                 decoration: BoxDecoration(
@@ -677,6 +695,8 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
                                 ),
                               ),
                             ),
+                            const SizedBox(height: 12),
+                            _TodayNoteFooterButton(today: today),
                           ],
                         ),
                       ),
@@ -695,9 +715,9 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
                     buildHabitsSections(compactPanel: false),
                     const SizedBox(height: 16),
                   ],
-                  const TodayHealthStrip(),
-                  const SizedBox(height: 16),
                   buildTasksSections(),
+                  const SizedBox(height: 16),
+                  _TodayNoteFooterButton(today: today),
                 ],
               );
             },
@@ -867,6 +887,7 @@ class _TodayHabitTile extends StatefulWidget {
   final Area? area;
   final bool compactPanel;
   final VoidCallback onTap;
+  final ValueChanged<int>? onToggleDose;
 
   const _TodayHabitTile({
     required this.habit,
@@ -876,6 +897,7 @@ class _TodayHabitTile extends StatefulWidget {
     required this.area,
     required this.compactPanel,
     required this.onTap,
+    this.onToggleDose,
   });
 
   @override
@@ -898,7 +920,11 @@ class _TodayHabitTileState extends State<_TodayHabitTile> {
     final isAtRisk = eval.riskState == HabitRiskState.atRisk;
     final isWeekFailed = eval.riskState == HabitRiskState.weekFailed && !isDone;
     final type = HabitType.fromValue(habit.habitType);
-    final habitColor = c.dotColor(habit.colorToken);
+    final isAntiLimitAtRisk =
+        type == HabitType.anti && eval.isAntiWeeklyLimit && isAtRisk;
+    final hasArea = area != null;
+    final habitColor =
+        hasArea ? c.dotColor(area.colorToken) : c.accentPrimary;
 
     final Color border = _focused
         ? c.accentPrimary
@@ -906,14 +932,14 @@ class _TodayHabitTileState extends State<_TodayHabitTile> {
             ? habitColor.withValues(alpha: 0.48)
             : (isWeekFailed
                 ? c.semanticDanger.withValues(alpha: 0.55)
-                : (isAtRisk
+                : ((isAtRisk && !isAntiLimitAtRisk)
                     ? c.semanticWarning.withValues(alpha: 0.55)
                     : (_hovered ? c.borderStrong : c.borderSubtle))));
     final Color bg = isDone
         ? habitColor.withValues(alpha: 0.08)
         : (isWeekFailed
             ? c.semanticDanger.withValues(alpha: 0.07)
-            : (isAtRisk
+            : ((isAtRisk && !isAntiLimitAtRisk)
                 ? c.semanticWarning.withValues(alpha: 0.07)
                 : (_hovered
                     ? c.bgSurface3
@@ -955,10 +981,14 @@ class _TodayHabitTileState extends State<_TodayHabitTile> {
       }
     }
 
-    final reminderLabel =
-        (habit.reminderTime != null && habit.reminderTime!.isNotEmpty)
+    final medDoses = type == HabitType.medication
+        ? HabitEngine.medicationTimes(habit)
+        : const <String>[];
+    final reminderLabel = medDoses.length > 1
+        ? null
+        : ((habit.reminderTime != null && habit.reminderTime!.isNotEmpty)
             ? habit.reminderTime!
-            : null;
+            : null);
     final hasMetaRow =
         area != null || medLabel != null || reminderLabel != null;
 
@@ -971,7 +1001,9 @@ class _TodayHabitTileState extends State<_TodayHabitTile> {
       leadingIcon = Icons.medication_outlined;
       leadingColor = isWeekFailed
           ? c.semanticDanger
-          : (isAtRisk ? c.semanticWarning : habitColor);
+          : (isAtRisk
+              ? c.semanticWarning
+              : (hasArea ? habitColor : c.textSecondary));
     } else if (type == HabitType.anti) {
       leadingIcon = Icons.block_rounded;
       leadingColor = isWeekFailed ? c.semanticDanger : c.textSecondary;
@@ -979,7 +1011,9 @@ class _TodayHabitTileState extends State<_TodayHabitTile> {
       leadingIcon = Icons.radio_button_unchecked_rounded;
       leadingColor = isWeekFailed
           ? c.semanticDanger
-          : (isAtRisk ? c.semanticWarning : habitColor);
+          : (isAtRisk
+              ? c.semanticWarning
+              : (hasArea ? habitColor : c.textSecondary));
     }
 
     return Semantics(
@@ -1118,6 +1152,82 @@ class _TodayHabitTileState extends State<_TodayHabitTile> {
                           ),
                         ),
                       ],
+                      if (medDoses.length > 1) ...<Widget>[
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          children: <Widget>[
+                            for (var i = 0; i < medDoses.length; i++)
+                              Builder(
+                                builder: (_) {
+                                  final taken = HabitEngine.isMedicationDoseDone(
+                                    habit,
+                                    todayLog,
+                                    i,
+                                  );
+                                  return GestureDetector(
+                                    behavior: HitTestBehavior.opaque,
+                                    onTap: widget.onToggleDose != null
+                                        ? () {
+                                            if (PlatformInfo.isMobile) {
+                                              HapticFeedback.lightImpact();
+                                            }
+                                            widget.onToggleDose!(i);
+                                          }
+                                        : null,
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 7,
+                                        vertical: 3,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: taken
+                                            ? habitColor.withValues(alpha: 0.16)
+                                            : c.bgSurface3,
+                                        borderRadius: BorderRadius.circular(5),
+                                        border: Border.all(
+                                          color: taken
+                                              ? habitColor.withValues(
+                                                  alpha: 0.65,
+                                                )
+                                              : c.borderSubtle,
+                                        ),
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: <Widget>[
+                                          Icon(
+                                            taken
+                                                ? Icons.check_circle_rounded
+                                                : Icons
+                                                    .radio_button_unchecked_rounded,
+                                            size: 12,
+                                            color: taken
+                                                ? habitColor
+                                                : c.textSecondary,
+                                          ),
+                                          const SizedBox(width: 4),
+                                          Text(
+                                            medDoses[i],
+                                            style: AppTypography.tabular(
+                                              AppTypography.meta(c).copyWith(
+                                                fontSize: 11,
+                                                color: taken
+                                                    ? c.textPrimary
+                                                    : c.textSecondary,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                          ],
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -1244,7 +1354,7 @@ class _TodayHabitTileState extends State<_TodayHabitTile> {
                     isWeekFailed
                         ? Icons.error_outline_rounded
                         : Icons.warning_amber_rounded,
-                    size: 14,
+                    size: isAntiLimitAtRisk ? 19 : 15,
                     color: isWeekFailed ? c.semanticDanger : c.semanticWarning,
                   ),
                 ],
@@ -1252,6 +1362,73 @@ class _TodayHabitTileState extends State<_TodayHabitTile> {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _TodayNoteFooterButton extends ConsumerWidget {
+  final LocalDate today;
+
+  const _TodayNoteFooterButton({required this.today});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final c = context.colors;
+    final log = ref.watch(healthLogsMapProvider)[today];
+    final noteText = (log != null && log.deletedAt == null)
+        ? (log.notesMd?.trim() ?? '')
+        : '';
+    final hasNote = noteText.isNotEmpty;
+
+    return AppSurface(
+      level: AppSurfaceLevel.surface1,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      onTap: () => openDailyNoteEditor(context, today),
+      child: Row(
+        children: <Widget>[
+          Icon(
+            Icons.edit_note_rounded,
+            size: 18,
+            color: hasNote ? c.accentPrimary : c.textSecondary,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Text(
+                  'Заметка на сегодня',
+                  style: AppTypography.bodyDesktop(c).copyWith(
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+                if (hasNote)
+                  Text(
+                    noteText.replaceAll('\n', ' '),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTypography.meta(c).copyWith(
+                      fontSize: 11.5,
+                      color: c.textMuted,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            hasNote ? 'Открыть' : 'Написать',
+            style: AppTypography.meta(c).copyWith(color: c.accentPrimary),
+          ),
+          const SizedBox(width: 2),
+          Icon(
+            Icons.chevron_right_rounded,
+            size: 16,
+            color: c.accentPrimary,
+          ),
+        ],
       ),
     );
   }

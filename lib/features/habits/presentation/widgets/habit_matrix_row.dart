@@ -20,6 +20,7 @@ class HabitMatrixRow extends StatefulWidget {
   final LocalDate today;
   final Area? area;
   final void Function(LocalDate date) onTapDay;
+  final void Function(LocalDate date, int doseIndex)? onToggleMedicationDose;
   final void Function(LocalDate date) onLongPressDay;
   final VoidCallback onEdit;
   final bool selected;
@@ -34,6 +35,7 @@ class HabitMatrixRow extends StatefulWidget {
     required this.onTapDay,
     required this.onLongPressDay,
     required this.onEdit,
+    this.onToggleMedicationDose,
     this.area,
     this.selected = false,
   });
@@ -51,13 +53,15 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
     final isCompact = MediaQuery.sizeOf(context).width < 600;
     final cellSize = isCompact ? 24.0 : 28.0;
     final cellGap = isCompact ? 4.0 : 6.0;
+    final isAnti = HabitType.fromValue(widget.habit.habitType) == HabitType.anti;
     final isAtRisk = widget.evaluation.riskState == HabitRiskState.atRisk;
+    final isAntiLimitAtRisk = isAnti && widget.evaluation.isAntiWeeklyLimit && isAtRisk;
     final isWeekFailed =
         widget.evaluation.riskState == HabitRiskState.weekFailed;
 
     final Color borderColor = widget.selected
         ? c.accentPrimary
-        : (isAtRisk
+        : ((isAtRisk && !isAntiLimitAtRisk)
             ? c.semanticWarning.withValues(alpha: 0.45)
             : (isWeekFailed
                 ? c.semanticDanger.withValues(alpha: 0.35)
@@ -65,13 +69,16 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
 
     final Color bgColor = widget.selected
         ? c.bgSurface2
-        : (isAtRisk
+        : ((isAtRisk && !isAntiLimitAtRisk)
             ? c.semanticWarning.withValues(alpha: 0.05)
             : (_hovered ? c.bgSurface2 : c.bgSurface1));
 
-    final habitColor = c.dotColor(widget.habit.colorToken);
+    final hasArea = widget.area != null;
+    final habitColor =
+        hasArea ? c.dotColor(widget.area!.colorToken) : c.textSecondary;
     final isMedication =
         HabitType.fromValue(widget.habit.habitType) == HabitType.medication;
+    final medDoses = HabitEngine.medicationTimes(widget.habit);
     final medCourse = HabitEngine.medicationCourseInfo(
       widget.habit,
       widget.today,
@@ -122,9 +129,18 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
                                 size: 15,
                                 color: habitColor,
                               )
-                            else
+                            else if (isAnti)
+                              Icon(
+                                Icons.block_rounded,
+                                size: 15,
+                                color: isWeekFailed
+                                    ? c.semanticDanger
+                                    : habitColor,
+                              )
+                            else if (hasArea)
                               ColorDot(color: habitColor, size: 7),
-                            const SizedBox(width: 8),
+                            if (isMedication || isAnti || hasArea)
+                              const SizedBox(width: 8),
                             Expanded(
                               child: Text(
                                 widget.habit.name,
@@ -136,6 +152,14 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
                                 ),
                               ),
                             ),
+                            if (isAntiLimitAtRisk) ...<Widget>[
+                              const SizedBox(width: 6),
+                              Icon(
+                                Icons.warning_amber_rounded,
+                                size: 19,
+                                color: c.semanticWarning,
+                              ),
+                            ],
                             Icon(
                               Icons.chevron_right_rounded,
                               size: 16,
@@ -197,11 +221,9 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
                                   color: c.textMuted,
                                 ),
                               ),
-                            if (isAtRisk)
+                            if (isAtRisk && !widget.evaluation.isAntiWeeklyLimit)
                               _RiskBadge(
-                                label: widget.evaluation.isAntiWeeklyLimit
-                                    ? 'Лимит исчерпан'
-                                    : 'Под угрозой',
+                                label: 'Под угрозой',
                                 color: c.semanticWarning,
                               )
                             else if (isWeekFailed)
@@ -213,6 +235,22 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
                               ),
                           ],
                         ),
+                        if (isMedication && medDoses.length > 1) ...<Widget>[
+                          const SizedBox(height: 8),
+                          _MedicationDoseChipsRow(
+                            habit: widget.habit,
+                            doses: medDoses,
+                            log: widget.logsByDate[widget.today],
+                            accentColor:
+                                hasArea ? habitColor : c.accentPrimary,
+                            onToggleDose: widget.onToggleMedicationDose != null
+                                ? (idx) => widget.onToggleMedicationDose!(
+                                      widget.today,
+                                      idx,
+                                    )
+                                : null,
+                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -247,7 +285,8 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
                                 date: widget.weekDays[i],
                                 today: widget.today,
                                 log: widget.logsByDate[widget.weekDays[i]],
-                                habitColor: habitColor,
+                                habitColor:
+                                    hasArea ? habitColor : c.accentPrimary,
                                 size: 42.0,
                                 fillWidth: true,
                                 onTap: () => widget.onTapDay(widget.weekDays[i]),
@@ -279,9 +318,18 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
                                   size: 15,
                                   color: habitColor,
                                 )
-                              else
+                              else if (isAnti)
+                                Icon(
+                                  Icons.block_rounded,
+                                  size: 15,
+                                  color: isWeekFailed
+                                      ? c.semanticDanger
+                                      : habitColor,
+                                )
+                              else if (hasArea)
                                 ColorDot(color: habitColor, size: 7),
-                              const SizedBox(width: 8),
+                              if (isMedication || isAnti || hasArea)
+                                const SizedBox(width: 8),
                               Expanded(
                                 child: Text(
                                   widget.habit.name,
@@ -292,6 +340,14 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
                                   ),
                                 ),
                               ),
+                              if (isAntiLimitAtRisk) ...<Widget>[
+                                const SizedBox(width: 6),
+                                Icon(
+                                  Icons.warning_amber_rounded,
+                                  size: 19,
+                                  color: c.semanticWarning,
+                                ),
+                              ],
                             ],
                           ),
                           const SizedBox(height: 5),
@@ -350,11 +406,9 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
                                     color: c.textMuted,
                                   ),
                                 ),
-                              if (isAtRisk)
+                              if (isAtRisk && !widget.evaluation.isAntiWeeklyLimit)
                                 _RiskBadge(
-                                  label: widget.evaluation.isAntiWeeklyLimit
-                                      ? 'Лимит исчерпан'
-                                      : 'Под угрозой',
+                                  label: 'Под угрозой',
                                   color: c.semanticWarning,
                                 )
                               else if (isWeekFailed)
@@ -366,6 +420,22 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
                                 ),
                             ],
                           ),
+                          if (isMedication && medDoses.length > 1) ...<Widget>[
+                            const SizedBox(height: 8),
+                            _MedicationDoseChipsRow(
+                              habit: widget.habit,
+                              doses: medDoses,
+                              log: widget.logsByDate[widget.today],
+                              accentColor:
+                                  hasArea ? habitColor : c.accentPrimary,
+                              onToggleDose: widget.onToggleMedicationDose != null
+                                  ? (idx) => widget.onToggleMedicationDose!(
+                                        widget.today,
+                                        idx,
+                                      )
+                                  : null,
+                            ),
+                          ],
                         ],
                       ),
                     ),
@@ -381,7 +451,7 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
                           date: widget.weekDays[i],
                           today: widget.today,
                           log: widget.logsByDate[widget.weekDays[i]],
-                          habitColor: habitColor,
+                          habitColor: hasArea ? habitColor : c.accentPrimary,
                           size: cellSize,
                           onTap: () => widget.onTapDay(widget.weekDays[i]),
                           onLongPress: () =>
@@ -434,6 +504,91 @@ class _RiskBadge extends StatelessWidget {
   }
 }
 
+class _MedicationDoseChipsRow extends StatelessWidget {
+  final Habit habit;
+  final List<String> doses;
+  final HabitLog? log;
+  final Color accentColor;
+  final ValueChanged<int>? onToggleDose;
+
+  const _MedicationDoseChipsRow({
+    required this.habit,
+    required this.doses,
+    required this.log,
+    required this.accentColor,
+    required this.onToggleDose,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      children: <Widget>[
+        for (var i = 0; i < doses.length; i++)
+          Builder(
+            builder: (_) {
+              final taken = HabitEngine.isMedicationDoseDone(habit, log, i);
+              return GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: onToggleDose != null
+                    ? () {
+                        if (PlatformInfo.isMobile) {
+                          HapticFeedback.lightImpact();
+                        }
+                        onToggleDose!(i);
+                      }
+                    : null,
+                child: AnimatedContainer(
+                  duration: AppSpacing.anim(context),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: taken
+                        ? accentColor.withValues(alpha: 0.18)
+                        : c.bgSurface2,
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(
+                      color: taken
+                          ? accentColor.withValues(alpha: 0.7)
+                          : c.borderSubtle,
+                      width: 1,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Icon(
+                        taken
+                            ? Icons.check_circle_rounded
+                            : Icons.radio_button_unchecked_rounded,
+                        size: 13,
+                        color: taken ? accentColor : c.textSecondary,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        doses[i],
+                        style: AppTypography.tabular(
+                          AppTypography.meta(c).copyWith(
+                            fontSize: 11.5,
+                            color: taken ? c.textPrimary : c.textSecondary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+      ],
+    );
+  }
+}
+
 class _MatrixDayCell extends StatelessWidget {
   final Habit habit;
   final LocalDate date;
@@ -464,16 +619,29 @@ class _MatrixDayCell extends StatelessWidget {
     final isToday = date == today;
     final completed = HabitEngine.isDayCompleted(habit, log);
     final relapse = HabitEngine.isDayRelapse(habit, log);
-    final isPartial = !completed &&
+    final isQuantPartial = !completed &&
         !relapse &&
         log != null &&
         log!.deletedAt == null &&
         log!.value > 0 &&
         HabitType.fromValue(habit.habitType) == HabitType.quantitative;
+    final medDoses = HabitEngine.medicationTimes(habit);
+    final medDoneCount =
+        HabitType.fromValue(habit.habitType) == HabitType.medication &&
+                medDoses.length > 1
+            ? HabitEngine.medicationDosesDoneCount(habit, log)
+            : 0;
+    final isMedPartial = !completed && medDoneCount > 0;
+    final isPartial = isQuantPartial || isMedPartial;
 
-    final ratio = isPartial && (habit.targetValue ?? 0) > 0
-        ? (log!.value / habit.targetValue!).clamp(0.15, 0.95)
-        : 0.0;
+    final double ratio;
+    if (isQuantPartial && (habit.targetValue ?? 0) > 0) {
+      ratio = (log!.value / habit.targetValue!).clamp(0.15, 0.95);
+    } else if (isMedPartial && medDoses.isNotEmpty) {
+      ratio = (medDoneCount / medDoses.length).clamp(0.15, 0.95);
+    } else {
+      ratio = 0.0;
+    }
 
     final isScheduledWeekday =
         HabitScheduleType.fromValue(habit.scheduleType) ==

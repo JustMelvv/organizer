@@ -98,8 +98,8 @@ class UiPrefsState {
   });
 
   static const List<String> defaultScopeOrder = <String>[
-    'inbox',
     'upcoming',
+    'inbox',
     'all',
   ];
 

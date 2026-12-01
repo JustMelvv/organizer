@@ -8,6 +8,7 @@ import '../../../../core/date/local_date.dart';
 import '../../../../core/widgets/widgets.dart';
 import '../../../../data/db/app_database.dart';
 import '../../../../data/sync/sync_providers.dart';
+import '../../../tasks/presentation/tasks_providers.dart';
 import '../../../tasks/presentation/widgets/project_area_dialogs.dart';
 import '../../domain/habit_analytics.dart';
 import '../../domain/habit_engine.dart';
@@ -81,7 +82,13 @@ class HabitDetailPanel extends ConsumerWidget {
       defaultAtRiskHour: atRiskHour,
     );
 
-    final habitColor = c.dotColor(habit.colorToken);
+    final areas = ref.watch(areasProvider).asData?.value ?? const <Area>[];
+    final area = habit.areaId != null
+        ? areas.where((a) => a.id == habit.areaId).firstOrNull
+        : null;
+    final habitColor =
+        area != null ? c.dotColor(area.colorToken) : c.accentPrimary;
+    final hasArea = area != null;
     final type = HabitType.fromValue(habit.habitType);
     final schedule = HabitScheduleType.fromValue(habit.scheduleType);
     final tod = HabitTimeOfDay.fromValue(habit.timeOfDay);
@@ -109,8 +116,10 @@ class HabitDetailPanel extends ConsumerWidget {
             padding: const EdgeInsets.fromLTRB(16, 12, 12, 10),
             child: Row(
               children: <Widget>[
-                ColorDot(color: habitColor, size: 9),
-                const SizedBox(width: 10),
+                if (hasArea) ...<Widget>[
+                  ColorDot(color: habitColor, size: 9),
+                  const SizedBox(width: 10),
+                ],
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,

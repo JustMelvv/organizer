@@ -1857,7 +1857,7 @@ void main() {
   });
 
   testWidgets(
-      'HabitsScreen separates На сегодня / На неделе and supports По сферам grouping',
+      'HabitsScreen separates На сегодня / На неделе and filters by area',
       (tester) async {
     late AppDatabase db;
     late Directory tempDir;
@@ -1926,9 +1926,12 @@ void main() {
       expect(find.text('Утренняя вода'), findsOneWidget);
       expect(find.text('Бег 3 раза'), findsOneWidget);
 
-      await tester.tap(find.text('По сферам'));
+      await tester.tap(find.text('Все сферы'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Здоровье и тело').last);
       await tester.pump();
-      expect(find.text('Здоровье и тело'), findsAtLeastNWidgets(2));
+      expect(find.text('Утренняя вода'), findsOneWidget);
+      expect(find.byIcon(Icons.calendar_today_rounded), findsOneWidget);
     } finally {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(milliseconds: 50));
@@ -2329,10 +2332,11 @@ void main() {
       expect(find.text('Завершённая задача'), findsOneWidget);
       expect(find.text('ЗАДАЧА'), findsOneWidget);
 
-      await tester.tap(find.text('Архивные привычки (1)'));
+      await tester.tap(find.text('Привычки (1)'));
       await tester.pump();
       expect(find.text('Архивный курс'), findsOneWidget);
       expect(find.text('Повторить'), findsOneWidget);
+      expect(find.text('Заметки (0)'), findsOneWidget);
     } finally {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(milliseconds: 50));

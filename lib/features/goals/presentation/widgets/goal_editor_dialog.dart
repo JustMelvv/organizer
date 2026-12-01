@@ -241,8 +241,8 @@ class _GoalEditorDialogState extends ConsumerState<GoalEditorDialog> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final isMobile =
-        MediaQuery.sizeOf(context).width < AppSpacing.desktopBreakpoint;
+    final screenSize = MediaQuery.sizeOf(context);
+    final isMobile = screenSize.width < AppSpacing.desktopBreakpoint;
     final areas = ref.watch(areasProvider).asData?.value ?? const <Area>[];
     final inputHeight = isMobile
         ? AppSpacing.inputHeightMdMobile
@@ -253,10 +253,16 @@ class _GoalEditorDialogState extends ConsumerState<GoalEditorDialog> {
         _targetDate != null ? _targetDate!.differenceInDays(_startDate) + 1 : null;
 
     return Dialog(
+      insetPadding: isMobile
+          ? const EdgeInsets.symmetric(horizontal: 10, vertical: 16)
+          : const EdgeInsets.symmetric(horizontal: 40, vertical: 24),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 500, maxHeight: 680),
+        constraints: BoxConstraints(
+          maxWidth: isMobile ? double.infinity : 580,
+          maxHeight: isMobile ? screenSize.height * 0.9 : 720,
+        ),
         child: Padding(
-          padding: const EdgeInsets.all(AppSpacing.xl),
+          padding: EdgeInsets.all(isMobile ? AppSpacing.lg : AppSpacing.xl),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -425,24 +431,53 @@ class _GoalEditorDialogState extends ConsumerState<GoalEditorDialog> {
               ],
               if (areas.isNotEmpty) ...<Widget>[
                 const SizedBox(height: 14),
-                Text('Сфера жизни', style: AppTypography.meta(c)),
-                const SizedBox(height: 6),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
+                Row(
                   children: <Widget>[
-                    _OptionChip(
-                      label: 'Без сферы',
-                      selected: _areaId == null,
-                      onTap: () => setState(() => _areaId = null),
-                    ),
-                    for (final a in areas)
-                      _OptionChip(
-                        label: a.name,
-                        dotColor: c.dotColor(a.colorToken),
-                        selected: _areaId == a.id,
-                        onTap: () => setState(() => _areaId = a.id),
+                    Text('Сфера жизни', style: AppTypography.meta(c)),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: AppFilterMenuButton<String?>(
+                          label: _areaId == null
+                              ? 'Без сферы'
+                              : (areas
+                                      .where((a) => a.id == _areaId)
+                                      .firstOrNull
+                                      ?.name ??
+                                  'Без сферы'),
+                          dotColor: _areaId != null
+                              ? c.dotColor(areas
+                                  .where((a) => a.id == _areaId)
+                                  .firstOrNull
+                                  ?.colorToken)
+                              : null,
+                          active: _areaId != null,
+                          tooltip: 'Сфера жизни',
+                          items: <({
+                            String? value,
+                            String label,
+                            Color? dotColor,
+                            bool selected
+                          })>[
+                            (
+                              value: null,
+                              label: 'Без сферы',
+                              dotColor: null,
+                              selected: _areaId == null,
+                            ),
+                            for (final a in areas)
+                              (
+                                value: a.id,
+                                label: a.name,
+                                dotColor: c.dotColor(a.colorToken),
+                                selected: _areaId == a.id,
+                              ),
+                          ],
+                          onSelected: (id) => setState(() => _areaId = id),
+                        ),
                       ),
+                    ),
                   ],
                 ),
               ],
@@ -579,13 +614,11 @@ class _OptionChip extends StatelessWidget {
   final String label;
   final bool selected;
   final VoidCallback onTap;
-  final Color? dotColor;
 
   const _OptionChip({
     required this.label,
     required this.selected,
     required this.onTap,
-    this.dotColor,
   });
 
   @override
@@ -604,20 +637,11 @@ class _OptionChip extends StatelessWidget {
             width: 1,
           ),
         ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            if (dotColor != null) ...<Widget>[
-              ColorDot(color: dotColor, size: 7),
-              const SizedBox(width: 6),
-            ],
-            Text(
-              label,
-              style: AppTypography.meta(c).copyWith(
-                color: selected ? c.textPrimary : c.textSecondary,
-              ),
-            ),
-          ],
+        child: Text(
+          label,
+          style: AppTypography.meta(c).copyWith(
+            color: selected ? c.textPrimary : c.textSecondary,
+          ),
         ),
       ),
     );

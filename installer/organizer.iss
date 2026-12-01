@@ -1,6 +1,6 @@
 ; Inno Setup 6 script for Organizer (personal_os) Windows x64 installer
 #ifndef MyAppVersion
-  #define MyAppVersion "1.1.1"
+  #define MyAppVersion "1.2.0"
 #endif
 
 [Setup]

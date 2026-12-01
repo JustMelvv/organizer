@@ -160,6 +160,9 @@ class HabitsStatisticsView extends StatelessWidget {
               for (final item in analytics.ranking)
                 _HabitRankingRow(
                   item: item,
+                  area: item.habit.areaId != null
+                      ? areas.where((a) => a.id == item.habit.areaId).firstOrNull
+                      : null,
                   onTap: () => onSelectHabit(item.habit.id),
                 ),
             ],
@@ -256,17 +259,19 @@ class _AreaStabilityRow extends StatelessWidget {
 
 class _HabitRankingRow extends StatelessWidget {
   final HabitRegularityRank item;
+  final Area? area;
   final VoidCallback onTap;
 
   const _HabitRankingRow({
     required this.item,
     required this.onTap,
+    this.area,
   });
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final color = c.dotColor(item.habit.colorToken);
+    final color = area != null ? c.dotColor(area!.colorToken) : null;
     final pct30 = item.stats.rate30d.percent;
     final pct7 = item.stats.rate7d.percent;
     final streak = item.stats.evaluation.streakLabel;
@@ -281,8 +286,10 @@ class _HabitRankingRow extends StatelessWidget {
         ),
         child: Row(
           children: <Widget>[
-            ColorDot(color: color, size: 7),
-            const SizedBox(width: 10),
+            if (color != null) ...<Widget>[
+              ColorDot(color: color, size: 7),
+              const SizedBox(width: 10),
+            ],
             Expanded(
               child: Text(
                 item.habit.name,

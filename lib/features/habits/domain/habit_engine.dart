@@ -234,13 +234,92 @@ abstract final class HabitEngine {
     );
   }
 
+  /// Parses comma-separated `HH:mm` reminder times in chronological order.
+  static List<String> parseReminderTimes(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return const <String>[];
+    final seen = <String>{};
+    final valid = <({int mins, String formatted})>[];
+    for (final part in raw.split(',')) {
+      final trimmed = part.trim();
+      final match = RegExp(r'^(\d{1,2}):(\d{2})$').firstMatch(trimmed);
+      if (match == null) continue;
+      final h = int.tryParse(match.group(1)!);
+      final m = int.tryParse(match.group(2)!);
+      if (h == null || m == null || h < 0 || h > 23 || m < 0 || m > 59) {
+        continue;
+      }
+      final formatted =
+          '${h.toString().padLeft(2, '0')}:${m.toString().padLeft(2, '0')}';
+      if (seen.add(formatted)) {
+        valid.add((mins: h * 60 + m, formatted: formatted));
+      }
+    }
+    valid.sort((a, b) => a.mins.compareTo(b.mins));
+    return valid.map((e) => e.formatted).toList(growable: false);
+  }
+
+  /// Formats multiple `HH:mm` reminder times into canonical sorted storage string.
+  static String? formatReminderTimes(Iterable<String> times) {
+    final parsed = parseReminderTimes(times.join(','));
+    if (parsed.isEmpty) return null;
+    return parsed.join(',');
+  }
+
+  /// Scheduled dose times for a [HabitType.medication] habit.
+  static List<String> medicationTimes(Habit habit) {
+    if (HabitType.fromValue(habit.habitType) != HabitType.medication) {
+      return const <String>[];
+    }
+    return parseReminderTimes(habit.reminderTime);
+  }
+
+  /// Bitmask of completed medication doses for [log].
+  static int medicationDoseMask(Habit habit, HabitLog? log) {
+    if (log == null || log.deletedAt != null) return 0;
+    final doses = medicationTimes(habit);
+    if (doses.length <= 1) {
+      return log.status == HabitLogStatus.completed.value ? 1 : 0;
+    }
+    final fullMask = (1 << doses.length) - 1;
+    final valInt = log.value.round();
+    if (log.status == HabitLogStatus.partial.value || valInt > 1) {
+      return valInt & fullMask;
+    }
+    if (log.status == HabitLogStatus.completed.value) {
+      return fullMask;
+    }
+    return 0;
+  }
+
+  /// Whether dose [doseIndex] is marked as taken on [log].
+  static bool isMedicationDoseDone(Habit habit, HabitLog? log, int doseIndex) {
+    return (medicationDoseMask(habit, log) & (1 << doseIndex)) != 0;
+  }
+
+  /// Number of completed medication doses on [log].
+  static int medicationDosesDoneCount(Habit habit, HabitLog? log) {
+    final doses = medicationTimes(habit);
+    final mask = medicationDoseMask(habit, log);
+    var count = 0;
+    for (var i = 0; i < doses.length; i++) {
+      if ((mask & (1 << i)) != 0) count++;
+    }
+    return count;
+  }
+
   /// Whether [log] satisfies completion for [habit] on that single day.
   static bool isDayCompleted(Habit habit, HabitLog? log) {
     if (log == null || log.deletedAt != null) return false;
     final type = HabitType.fromValue(habit.habitType);
     return switch (type) {
       HabitType.binary => log.status == HabitLogStatus.completed.value,
-      HabitType.medication => log.status == HabitLogStatus.completed.value,
+      HabitType.medication => () {
+          final doses = medicationTimes(habit);
+          if (doses.length <= 1) {
+            return log.status == HabitLogStatus.completed.value;
+          }
+          return medicationDosesDoneCount(habit, log) >= doses.length;
+        }(),
       HabitType.quantitative =>
         log.status == HabitLogStatus.completed.value ||
             (habit.targetValue != null &&
@@ -304,15 +383,12 @@ abstract final class HabitEngine {
   }
 
   static int _resolveRiskMinutes(String? reminderTime, int defaultHour) {
-    if (reminderTime != null) {
-      final parts = reminderTime.split(':');
-      if (parts.length == 2) {
-        final h = int.tryParse(parts[0]);
-        final m = int.tryParse(parts[1]);
-        if (h != null && m != null && h >= 0 && h < 24 && m >= 0 && m < 60) {
-          return h * 60 + m;
-        }
-      }
+    final times = parseReminderTimes(reminderTime);
+    if (times.isNotEmpty) {
+      final parts = times.last.split(':');
+      final h = int.parse(parts[0]);
+      final m = int.parse(parts[1]);
+      return h * 60 + m;
     }
     return defaultHour.clamp(0, 23) * 60;
   }
@@ -606,5 +682,25 @@ abstract final class HabitEngine {
     final tierCmp = _scheduleSortTier(a).compareTo(_scheduleSortTier(b));
     if (tierCmp != 0) return tierCmp;
     return a.sortOrder.compareTo(b.sortOrder);
+  }
+
+  /// Groups habits within a time-of-day section by their Life Area so habits
+  /// belonging to the same area appear adjacent to one another.
+  static int compareWithArea(
+    Habit a,
+    Habit b,
+    Map<String, Area> areaById,
+  ) {
+    final areaA = a.areaId != null ? areaById[a.areaId] : null;
+    final areaB = b.areaId != null ? areaById[b.areaId] : null;
+    if ((areaA != null) != (areaB != null)) {
+      return areaA != null ? -1 : 1;
+    }
+    if (areaA != null && areaB != null && areaA.id != areaB.id) {
+      final nameCmp = areaA.name.compareTo(areaB.name);
+      if (nameCmp != 0) return nameCmp;
+      return areaA.id.compareTo(areaB.id);
+    }
+    return compareByFrequency(a, b);
   }
 }

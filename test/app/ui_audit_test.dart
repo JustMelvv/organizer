@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:drift/drift.dart' show driftRuntimeOptions;
@@ -9,12 +10,21 @@ import 'package:personal_os/app/state/ui_prefs_provider.dart';
 import 'package:personal_os/app/theme/app_colors.dart';
 import 'package:personal_os/app/theme/app_spacing.dart';
 import 'package:personal_os/app/theme/app_theme.dart';
+import 'package:personal_os/core/date/local_date.dart';
 import 'package:personal_os/core/widgets/widgets.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/db/database_provider.dart';
+import 'package:personal_os/data/sync/sync_coordinator.dart';
+import 'package:personal_os/data/sync/sync_providers.dart';
 import 'package:personal_os/features/goals/presentation/widgets/goal_editor_dialog.dart';
+import 'package:personal_os/features/habits/data/habit_repository.dart';
+import 'package:personal_os/features/habits/domain/habit_engine.dart';
+import 'package:personal_os/features/habits/domain/habit_models.dart';
 import 'package:personal_os/features/habits/presentation/widgets/habit_editor_sheet.dart';
+import 'package:personal_os/features/tasks/data/task_repository.dart';
 import 'package:personal_os/features/tasks/presentation/widgets/project_area_dialogs.dart';
+import 'package:personal_os/features/today/today_screen.dart';
+import 'package:personal_os/platform/notifications/notification_scheduler.dart';
 import 'package:personal_os/platform/updates/app_update_service.dart';
 
 double _contrastRatio(Color a, Color b) {
@@ -213,5 +223,144 @@ void main() {
           .githubUpdateRepo,
       'JustMelvv/organizer',
     );
+    expect(
+      UiPrefsState.defaultScopeOrder,
+      <String>['upcoming', 'inbox', 'all'],
+    );
+  });
+
+  test('Multi-dose medication logs and schedules notifications per intake',
+      () async {
+    final db = AppDatabase(NativeDatabase.memory());
+    final tempDir = await Directory.systemTemp.createTemp('med_doses_test_');
+    final sync = SyncCoordinator(
+      db: db,
+      spoolDirProvider: () async => tempDir,
+    );
+    try {
+      final repo = HabitRepository(db: db, sync: sync);
+      final today = LocalDate(2026, 12, 2);
+      final id = await repo.createHabit(
+        name: 'Витамины',
+        habitType: HabitType.medication,
+        reminderTime: '21:00, 08:00, 14:00',
+        courseStartDate: today.toIsoString(),
+        courseDurationDays: 10,
+      );
+      final habit = await (db.select(db.habits)
+            ..where((h) => h.id.equals(id)))
+          .getSingle();
+
+      final doses = HabitEngine.medicationTimes(habit);
+      expect(doses, <String>['08:00', '14:00', '21:00']);
+
+      await repo.toggleMedicationDose(habit, today, 0);
+      var log = await (db.select(db.habitLogs)
+            ..where((l) => l.habitId.equals(id)))
+          .getSingleOrNull();
+      expect(HabitEngine.isMedicationDoseDone(habit, log, 0), isTrue);
+      expect(HabitEngine.isMedicationDoseDone(habit, log, 1), isFalse);
+      expect(HabitEngine.isDayCompleted(habit, log), isFalse);
+
+      final plannedAfterFirst = NotificationPlanner.planUpcoming(
+        tasks: const <Task>[],
+        habits: <Habit>[habit],
+        logsByHabit: <String, Map<LocalDate, HabitLog>>{
+          id: <LocalDate, HabitLog>{today: log!},
+        },
+        now: DateTime(2026, 12, 2, 7, 0),
+        horizonDays: 1,
+      );
+      expect(plannedAfterFirst.map((r) => '${r.hour}:${r.minute}').toList(),
+          <String>['14:0', '21:0']);
+
+      await repo.toggleMedicationDose(habit, today, 1);
+      await repo.toggleMedicationDose(habit, today, 2);
+      log = await (db.select(db.habitLogs)
+            ..where((l) => l.habitId.equals(id)))
+          .getSingleOrNull();
+      expect(HabitEngine.medicationDosesDoneCount(habit, log), 3);
+      expect(HabitEngine.isDayCompleted(habit, log), isTrue);
+    } finally {
+      await sync.dispose();
+      await db.close();
+      if (await tempDir.exists()) {
+        await tempDir.delete(recursive: true);
+      }
+    }
+  });
+
+  testWidgets(
+      'TodayScreen shows anti-habits, omits sleep/energy strip, keeps note button at bottom',
+      (tester) async {
+    late AppDatabase db;
+    late Directory tempDir;
+    late SyncCoordinator sync;
+    final today = LocalDate.today();
+
+    await tester.runAsync(() async {
+      db = AppDatabase(NativeDatabase.memory());
+      tempDir = await Directory.systemTemp.createTemp('today_anti_test_');
+      sync = SyncCoordinator(
+        db: db,
+        spoolDirProvider: () async => tempDir,
+      );
+      final taskRepo = TaskRepository(db: db, sync: sync);
+      final habitRepo = HabitRepository(db: db, sync: sync);
+      final areaId =
+          await taskRepo.createArea(name: 'Здоровье', colorToken: 'sage');
+      final antiId = await habitRepo.createHabit(
+        name: 'Без сладкого',
+        areaId: areaId,
+        habitType: HabitType.anti,
+        targetPerWeek: 1,
+        timeOfDay: HabitTimeOfDay.anytime,
+      );
+      final antiHabit = await (db.select(db.habits)
+            ..where((h) => h.id.equals(antiId)))
+          .getSingle();
+      await habitRepo.markAntiRelapse(antiHabit, today);
+    });
+
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    try {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            databaseProvider.overrideWithValue(db),
+            syncCoordinatorProvider.overrideWithValue(sync),
+          ],
+          child: MaterialApp(
+            theme: buildAppTheme(),
+            home: const Scaffold(body: TodayScreen()),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 120)),
+      );
+      await tester.pump();
+
+      expect(find.text('Без сладкого'), findsOneWidget);
+      expect(find.text('Лимит исчерпан'), findsNothing);
+      expect(find.byIcon(Icons.warning_amber_rounded), findsOneWidget);
+      expect(find.text('Сон и энергия'), findsNothing);
+      expect(find.text('Заметка на сегодня'), findsOneWidget);
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.runAsync(() async {
+        await sync.dispose();
+        await db.close();
+        if (await tempDir.exists()) {
+          await tempDir.delete(recursive: true);
+        }
+      });
+    }
   });
 }

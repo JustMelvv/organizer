@@ -181,12 +181,17 @@ class _CreateNamedEntityDialogState extends State<_CreateNamedEntityDialog> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final isMobile =
+        MediaQuery.sizeOf(context).width < AppSpacing.desktopBreakpoint;
 
     return Dialog(
+      insetPadding: isMobile
+          ? const EdgeInsets.symmetric(horizontal: 10, vertical: 16)
+          : const EdgeInsets.symmetric(horizontal: 40, vertical: 24),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 400),
+        constraints: BoxConstraints(maxWidth: isMobile ? double.infinity : 480),
         child: Padding(
-          padding: const EdgeInsets.all(AppSpacing.xl),
+          padding: EdgeInsets.all(isMobile ? AppSpacing.lg : AppSpacing.xl),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -351,15 +356,22 @@ Future<bool> showConfirmDeleteDialog(
     context: context,
     builder: (ctx) {
       final c = ctx.colors;
+      final isMobile =
+          MediaQuery.sizeOf(ctx).width < AppSpacing.desktopBreakpoint;
       return Dialog(
+        insetPadding: isMobile
+            ? const EdgeInsets.symmetric(horizontal: 12, vertical: 16)
+            : const EdgeInsets.symmetric(horizontal: 40, vertical: 24),
         backgroundColor: c.bgSurface2,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppSpacing.radiusCard),
           side: BorderSide(color: c.borderStrong, width: 1),
         ),
-        child: Container(
-          width: 380,
-          padding: const EdgeInsets.all(20),
+        child: ConstrainedBox(
+          constraints:
+              BoxConstraints(maxWidth: isMobile ? double.infinity : 420),
+          child: Padding(
+            padding: const EdgeInsets.all(20),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -393,6 +405,7 @@ Future<bool> showConfirmDeleteDialog(
                 ],
               ),
             ],
+            ),
           ),
         ),
       );

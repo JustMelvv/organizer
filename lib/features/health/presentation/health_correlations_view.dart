@@ -8,6 +8,7 @@ import '../../../core/date/local_date.dart';
 import '../../../core/widgets/widgets.dart';
 import '../../../data/db/app_database.dart';
 import '../../habits/presentation/habits_providers.dart';
+import '../../tasks/presentation/tasks_providers.dart';
 import '../domain/health_analytics.dart';
 import 'health_providers.dart';
 import 'widgets/health_correlation_chart.dart';
@@ -24,10 +25,12 @@ class HealthCorrelationsView extends ConsumerWidget {
     final today = LocalDate.today();
 
     final rangeDays = ref.watch(healthRangeDaysProvider);
-    final metricKind = ref.watch(selectedCorrelationMetricProvider);
+    const metricKind = HealthMetricKind.sleepHours;
     final healthLogs = ref.watch(healthLogsMapProvider);
     final habits = ref.watch(habitsProvider).asData?.value ?? const <Habit>[];
     final habitLogs = ref.watch(habitLogsMapProvider);
+    final areas = ref.watch(areasProvider).asData?.value ?? const <Area>[];
+    final areaById = <String, Area>{for (final a in areas) a.id: a};
 
     final summary = HealthAnalyticsEngine.summarizePeriod(
       logsByDate: healthLogs,
@@ -69,34 +72,16 @@ class HealthCorrelationsView extends ConsumerWidget {
                 ],
               ],
             ),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: <Widget>[
-                for (final kind in HealthMetricKind.values)
-                  _SegmentPill(
-                    label: kind.label,
-                    selected: metricKind == kind,
-                    onTap: () => ref
-                        .read(selectedCorrelationMetricProvider.notifier)
-                        .select(kind),
-                  ),
-              ],
-            ),
           ],
         ),
         const SizedBox(height: 16),
-        // KPI cards
+        // Sleep KPI cards
         LayoutBuilder(
           builder: (context, constraints) {
-            final cols = constraints.maxWidth >= 680 ? 4 : 2;
-            final w = (constraints.maxWidth - (cols - 1) * 10) / cols;
-            final delta = summary.weightDeltaKg;
-            final deltaLabel = delta == null
-                ? 'записей: ${summary.loggedDays}'
-                : (delta == 0
-                    ? 'без изменений'
-                    : '${delta > 0 ? '+' : ''}${delta.toStringAsFixed(1)} кг за $rangeDays дн');
+            final twoCols = constraints.maxWidth >= 520;
+            final w = twoCols
+                ? (constraints.maxWidth - 10) / 2
+                : constraints.maxWidth;
 
             return Wrap(
               spacing: 10,
@@ -108,33 +93,15 @@ class HealthCorrelationsView extends ConsumerWidget {
                   value: summary.avgSleepHours != null
                       ? '${summary.avgSleepHours!.toStringAsFixed(1)} ч'
                       : '—',
-                  sub: summary.avgSleepQuality != null
-                      ? 'качество ${summary.avgSleepQuality!.toStringAsFixed(1)}/5'
-                      : 'дней: ${summary.loggedDays}',
+                  sub: 'за $rangeDays дн · записей: ${summary.loggedDays}',
                 ),
                 _KpiCard(
                   width: w,
-                  label: 'Энергия / Настр.',
-                  value: summary.avgEnergy != null
-                      ? summary.avgEnergy!.toStringAsFixed(1)
+                  label: 'Качество сна',
+                  value: summary.avgSleepQuality != null
+                      ? '${summary.avgSleepQuality!.toStringAsFixed(1)}/5'
                       : '—',
-                  sub: summary.avgMood != null
-                      ? 'настроение ${summary.avgMood!.toStringAsFixed(1)}/5'
-                      : 'шкала 1–5',
-                ),
-                _KpiCard(
-                  width: w,
-                  label: 'Вес',
-                  value: summary.latestWeightKg != null
-                      ? '${summary.latestWeightKg!.toStringAsFixed(1)} кг'
-                      : '—',
-                  sub: deltaLabel,
-                ),
-                _KpiCard(
-                  width: w,
-                  label: 'Тренировки',
-                  value: '${summary.workoutsCount}',
-                  sub: 'за $rangeDays дн',
+                  sub: 'шкала 1–5',
                 ),
               ],
             );
@@ -146,59 +113,31 @@ class HealthCorrelationsView extends ConsumerWidget {
           metricKind: metricKind,
         ),
         const SizedBox(height: 16),
-        // Sleep threshold & workout impact comparison
-        LayoutBuilder(
-          builder: (context, constraints) {
-            final twoCols = constraints.maxWidth >= 640;
-            final w = twoCols
-                ? (constraints.maxWidth - 10) / 2
-                : constraints.maxWidth;
-            return Wrap(
-              spacing: 10,
-              runSpacing: 10,
-              children: <Widget>[
-                SizedBox(
-                  width: w,
-                  child: _ComparisonCard(
-                    title: 'Влияние сна на привычки',
-                    leftLabel: 'Сон ≥ 7.5 ч',
-                    leftRate: report.habitRateGoodSleep,
-                    rightLabel: 'Сон < 7.5 ч',
-                    rightRate: report.habitRateLowSleep,
-                  ),
-                ),
-                SizedBox(
-                  width: w,
-                  child: _ComparisonCard(
-                    title: 'Тренировки и дисциплина',
-                    leftLabel: 'В дни тренировок',
-                    leftRate: report.habitRateWorkoutDay,
-                    rightLabel: 'В дни отдыха',
-                    rightRate: report.habitRateRestDay,
-                  ),
-                ),
-              ],
-            );
-          },
+        _ComparisonCard(
+          title: 'Влияние сна на привычки',
+          leftLabel: 'Сон ≥ 7.5 ч',
+          leftRate: report.habitRateGoodSleep,
+          rightLabel: 'Сон < 7.5 ч',
+          rightRate: report.habitRateLowSleep,
         ),
         const SizedBox(height: 20),
         Text(
-          'Корреляция привычек с состоянием (r Пирсона)',
+          'Корреляция привычек со сном (r Пирсона)',
           style: AppTypography.sectionTitle(c),
         ),
         const SizedBox(height: 8),
         if (report.perHabit.isEmpty)
           AppSurface(
-            level: AppSurfaceLevel.surface2,
-            padding: const EdgeInsets.all(14),
+            level: AppSurfaceLevel.surface1,
+            padding: const EdgeInsets.all(AppSpacing.lg),
             child: Text(
-              'Добавьте привычки и отмечайте сон/энергию минимум 3 дня, чтобы увидеть корреляции.',
+              'Добавьте привычки и отмечайте сон минимум 3 дня, чтобы увидеть корреляции.',
               style: AppTypography.meta(c),
             ),
           )
         else
           AppSurface(
-            level: AppSurfaceLevel.surface2,
+            level: AppSurfaceLevel.surface1,
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
             child: Column(
               children: <Widget>[
@@ -217,20 +156,6 @@ class HealthCorrelationsView extends ConsumerWidget {
                           style: AppTypography.meta(c),
                         ),
                       ),
-                      Expanded(
-                        child: Text(
-                          'Энергия',
-                          textAlign: TextAlign.right,
-                          style: AppTypography.meta(c),
-                        ),
-                      ),
-                      Expanded(
-                        child: Text(
-                          'Настр.',
-                          textAlign: TextAlign.right,
-                          style: AppTypography.meta(c),
-                        ),
-                      ),
                     ],
                   ),
                 ),
@@ -244,8 +169,14 @@ class HealthCorrelationsView extends ConsumerWidget {
                           flex: 3,
                           child: Row(
                             children: <Widget>[
-                              ColorDot(token: item.habit.colorToken, size: 6),
-                              const SizedBox(width: 8),
+                              if (item.habit.areaId != null &&
+                                  areaById[item.habit.areaId] != null) ...<Widget>[
+                                ColorDot(
+                                  token: areaById[item.habit.areaId]!.colorToken,
+                                  size: 6,
+                                ),
+                                const SizedBox(width: 8),
+                              ],
                               Expanded(
                                 child: Text(
                                   item.habit.name,
@@ -260,12 +191,6 @@ class HealthCorrelationsView extends ConsumerWidget {
                         ),
                         Expanded(
                           child: _CorrValueText(value: item.sleepCorrelation),
-                        ),
-                        Expanded(
-                          child: _CorrValueText(value: item.energyCorrelation),
-                        ),
-                        Expanded(
-                          child: _CorrValueText(value: item.moodCorrelation),
                         ),
                       ],
                     ),

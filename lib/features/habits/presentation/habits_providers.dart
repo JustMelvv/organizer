@@ -46,6 +46,7 @@ class SelectedWeekStartNotifier extends Notifier<LocalDate> {
   void previousWeek() => state = state.addWeeks(-1);
   void nextWeek() => state = state.addWeeks(1);
   void goToCurrentWeek() => state = LocalDate.today().startOfWeek;
+  void selectWeek(LocalDate monday) => state = monday.startOfWeek;
 }
 
 final selectedWeekStartProvider =

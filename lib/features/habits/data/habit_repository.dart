@@ -203,12 +203,41 @@ class HabitRepository {
     ]);
   }
 
-  /// Toggles a `binary` habit log for [date].
+  /// Toggles a `binary` (or single/multi-dose `medication`) habit log for [date].
   Future<void> toggleBinaryDay(Habit habit, LocalDate date) async {
     final logId = '${habit.id}:${date.toIsoString()}';
     final existing = await (db.select(db.habitLogs)
           ..where((l) => l.id.equals(logId)))
         .getSingleOrNull();
+
+    final doses = HabitEngine.medicationTimes(habit);
+    if (HabitType.fromValue(habit.habitType) == HabitType.medication &&
+        doses.length > 1) {
+      final fullMask = (1 << doses.length) - 1;
+      final currentMask = HabitEngine.medicationDoseMask(habit, existing);
+      if ((currentMask & fullMask) == fullMask) {
+        await clearDayLog(habit.id, date);
+        return;
+      }
+      var nextMask = currentMask;
+      for (var i = 0; i < doses.length; i++) {
+        if ((nextMask & (1 << i)) == 0) {
+          nextMask |= (1 << i);
+          break;
+        }
+      }
+      final status = (nextMask & fullMask) == fullMask
+          ? HabitLogStatus.completed.value
+          : HabitLogStatus.partial.value;
+      await _upsertLog(
+        habitId: habit.id,
+        date: date,
+        status: status,
+        value: nextMask.toDouble(),
+      );
+      return;
+    }
+
     final isCurrentlyDone = existing != null &&
         existing.deletedAt == null &&
         existing.status == HabitLogStatus.completed.value;
@@ -223,6 +252,40 @@ class HabitRepository {
         value: 1.0,
       );
     }
+  }
+
+  /// Toggles an individual scheduled intake [doseIndex] for a multi-dose
+  /// `medication` habit on [date].
+  Future<void> toggleMedicationDose(
+    Habit habit,
+    LocalDate date,
+    int doseIndex,
+  ) async {
+    final doses = HabitEngine.medicationTimes(habit);
+    if (doses.length <= 1) {
+      await toggleBinaryDay(habit, date);
+      return;
+    }
+    final logId = '${habit.id}:${date.toIsoString()}';
+    final existing = await (db.select(db.habitLogs)
+          ..where((l) => l.id.equals(logId)))
+        .getSingleOrNull();
+    final fullMask = (1 << doses.length) - 1;
+    final currentMask = HabitEngine.medicationDoseMask(habit, existing);
+    final nextMask = currentMask ^ (1 << doseIndex);
+    if (nextMask == 0) {
+      await clearDayLog(habit.id, date);
+      return;
+    }
+    final status = (nextMask & fullMask) == fullMask
+        ? HabitLogStatus.completed.value
+        : HabitLogStatus.partial.value;
+    await _upsertLog(
+      habitId: habit.id,
+      date: date,
+      status: status,
+      value: nextMask.toDouble(),
+    );
   }
 
   /// Adds `+step` (or wraps back to 0 if already at/above target) for `quantitative`.

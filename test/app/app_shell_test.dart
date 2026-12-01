@@ -89,7 +89,7 @@ void main() {
     await tester.tap(find.text('Здоровье'));
     await _pumpFrames(tester);
     expect(find.text('Здоровье и состояние'), findsOneWidget);
-    expect(find.text('Энергия (1–5)'), findsOneWidget);
+    expect(find.text('Качество сна (1–5)'), findsOneWidget);
 
     // Switch to Settings and change accent preset
     await tester.tap(find.text('Настройки'));

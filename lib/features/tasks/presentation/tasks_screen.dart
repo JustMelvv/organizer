@@ -170,10 +170,6 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
     final scopeTitle = _scopeTitle(scope, areaById, projectById);
     final repo = ref.read(taskRepositoryProvider);
     final orderedModes = uiPrefs.resolvedViewModeOrder;
-    final orderedScopeKeys = uiPrefs.resolvedScopeKeys(
-      areaIds: areas.map((a) => a.id),
-      projectIds: projects.map((p) => p.id),
-    );
 
     Widget buildTaskTile(Task t) {
       final subs = subtasksByTask[t.id] ?? const <Subtask>[];
@@ -313,47 +309,239 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
       await repo.deleteProject(projectId);
     }
 
-    final scopeMenuItems =
-        <({TaskListScope value, String label, Color? dotColor, bool selected})>[
-      for (final key in orderedScopeKeys)
-        if (key == 'inbox')
-          (
-            value: const TaskListScope.inbox(),
-            label: inboxCount > 0 ? 'Входящие ($inboxCount)' : 'Входящие',
-            dotColor: null,
-            selected: scope == const TaskListScope.inbox(),
+    Future<void> openScopePicker() async {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => _ScopeReorderDialog(
+          inboxCount: inboxCount,
+          areaById: areaById,
+          projectById: projectById,
+        ),
+      );
+    }
+
+    final scopeButton = viewMode == TaskViewMode.table
+        ? null
+        : InkWell(
+            borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
+            onTap: openScopePicker,
+            child: Semantics(
+              button: true,
+              label: 'Выбрать раздел: $scopeTitle',
+              child: Container(
+                height: isDesktop
+                    ? AppSpacing.controlHeightSm
+                    : AppSpacing.controlHeightSmMobile,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                decoration: BoxDecoration(
+                  color: c.bgSurface1,
+                  borderRadius:
+                      BorderRadius.circular(AppSpacing.radiusControl),
+                  border: Border.all(color: c.borderSubtle, width: 1),
+                ),
+                child: Row(
+                  mainAxisSize:
+                      isDesktop ? MainAxisSize.min : MainAxisSize.max,
+                  children: <Widget>[
+                    if (scope.kind == TaskScopeKind.area) ...<Widget>[
+                      ColorDot(
+                        token: areaById[scope.targetId]?.colorToken,
+                        size: 6,
+                      ),
+                      const SizedBox(width: 6),
+                    ] else if (scope.kind == TaskScopeKind.project) ...<Widget>[
+                      ColorDot(
+                        token: projectById[scope.targetId]?.colorToken,
+                        size: 6,
+                      ),
+                      const SizedBox(width: 6),
+                    ],
+                    if (isDesktop)
+                      Text(
+                        scopeTitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTypography.meta(c).copyWith(
+                          fontSize: 12,
+                          color: c.textPrimary,
+                        ),
+                      )
+                    else
+                      Expanded(
+                        child: Text(
+                          scopeTitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTypography.meta(c).copyWith(
+                            fontSize: 12,
+                            color: c.textPrimary,
+                          ),
+                        ),
+                      ),
+                    const SizedBox(width: 4),
+                    Icon(
+                      Icons.keyboard_arrow_down_rounded,
+                      size: 16,
+                      color: c.textSecondary,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+
+    final filterMenuButton = (viewMode == TaskViewMode.list ||
+            viewMode == TaskViewMode.timeline ||
+            (activeProject != null && viewMode == TaskViewMode.kanban))
+        ? PopupMenuButton<String>(
+            color: c.bgSurface2,
+            tooltip: 'Параметры отображения',
+            onSelected: (value) {
+              if (value == 'toggle_completed') {
+                ref
+                    .read(uiPrefsProvider.notifier)
+                    .setShowCompletedTasks(!showCompleted);
+              } else if (value == 'toggle_status_sections' &&
+                  activeProject != null) {
+                repo.updateProject(
+                  activeProject.id,
+                  useStatusSections: !projectUseStatusSections,
+                );
+              } else if (value.startsWith('status:') &&
+                  activeProject != null &&
+                  projectVisibleStatuses != null) {
+                final statusVal = value.substring(7);
+                final st = TaskStatus.fromValue(statusVal);
+                final next = Set<TaskStatus>.from(projectVisibleStatuses);
+                if (next.contains(st)) {
+                  if (next.length <= 1) return;
+                  next.remove(st);
+                } else {
+                  next.add(st);
+                }
+                repo.updateProject(
+                  activeProject.id,
+                  visibleStatusesJson:
+                      ProjectStatusConfigHelper.encodeVisibleStatuses(next),
+                  updateVisibleStatuses: true,
+                );
+              }
+            },
+            itemBuilder: (_) => <PopupMenuEntry<String>>[
+              if ((viewMode == TaskViewMode.list && !projectUseStatusSections) ||
+                  viewMode == TaskViewMode.timeline)
+                PopupMenuItem<String>(
+                  value: 'toggle_completed',
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Icon(
+                        showCompleted
+                            ? Icons.check_box_rounded
+                            : Icons.check_box_outline_blank_rounded,
+                        size: 16,
+                        color: showCompleted ? c.accentPrimary : c.textSecondary,
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        'Показывать готовые',
+                        style: AppTypography.bodyDesktop(c),
+                      ),
+                    ],
+                  ),
+                ),
+              if (activeProject != null && viewMode == TaskViewMode.list)
+                PopupMenuItem<String>(
+                  value: 'toggle_status_sections',
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Icon(
+                        projectUseStatusSections
+                            ? Icons.check_box_rounded
+                            : Icons.check_box_outline_blank_rounded,
+                        size: 16,
+                        color: projectUseStatusSections
+                            ? c.accentPrimary
+                            : c.textSecondary,
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        'Секции по статусам',
+                        style: AppTypography.bodyDesktop(c),
+                      ),
+                    ],
+                  ),
+                ),
+              if (activeProject != null &&
+                  ((viewMode == TaskViewMode.list &&
+                          projectUseStatusSections) ||
+                      viewMode == TaskViewMode.kanban)) ...<PopupMenuEntry<String>>[
+                const PopupMenuDivider(),
+                for (final st in TaskStatus.values)
+                  PopupMenuItem<String>(
+                    value: 'status:${st.value}',
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Icon(
+                          projectVisibleStatuses!.contains(st)
+                              ? Icons.check_box_rounded
+                              : Icons.check_box_outline_blank_rounded,
+                          size: 16,
+                          color: projectVisibleStatuses.contains(st)
+                              ? c.accentPrimary
+                              : c.textSecondary,
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          st.label,
+                          style: AppTypography.bodyDesktop(c),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ],
+            child: Semantics(
+              button: true,
+              label: 'Параметры отображения',
+              child: Container(
+                height: isDesktop
+                    ? AppSpacing.controlHeightSm
+                    : AppSpacing.controlHeightSmMobile,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                decoration: BoxDecoration(
+                  color: showCompleted ? c.bgSurface2 : c.bgSurface1,
+                  borderRadius:
+                      BorderRadius.circular(AppSpacing.radiusControl),
+                  border: Border.all(
+                    color: showCompleted ? c.borderStrong : c.borderSubtle,
+                    width: 1,
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Icon(
+                      Icons.tune_rounded,
+                      size: 15,
+                      color: showCompleted ? c.textPrimary : c.textSecondary,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      'Фильтры',
+                      style: AppTypography.meta(c).copyWith(
+                        fontSize: 12,
+                        color: showCompleted ? c.textPrimary : c.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           )
-        else if (key == 'upcoming')
-          (
-            value: const TaskListScope.upcoming(),
-            label: 'Предстоящие',
-            dotColor: null,
-            selected: scope == const TaskListScope.upcoming(),
-          )
-        else if (key == 'all')
-          (
-            value: const TaskListScope.all(),
-            label: 'Все',
-            dotColor: null,
-            selected: scope == const TaskListScope.all(),
-          )
-        else if (key.startsWith('area:') &&
-            areaById.containsKey(key.substring(5)))
-          (
-            value: TaskListScope.area(key.substring(5)),
-            label: areaById[key.substring(5)]!.name,
-            dotColor: c.dotColor(areaById[key.substring(5)]!.colorToken),
-            selected: scope == TaskListScope.area(key.substring(5)),
-          )
-        else if (key.startsWith('project:') &&
-            projectById.containsKey(key.substring(8)))
-          (
-            value: TaskListScope.project(key.substring(8)),
-            label: projectById[key.substring(8)]!.name,
-            dotColor: c.dotColor(projectById[key.substring(8)]!.colorToken),
-            selected: scope == TaskListScope.project(key.substring(8)),
-          ),
-    ];
+        : null;
 
     final listContent = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -493,7 +681,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
             ],
           ),
         ),
-        // Single compact view + filter toolbar
+        // View mode + scope/filter toolbar
         Container(
           padding: EdgeInsets.symmetric(
             horizontal: AppSpacing.pagePadding(isDesktop),
@@ -503,205 +691,60 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
             color: c.bgCanvas,
             border: Border(bottom: BorderSide(color: c.borderSubtle, width: 1)),
           ),
-          child: HorizontalWheelScrollView(
-            child: Row(
-              children: <Widget>[
-                _ViewModeBar(
-                  modes: orderedModes,
-                  current: viewMode,
-                  onSelect: (mode) =>
-                      ref.read(taskViewModeProvider.notifier).setMode(mode),
-                  onReorder: (dragged, target) => ref
-                      .read(uiPrefsProvider.notifier)
-                      .reorderViewModes(dragged, target),
-                ),
-                if (viewMode != TaskViewMode.table) ...<Widget>[
-                  const SizedBox(width: 8),
-                  AppFilterMenuButton<TaskListScope>(
-                    label: scopeTitle,
-                    dotColor: scope.kind == TaskScopeKind.area
-                        ? c.dotColor(areaById[scope.targetId]?.colorToken)
-                        : (scope.kind == TaskScopeKind.project
-                            ? c.dotColor(projectById[scope.targetId]?.colorToken)
-                            : null),
-                    active: scope != const TaskListScope.inbox(),
-                    items: scopeMenuItems,
-                    tooltip: 'Выбрать раздел',
-                    onSelected: (nextScope) => ref
-                        .read(taskListScopeProvider.notifier)
-                        .setScope(nextScope),
-                  ),
-                ],
-                if (viewMode == TaskViewMode.list ||
-                    viewMode == TaskViewMode.timeline ||
-                    (activeProject != null &&
-                        viewMode == TaskViewMode.kanban)) ...<Widget>[
-                  const SizedBox(width: 6),
-                  PopupMenuButton<String>(
-                    color: c.bgSurface2,
-                    tooltip: 'Параметры отображения',
-                    onSelected: (value) {
-                      if (value == 'toggle_completed') {
-                        ref
+          child: isDesktop
+              ? HorizontalWheelScrollView(
+                  child: Row(
+                    children: <Widget>[
+                      _ViewModeBar(
+                        modes: orderedModes,
+                        current: viewMode,
+                        compactMobile: false,
+                        onSelect: (mode) => ref
+                            .read(taskViewModeProvider.notifier)
+                            .setMode(mode),
+                        onReorder: (dragged, target) => ref
                             .read(uiPrefsProvider.notifier)
-                            .setShowCompletedTasks(!showCompleted);
-                      } else if (value == 'toggle_status_sections' &&
-                          activeProject != null) {
-                        repo.updateProject(
-                          activeProject.id,
-                          useStatusSections: !projectUseStatusSections,
-                        );
-                      } else if (value.startsWith('status:') &&
-                          activeProject != null &&
-                          projectVisibleStatuses != null) {
-                        final statusVal = value.substring(7);
-                        final st = TaskStatus.fromValue(statusVal);
-                        final next =
-                            Set<TaskStatus>.from(projectVisibleStatuses);
-                        if (next.contains(st)) {
-                          if (next.length <= 1) return;
-                          next.remove(st);
-                        } else {
-                          next.add(st);
-                        }
-                        repo.updateProject(
-                          activeProject.id,
-                          visibleStatusesJson:
-                              ProjectStatusConfigHelper.encodeVisibleStatuses(
-                            next,
-                          ),
-                          updateVisibleStatuses: true,
-                        );
-                      }
-                    },
-                    itemBuilder: (_) => <PopupMenuEntry<String>>[
-                      if ((viewMode == TaskViewMode.list &&
-                              !projectUseStatusSections) ||
-                          viewMode == TaskViewMode.timeline)
-                        PopupMenuItem<String>(
-                          value: 'toggle_completed',
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: <Widget>[
-                              Icon(
-                                showCompleted
-                                    ? Icons.check_box_rounded
-                                    : Icons.check_box_outline_blank_rounded,
-                                size: 16,
-                                color: showCompleted
-                                    ? c.accentPrimary
-                                    : c.textSecondary,
-                              ),
-                              const SizedBox(width: 8),
-                              Text(
-                                'Показывать готовые',
-                                style: AppTypography.bodyDesktop(c),
-                              ),
-                            ],
-                          ),
-                        ),
-                      if (activeProject != null &&
-                          viewMode == TaskViewMode.list)
-                        PopupMenuItem<String>(
-                          value: 'toggle_status_sections',
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: <Widget>[
-                              Icon(
-                                projectUseStatusSections
-                                    ? Icons.check_box_rounded
-                                    : Icons.check_box_outline_blank_rounded,
-                                size: 16,
-                                color: projectUseStatusSections
-                                    ? c.accentPrimary
-                                    : c.textSecondary,
-                              ),
-                              const SizedBox(width: 8),
-                              Text(
-                                'Секции по статусам',
-                                style: AppTypography.bodyDesktop(c),
-                              ),
-                            ],
-                          ),
-                        ),
-                      if (activeProject != null &&
-                          ((viewMode == TaskViewMode.list &&
-                                  projectUseStatusSections) ||
-                              viewMode == TaskViewMode.kanban)) ...<PopupMenuEntry<String>>[
-                        const PopupMenuDivider(),
-                        for (final st in TaskStatus.values)
-                          PopupMenuItem<String>(
-                            value: 'status:${st.value}',
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: <Widget>[
-                                Icon(
-                                  projectVisibleStatuses!.contains(st)
-                                      ? Icons.check_box_rounded
-                                      : Icons.check_box_outline_blank_rounded,
-                                  size: 16,
-                                  color: projectVisibleStatuses.contains(st)
-                                      ? c.accentPrimary
-                                      : c.textSecondary,
-                                ),
-                                const SizedBox(width: 8),
-                                Text(
-                                  st.label,
-                                  style: AppTypography.bodyDesktop(c),
-                                ),
-                              ],
-                            ),
-                          ),
+                            .reorderViewModes(dragged, target),
+                      ),
+                      if (scopeButton != null) ...<Widget>[
+                        const SizedBox(width: 8),
+                        scopeButton,
+                      ],
+                      if (filterMenuButton != null) ...<Widget>[
+                        const SizedBox(width: 6),
+                        filterMenuButton,
                       ],
                     ],
-                    child: Semantics(
-                      button: true,
-                      label: 'Параметры отображения',
-                      child: Container(
-                        height: isDesktop
-                            ? AppSpacing.controlHeightSm
-                            : AppSpacing.controlHeightSmMobile,
-                        padding: const EdgeInsets.symmetric(horizontal: 10),
-                        decoration: BoxDecoration(
-                          color: showCompleted ? c.bgSurface2 : c.bgSurface1,
-                          borderRadius:
-                              BorderRadius.circular(AppSpacing.radiusControl),
-                          border: Border.all(
-                            color: showCompleted
-                                ? c.borderStrong
-                                : c.borderSubtle,
-                            width: 1,
-                          ),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            Icon(
-                              Icons.tune_rounded,
-                              size: 15,
-                              color: showCompleted
-                                  ? c.textPrimary
-                                  : c.textSecondary,
-                            ),
-                            const SizedBox(width: 6),
-                            Text(
-                              'Фильтры',
-                              style: AppTypography.meta(c).copyWith(
-                                fontSize: 12,
-                                color: showCompleted
-                                    ? c.textPrimary
-                                    : c.textSecondary,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
                   ),
-                ],
-              ],
-            ),
-          ),
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    _ViewModeBar(
+                      modes: orderedModes,
+                      current: viewMode,
+                      compactMobile: true,
+                      onSelect: (mode) =>
+                          ref.read(taskViewModeProvider.notifier).setMode(mode),
+                      onReorder: (dragged, target) => ref
+                          .read(uiPrefsProvider.notifier)
+                          .reorderViewModes(dragged, target),
+                    ),
+                    if (scopeButton != null ||
+                        filterMenuButton != null) ...<Widget>[
+                      const SizedBox(height: 8),
+                      Row(
+                        children: <Widget>[
+                          if (scopeButton != null)
+                            Expanded(child: scopeButton),
+                          if (scopeButton != null && filterMenuButton != null)
+                            const SizedBox(width: 8),
+                          ?filterMenuButton,
+                        ],
+                      ),
+                    ],
+                  ],
+                ),
         ),
         Expanded(
           child: switch (viewMode) {
@@ -1251,12 +1294,14 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
 class _ViewModeBar extends StatelessWidget {
   final List<TaskViewMode> modes;
   final TaskViewMode current;
+  final bool compactMobile;
   final ValueChanged<TaskViewMode> onSelect;
   final void Function(TaskViewMode dragged, TaskViewMode target) onReorder;
 
   const _ViewModeBar({
     required this.modes,
     required this.current,
+    required this.compactMobile,
     required this.onSelect,
     required this.onReorder,
   });
@@ -1264,8 +1309,9 @@ class _ViewModeBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final barHeight = compactMobile ? 42.0 : AppSpacing.controlHeightSm;
     return Container(
-      height: AppSpacing.controlHeightSm,
+      height: barHeight,
       padding: const EdgeInsets.all(2),
       decoration: BoxDecoration(
         color: c.bgSurface1,
@@ -1273,71 +1319,302 @@ class _ViewModeBar extends StatelessWidget {
         border: Border.all(color: c.borderSubtle, width: 1),
       ),
       child: Row(
-        mainAxisSize: MainAxisSize.min,
+        mainAxisSize: compactMobile ? MainAxisSize.max : MainAxisSize.min,
         children: <Widget>[
           for (final mode in modes)
-            DragTarget<TaskViewMode>(
-              onWillAcceptWithDetails: (details) => details.data != mode,
-              onAcceptWithDetails: (details) => onReorder(details.data, mode),
-              builder: (ctx, candidateData, _) {
-                final tab = AnimatedContainer(
-                  duration: AppSpacing.animFast,
-                  curve: AppSpacing.animCurve,
-                  alignment: Alignment.center,
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  decoration: BoxDecoration(
-                    color: candidateData.isNotEmpty
-                        ? c.accentPrimary.withValues(alpha: 0.16)
-                        : (current == mode
-                            ? c.bgSurface3
-                            : c.bgSurface3.withValues(alpha: 0)),
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: Text(
-                    mode.label,
-                    maxLines: 1,
-                    softWrap: false,
-                    style: AppTypography.meta(c).copyWith(
-                      color: current == mode ? c.textPrimary : c.textSecondary,
-                    ),
-                  ),
-                );
-                return LongPressDraggable<TaskViewMode>(
-                  data: mode,
-                  delay: PlatformInfo.isMobile
-                      ? const Duration(milliseconds: 520)
-                      : const Duration(milliseconds: 280),
-                  onDragStarted: () => HapticFeedback.selectionClick(),
-                  feedback: Material(
-                    color: Colors.transparent,
-                    child: Container(
-                      height: AppSpacing.controlHeightSm - 4,
+            Builder(
+              builder: (_) {
+                final child = DragTarget<TaskViewMode>(
+                  onWillAcceptWithDetails: (details) => details.data != mode,
+                  onAcceptWithDetails: (details) =>
+                      onReorder(details.data, mode),
+                  builder: (ctx, candidateData, _) {
+                    final tab = AnimatedContainer(
+                      duration: AppSpacing.anim(context),
+                      curve: AppSpacing.animCurve,
                       alignment: Alignment.center,
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      padding: EdgeInsets.symmetric(
+                        horizontal: compactMobile ? 4 : 10,
+                      ),
                       decoration: BoxDecoration(
-                        color: c.bgSurface3,
+                        color: candidateData.isNotEmpty
+                            ? c.accentPrimary.withValues(alpha: 0.16)
+                            : (current == mode
+                                ? c.bgSurface3
+                                : c.bgSurface3.withValues(alpha: 0)),
                         borderRadius: BorderRadius.circular(6),
-                        border: Border.all(color: c.accentPrimary, width: 1),
                       ),
-                      child: Text(
-                        mode.label,
-                        maxLines: 1,
-                        softWrap: false,
-                        style: AppTypography.meta(c)
-                            .copyWith(color: c.textPrimary),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          mode.label,
+                          maxLines: 1,
+                          softWrap: false,
+                          style: AppTypography.meta(c).copyWith(
+                            fontSize: compactMobile ? 11.5 : 12.0,
+                            color:
+                                current == mode ? c.textPrimary : c.textSecondary,
+                          ),
+                        ),
                       ),
-                    ),
-                  ),
-                  childWhenDragging: Opacity(opacity: 0.35, child: tab),
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () => onSelect(mode),
-                    child: tab,
-                  ),
+                    );
+                    return LongPressDraggable<TaskViewMode>(
+                      data: mode,
+                      delay: PlatformInfo.isMobile
+                          ? const Duration(milliseconds: 520)
+                          : const Duration(milliseconds: 280),
+                      onDragStarted: () => HapticFeedback.selectionClick(),
+                      feedback: Material(
+                        color: Colors.transparent,
+                        child: Container(
+                          height: barHeight - 4,
+                          alignment: Alignment.center,
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          decoration: BoxDecoration(
+                            color: c.bgSurface3,
+                            borderRadius: BorderRadius.circular(6),
+                            border:
+                                Border.all(color: c.accentPrimary, width: 1),
+                          ),
+                          child: Text(
+                            mode.label,
+                            maxLines: 1,
+                            softWrap: false,
+                            style: AppTypography.meta(c)
+                                .copyWith(color: c.textPrimary),
+                          ),
+                        ),
+                      ),
+                      childWhenDragging: Opacity(opacity: 0.35, child: tab),
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => onSelect(mode),
+                        child: tab,
+                      ),
+                    );
+                  },
                 );
+                return compactMobile ? Expanded(child: child) : child;
               },
             ),
         ],
+      ),
+    );
+  }
+}
+
+class _ScopeReorderDialog extends ConsumerWidget {
+  final int inboxCount;
+  final Map<String, Area> areaById;
+  final Map<String, Project> projectById;
+
+  const _ScopeReorderDialog({
+    required this.inboxCount,
+    required this.areaById,
+    required this.projectById,
+  });
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final c = context.colors;
+    final isMobile =
+        MediaQuery.sizeOf(context).width < AppSpacing.desktopBreakpoint;
+    final scope = ref.watch(taskListScopeProvider);
+    final uiPrefs = ref.watch(uiPrefsProvider);
+    final orderedKeys = uiPrefs.resolvedScopeKeys(
+      areaIds: areaById.keys,
+      projectIds: projectById.keys,
+    );
+
+    ({String label, Color? dotColor, TaskListScope target, int? count})?
+        resolveKey(String key) {
+      if (key == 'upcoming') {
+        return (
+          label: 'Предстоящие',
+          dotColor: null,
+          target: const TaskListScope.upcoming(),
+          count: null,
+        );
+      }
+      if (key == 'inbox') {
+        return (
+          label: 'Входящие',
+          dotColor: null,
+          target: const TaskListScope.inbox(),
+          count: inboxCount > 0 ? inboxCount : null,
+        );
+      }
+      if (key == 'all') {
+        return (
+          label: 'Все',
+          dotColor: null,
+          target: const TaskListScope.all(),
+          count: null,
+        );
+      }
+      if (key.startsWith('area:')) {
+        final area = areaById[key.substring(5)];
+        if (area == null) return null;
+        return (
+          label: area.name,
+          dotColor: c.dotColor(area.colorToken),
+          target: TaskListScope.area(area.id),
+          count: null,
+        );
+      }
+      if (key.startsWith('project:')) {
+        final proj = projectById[key.substring(8)];
+        if (proj == null) return null;
+        return (
+          label: proj.name,
+          dotColor: c.dotColor(proj.colorToken),
+          target: TaskListScope.project(proj.id),
+          count: null,
+        );
+      }
+      return null;
+    }
+
+    final visibleKeys = orderedKeys.where((k) => resolveKey(k) != null).toList();
+
+    return Dialog(
+      insetPadding: isMobile
+          ? const EdgeInsets.symmetric(horizontal: 12, vertical: 20)
+          : const EdgeInsets.symmetric(horizontal: 40, vertical: 24),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxWidth: isMobile ? double.infinity : 420,
+          maxHeight: 520,
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(AppSpacing.lg),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          'Разделы задач',
+                          style: AppTypography.screenTitle(c)
+                              .copyWith(fontSize: 16),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'Зажмите строку, чтобы изменить порядок',
+                          style: AppTypography.meta(c).copyWith(
+                            fontSize: 11.5,
+                            color: c.textMuted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  AppIconButton(
+                    icon: Icons.close_rounded,
+                    tooltip: 'Закрыть',
+                    onPressed: () => Navigator.of(context).pop(),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Flexible(
+                child: ReorderableListView.builder(
+                  shrinkWrap: true,
+                  buildDefaultDragHandles: false,
+                  itemCount: visibleKeys.length,
+                  onReorderItem: (oldIndex, newIndex) {
+                    final draggedKey = visibleKeys[oldIndex];
+                    final targetKey = visibleKeys[newIndex];
+                    if (draggedKey == targetKey) return;
+                    ref
+                        .read(uiPrefsProvider.notifier)
+                        .reorderGlobalScope(draggedKey, targetKey, visibleKeys);
+                  },
+                  itemBuilder: (ctx, idx) {
+                    final key = visibleKeys[idx];
+                    final item = resolveKey(key)!;
+                    final selected = scope == item.target;
+                    return ReorderableDelayedDragStartListener(
+                      key: ValueKey<String>(key),
+                      index: idx,
+                      child: InkWell(
+                        borderRadius:
+                            BorderRadius.circular(AppSpacing.radiusControl),
+                        onTap: () {
+                          ref
+                              .read(taskListScopeProvider.notifier)
+                              .setScope(item.target);
+                          Navigator.of(context).pop();
+                        },
+                        child: Container(
+                          height: 42,
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          margin: const EdgeInsets.only(bottom: 4),
+                          decoration: BoxDecoration(
+                            color: selected ? c.bgSurface3 : c.bgSurface2,
+                            borderRadius:
+                                BorderRadius.circular(AppSpacing.radiusControl),
+                            border: Border.all(
+                              color:
+                                  selected ? c.accentPrimary : c.borderSubtle,
+                              width: 1,
+                            ),
+                          ),
+                          child: Row(
+                            children: <Widget>[
+                              Icon(
+                                Icons.drag_indicator_rounded,
+                                size: 16,
+                                color: c.textMuted,
+                              ),
+                              const SizedBox(width: 8),
+                              if (item.dotColor != null) ...<Widget>[
+                                ColorDot(color: item.dotColor!, size: 7),
+                                const SizedBox(width: 8),
+                              ],
+                              Expanded(
+                                child: Text(
+                                  item.label,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: AppTypography.bodyDesktop(c).copyWith(
+                                    fontWeight: selected
+                                        ? FontWeight.w600
+                                        : FontWeight.w400,
+                                  ),
+                                ),
+                              ),
+                              if (item.count != null) ...<Widget>[
+                                Text(
+                                  '${item.count}',
+                                  style: AppTypography.meta(c).copyWith(
+                                    color: c.accentPrimary,
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                              ],
+                              if (selected)
+                                Icon(
+                                  Icons.check_rounded,
+                                  size: 16,
+                                  color: c.accentPrimary,
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

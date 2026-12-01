@@ -10,6 +10,7 @@ import '../../../../data/db/app_database.dart';
 import '../../../tasks/presentation/tasks_providers.dart';
 import '../../../tasks/presentation/views/task_view_shared.dart';
 import '../../../tasks/presentation/widgets/project_area_dialogs.dart';
+import '../../domain/habit_engine.dart';
 import '../../domain/habit_models.dart';
 import '../habits_providers.dart';
 
@@ -52,7 +53,6 @@ class _HabitEditorDialogState extends ConsumerState<HabitEditorDialog> {
   late HabitType _habitType;
   late HabitScheduleType _scheduleType;
   late HabitTimeOfDay _timeOfDay;
-  late String _colorToken;
   String? _areaId;
   int _targetPerWeek = 3;
   int _antiAllowedPerWeek = 0;
@@ -61,6 +61,7 @@ class _HabitEditorDialogState extends ConsumerState<HabitEditorDialog> {
   late LocalDate _courseStartDate;
   late bool _courseIndefinite;
   String? _reminderTime;
+  late List<String> _medicationTimes;
   _HabitReminderCadence _reminderCadence = _HabitReminderCadence.bySchedule;
   int _reminderWeekdaysMask = 0x1F; // Mon..Fri
   LocalDate? _reminderDate;
@@ -88,7 +89,6 @@ class _HabitEditorDialogState extends ConsumerState<HabitEditorDialog> {
     _habitType = HabitType.fromValue(h?.habitType);
     _scheduleType = HabitScheduleType.fromValue(h?.scheduleType);
     _timeOfDay = HabitTimeOfDay.fromValue(h?.timeOfDay);
-    _colorToken = h?.colorToken ?? DotColorToken.sage.token;
     _areaId = h?.areaId;
     _targetPerWeek = (h?.targetPerWeek ?? 3).clamp(1, 6);
     _antiAllowedPerWeek =
@@ -100,7 +100,9 @@ class _HabitEditorDialogState extends ConsumerState<HabitEditorDialog> {
         LocalDate.today();
     _courseIndefinite = h != null && h.courseDurationDays == null;
 
-    _reminderTime = h?.reminderTime;
+    final parsedTimes = HabitEngine.parseReminderTimes(h?.reminderTime);
+    _medicationTimes = List<String>.from(parsedTimes);
+    _reminderTime = parsedTimes.isNotEmpty ? parsedTimes.first : null;
     final parsedDate = LocalDate.tryParse(h?.reminderDate);
     if (parsedDate != null) {
       _reminderCadence = _HabitReminderCadence.specificDate;
@@ -139,22 +141,34 @@ class _HabitEditorDialogState extends ConsumerState<HabitEditorDialog> {
     });
 
     final repo = ref.read(habitRepositoryProvider);
+    final areas = ref.read(areasProvider).asData?.value ?? const <Area>[];
+    final areaColor = _areaId != null
+        ? (areas.where((a) => a.id == _areaId).firstOrNull?.colorToken ?? '')
+        : '';
+
     final isQuant = _habitType == HabitType.quantitative;
+    final isMed = _habitType == HabitType.medication;
     final targetVal = isQuant
         ? (double.tryParse(_targetValueController.text.replaceAll(',', '.')) ??
             1.0)
-        : null;
+        : (isMed && _medicationTimes.length > 1
+            ? _medicationTimes.length.toDouble()
+            : null);
     final stepVal = isQuant
         ? (double.tryParse(_stepValueController.text.replaceAll(',', '.')) ??
             1.0)
         : null;
     final unit = isQuant ? _unitController.text.trim() : null;
-    final reminder = _reminderTime;
-    final int? effectiveReminderMask = reminder != null &&
+    final reminder = isMed
+        ? HabitEngine.formatReminderTimes(_medicationTimes)
+        : _reminderTime;
+    final int? effectiveReminderMask = !isMed &&
+            reminder != null &&
             _reminderCadence == _HabitReminderCadence.weekdays
         ? _reminderWeekdaysMask
         : null;
-    final String? effectiveReminderDate = reminder != null &&
+    final String? effectiveReminderDate = !isMed &&
+            reminder != null &&
             _reminderCadence == _HabitReminderCadence.specificDate
         ? (_reminderDate ?? LocalDate.today()).toIsoString()
         : null;
@@ -168,7 +182,6 @@ class _HabitEditorDialogState extends ConsumerState<HabitEditorDialog> {
             ? _targetPerWeek
             : null);
 
-    final isMed = _habitType == HabitType.medication;
     final parsedDays = int.tryParse(_courseDurationController.text.trim());
     final int? effectiveDurationDays = isMed && !_courseIndefinite
         ? ((parsedDays != null && parsedDays >= 1) ? parsedDays.clamp(1, 3650) : 7)
@@ -179,7 +192,7 @@ class _HabitEditorDialogState extends ConsumerState<HabitEditorDialog> {
     if (widget.existing == null) {
       await repo.createHabit(
         name: name,
-        colorToken: _colorToken,
+        colorToken: areaColor,
         areaId: _areaId,
         habitType: _habitType,
         scheduleType: effectiveSchedule,
@@ -206,7 +219,7 @@ class _HabitEditorDialogState extends ConsumerState<HabitEditorDialog> {
     } else {
       await repo.updateHabit(widget.existing!.id, <String, Object?>{
         'name': name,
-        'colorToken': _colorToken,
+        'colorToken': areaColor,
         'areaId': _areaId,
         'habitType': _habitType.value,
         'scheduleType': effectiveSchedule.value,
@@ -242,12 +255,20 @@ class _HabitEditorDialogState extends ConsumerState<HabitEditorDialog> {
     final c = context.colors;
     final areas = ref.watch(areasProvider).asData?.value ?? const <Area>[];
     final isEdit = widget.existing != null;
+    final screenSize = MediaQuery.sizeOf(context);
+    final isMobile = screenSize.width < AppSpacing.desktopBreakpoint;
 
     return Dialog(
+      insetPadding: isMobile
+          ? const EdgeInsets.symmetric(horizontal: 10, vertical: 16)
+          : const EdgeInsets.symmetric(horizontal: 40, vertical: 24),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 460, maxHeight: 680),
+        constraints: BoxConstraints(
+          maxWidth: isMobile ? double.infinity : 560,
+          maxHeight: isMobile ? screenSize.height * 0.9 : 720,
+        ),
         child: Padding(
-          padding: const EdgeInsets.all(AppSpacing.xl),
+          padding: EdgeInsets.all(isMobile ? AppSpacing.lg : AppSpacing.xl),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -319,14 +340,17 @@ class _HabitEditorDialogState extends ConsumerState<HabitEditorDialog> {
                       const SizedBox(height: 14),
                       Text('Тип привычки', style: AppTypography.meta(c)),
                       const SizedBox(height: 6),
-                      Wrap(
+                      BalancedCardGrid(
+                        columns: isMobile ? 2 : 4,
                         spacing: 6,
                         runSpacing: 6,
                         children: <Widget>[
                           for (final t in HabitType.values)
-                            _ChoiceChip(
+                            AppChoiceChip(
                               label: t.label,
                               selected: _habitType == t,
+                              centered: true,
+                              activeBorderColor: c.accentPrimary,
                               onTap: () => setState(() => _habitType = t),
                             ),
                         ],
@@ -568,214 +592,333 @@ class _HabitEditorDialogState extends ConsumerState<HabitEditorDialog> {
                       const SizedBox(height: 14),
                       Text('Время суток', style: AppTypography.meta(c)),
                       const SizedBox(height: 6),
-                      Wrap(
+                      BalancedCardGrid(
+                        columns: isMobile ? 2 : 4,
                         spacing: 6,
                         runSpacing: 6,
                         children: <Widget>[
                           for (final tod in HabitTimeOfDay.values)
-                            _ChoiceChip(
+                            AppChoiceChip(
                               label: tod.label,
                               selected: _timeOfDay == tod,
+                              centered: true,
+                              activeBorderColor: c.accentPrimary,
                               onTap: () => setState(() => _timeOfDay = tod),
                             ),
                         ],
                       ),
                       if (areas.isNotEmpty) ...<Widget>[
                         const SizedBox(height: 14),
-                        Text('Сфера жизни', style: AppTypography.meta(c)),
-                        const SizedBox(height: 6),
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: 6,
+                        Row(
                           children: <Widget>[
-                            _ChoiceChip(
-                              label: 'Без сферы',
-                              selected: _areaId == null,
-                              onTap: () => setState(() => _areaId = null),
-                            ),
-                            for (final a in areas)
-                              _ChoiceChip(
-                                label: a.name,
-                                colorToken: a.colorToken,
-                                selected: _areaId == a.id,
-                                onTap: () => setState(() => _areaId = a.id),
+                            Text('Сфера жизни', style: AppTypography.meta(c)),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Align(
+                                alignment: Alignment.centerRight,
+                                child: AppFilterMenuButton<String?>(
+                                  label: _areaId == null
+                                      ? 'Без сферы'
+                                      : (areas
+                                              .where((a) => a.id == _areaId)
+                                              .firstOrNull
+                                              ?.name ??
+                                          'Без сферы'),
+                                  dotColor: _areaId != null
+                                      ? c.dotColor(areas
+                                          .where((a) => a.id == _areaId)
+                                          .firstOrNull
+                                          ?.colorToken)
+                                      : null,
+                                  active: _areaId != null,
+                                  tooltip: 'Выбрать сферу',
+                                  items: <({
+                                    String? value,
+                                    String label,
+                                    Color? dotColor,
+                                    bool selected
+                                  })>[
+                                    (
+                                      value: null,
+                                      label: 'Без сферы',
+                                      dotColor: null,
+                                      selected: _areaId == null,
+                                    ),
+                                    for (final a in areas)
+                                      (
+                                        value: a.id,
+                                        label: a.name,
+                                        dotColor: c.dotColor(a.colorToken),
+                                        selected: _areaId == a.id,
+                                      ),
+                                  ],
+                                  onSelected: (id) =>
+                                      setState(() => _areaId = id),
+                                ),
                               ),
+                            ),
                           ],
                         ),
                       ],
                       const SizedBox(height: 14),
-                      Text('Напоминание', style: AppTypography.meta(c)),
-                      const SizedBox(height: 6),
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 6,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: <Widget>[
-                          _ChoiceChip(
-                            label: _reminderTime ?? 'Выбрать время...',
-                            selected: _reminderTime != null,
-                            onTap: () async {
-                              final picked =
-                                  await TaskViewHelpers.pickTimeString(
-                                context,
-                                initialTime: _reminderTime ?? '20:00',
-                              );
-                              if (picked != null && mounted) {
-                                setState(() => _reminderTime = picked);
-                              }
-                            },
-                          ),
-                          for (final preset in const <String>[
-                            '08:00',
-                            '13:00',
-                            '20:00',
-                          ])
-                            _ChoiceChip(
-                              label: preset,
-                              selected: _reminderTime == preset,
-                              onTap: () => setState(
-                                () => _reminderTime =
-                                    _reminderTime == preset ? null : preset,
-                              ),
-                            ),
-                          if (_reminderTime != null)
-                            _ChoiceChip(
-                              label: 'Выкл',
-                              selected: false,
-                              onTap: () => setState(() => _reminderTime = null),
-                            ),
-                        ],
+                      Text(
+                        _habitType == HabitType.medication
+                            ? 'Приёмы и напоминания за день'
+                            : 'Напоминание',
+                        style: AppTypography.meta(c),
                       ),
-                      if (_reminderTime != null) ...<Widget>[
+                      const SizedBox(height: 6),
+                      if (_habitType == HabitType.medication) ...<Widget>[
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: <Widget>[
+                            for (final timeStr in _medicationTimes)
+                              GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: () => setState(
+                                  () => _medicationTimes.remove(timeStr),
+                                ),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 6,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: c.bgSurface3,
+                                    borderRadius: BorderRadius.circular(
+                                      AppSpacing.radiusControl,
+                                    ),
+                                    border: Border.all(color: c.accentPrimary),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: <Widget>[
+                                      Text(
+                                        timeStr,
+                                        style: AppTypography.tabular(
+                                          AppTypography.meta(c).copyWith(
+                                            color: c.textPrimary,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Icon(
+                                        Icons.close_rounded,
+                                        size: 13,
+                                        color: c.textMuted,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            _ChoiceChip(
+                              label: '+ Добавить приём',
+                              selected: false,
+                              onTap: () async {
+                                final picked =
+                                    await TaskViewHelpers.pickTimeString(
+                                  context,
+                                  initialTime: _medicationTimes.isEmpty
+                                      ? '08:00'
+                                      : '14:00',
+                                );
+                                if (picked != null && mounted) {
+                                  setState(() {
+                                    _medicationTimes =
+                                        HabitEngine.parseReminderTimes(
+                                      <String>[..._medicationTimes, picked]
+                                          .join(','),
+                                    );
+                                  });
+                                }
+                              },
+                            ),
+                          ],
+                        ),
                         const SizedBox(height: 8),
                         Wrap(
                           spacing: 6,
                           runSpacing: 6,
                           children: <Widget>[
-                            for (final cad in _HabitReminderCadence.values)
+                            for (final preset in const <String>[
+                              '08:00',
+                              '14:00',
+                              '21:00',
+                            ])
                               _ChoiceChip(
-                                label: cad.label,
-                                selected: _reminderCadence == cad,
+                                label: preset,
+                                selected: _medicationTimes.contains(preset),
                                 onTap: () => setState(() {
-                                  _reminderCadence = cad;
-                                  if (cad ==
-                                          _HabitReminderCadence.specificDate &&
-                                      _reminderDate == null) {
-                                    _reminderDate = LocalDate.today();
+                                  final next = List<String>.from(
+                                    _medicationTimes,
+                                  );
+                                  if (next.contains(preset)) {
+                                    next.remove(preset);
+                                  } else {
+                                    next.add(preset);
                                   }
+                                  _medicationTimes =
+                                      HabitEngine.parseReminderTimes(
+                                    next.join(','),
+                                  );
                                 }),
                               ),
                           ],
                         ),
-                        if (_reminderCadence ==
-                            _HabitReminderCadence.weekdays) ...<Widget>[
+                        if (_medicationTimes.length > 1) ...<Widget>[
+                          const SizedBox(height: 6),
+                          Text(
+                            'Приёмов в день: ${_medicationTimes.length} — каждый можно отметить отдельно.',
+                            style: AppTypography.meta(c).copyWith(
+                              fontSize: 11,
+                              color: c.textMuted,
+                            ),
+                          ),
+                        ],
+                      ] else ...<Widget>[
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: <Widget>[
+                            _ChoiceChip(
+                              label: _reminderTime ?? 'Выбрать время...',
+                              selected: _reminderTime != null,
+                              onTap: () async {
+                                final picked =
+                                    await TaskViewHelpers.pickTimeString(
+                                  context,
+                                  initialTime: _reminderTime ?? '20:00',
+                                );
+                                if (picked != null && mounted) {
+                                  setState(() => _reminderTime = picked);
+                                }
+                              },
+                            ),
+                            for (final preset in const <String>[
+                              '08:00',
+                              '13:00',
+                              '20:00',
+                            ])
+                              _ChoiceChip(
+                                label: preset,
+                                selected: _reminderTime == preset,
+                                onTap: () => setState(
+                                  () => _reminderTime =
+                                      _reminderTime == preset ? null : preset,
+                                ),
+                              ),
+                            if (_reminderTime != null)
+                              _ChoiceChip(
+                                label: 'Выкл',
+                                selected: false,
+                                onTap: () =>
+                                    setState(() => _reminderTime = null),
+                              ),
+                          ],
+                        ),
+                        if (_reminderTime != null) ...<Widget>[
                           const SizedBox(height: 8),
-                          Row(
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
                             children: <Widget>[
-                              for (var d = 0; d < 7; d++) ...<Widget>[
-                                if (d > 0) const SizedBox(width: 4),
-                                Expanded(
-                                  child: GestureDetector(
-                                    behavior: HitTestBehavior.opaque,
-                                    onTap: () {
-                                      setState(() {
-                                        final next =
-                                            _reminderWeekdaysMask ^ (1 << d);
-                                        if (next != 0) {
-                                          _reminderWeekdaysMask = next;
-                                        }
-                                      });
-                                    },
-                                    child: Container(
-                                      height: 32,
-                                      alignment: Alignment.center,
-                                      decoration: BoxDecoration(
-                                        color: (_reminderWeekdaysMask &
-                                                    (1 << d)) !=
-                                                0
-                                            ? c.bgSurface3
-                                            : c.bgSurface2,
-                                        borderRadius: BorderRadius.circular(8),
-                                        border: Border.all(
+                              for (final cad in _HabitReminderCadence.values)
+                                _ChoiceChip(
+                                  label: cad.label,
+                                  selected: _reminderCadence == cad,
+                                  onTap: () => setState(() {
+                                    _reminderCadence = cad;
+                                    if (cad ==
+                                            _HabitReminderCadence
+                                                .specificDate &&
+                                        _reminderDate == null) {
+                                      _reminderDate = LocalDate.today();
+                                    }
+                                  }),
+                                ),
+                            ],
+                          ),
+                          if (_reminderCadence ==
+                              _HabitReminderCadence.weekdays) ...<Widget>[
+                            const SizedBox(height: 8),
+                            Row(
+                              children: <Widget>[
+                                for (var d = 0; d < 7; d++) ...<Widget>[
+                                  if (d > 0) const SizedBox(width: 4),
+                                  Expanded(
+                                    child: GestureDetector(
+                                      behavior: HitTestBehavior.opaque,
+                                      onTap: () {
+                                        setState(() {
+                                          final next =
+                                              _reminderWeekdaysMask ^ (1 << d);
+                                          if (next != 0) {
+                                            _reminderWeekdaysMask = next;
+                                          }
+                                        });
+                                      },
+                                      child: Container(
+                                        height: 32,
+                                        alignment: Alignment.center,
+                                        decoration: BoxDecoration(
                                           color: (_reminderWeekdaysMask &
                                                       (1 << d)) !=
                                                   0
-                                              ? c.accentPrimary
-                                              : c.borderSubtle,
+                                              ? c.bgSurface3
+                                              : c.bgSurface2,
+                                          borderRadius:
+                                              BorderRadius.circular(8),
+                                          border: Border.all(
+                                            color: (_reminderWeekdaysMask &
+                                                        (1 << d)) !=
+                                                    0
+                                                ? c.accentPrimary
+                                                : c.borderSubtle,
+                                          ),
                                         ),
-                                      ),
-                                      child: Text(
-                                        LocalDate.shortWeekdayNames[d],
-                                        style: AppTypography.meta(c).copyWith(
-                                          fontSize: 11.5,
-                                          color: (_reminderWeekdaysMask &
-                                                      (1 << d)) !=
-                                                  0
-                                              ? c.textPrimary
-                                              : c.textSecondary,
+                                        child: Text(
+                                          LocalDate.shortWeekdayNames[d],
+                                          style: AppTypography.meta(c).copyWith(
+                                            fontSize: 11.5,
+                                            color: (_reminderWeekdaysMask &
+                                                        (1 << d)) !=
+                                                    0
+                                                ? c.textPrimary
+                                                : c.textSecondary,
+                                          ),
                                         ),
                                       ),
                                     ),
                                   ),
-                                ),
+                                ],
                               ],
-                            ],
-                          ),
-                        ],
-                        if (_reminderCadence ==
-                            _HabitReminderCadence.specificDate) ...<Widget>[
-                          const SizedBox(height: 8),
-                          _ChoiceChip(
-                            label:
-                                'Дата: ${(_reminderDate ?? LocalDate.today()).formatFullRussian()}',
-                            selected: true,
-                            onTap: () async {
-                              final picked =
-                                  await TaskViewHelpers.pickLocalDate(
-                                context,
-                                initialDate: _reminderDate ?? LocalDate.today(),
-                              );
-                              if (picked != null && mounted) {
-                                setState(() => _reminderDate = picked);
-                              }
-                            },
-                          ),
+                            ),
+                          ],
+                          if (_reminderCadence ==
+                              _HabitReminderCadence.specificDate) ...<Widget>[
+                            const SizedBox(height: 8),
+                            _ChoiceChip(
+                              label:
+                                  'Дата: ${(_reminderDate ?? LocalDate.today()).formatFullRussian()}',
+                              selected: true,
+                              onTap: () async {
+                                final picked =
+                                    await TaskViewHelpers.pickLocalDate(
+                                  context,
+                                  initialDate:
+                                      _reminderDate ?? LocalDate.today(),
+                                );
+                                if (picked != null && mounted) {
+                                  setState(() => _reminderDate = picked);
+                                }
+                              },
+                            ),
+                          ],
                         ],
                       ],
-                      const SizedBox(height: 14),
-                      Text('Цвет', style: AppTypography.meta(c)),
-                      const SizedBox(height: 8),
-                      BalancedCardGrid(
-                        columns: 5,
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: <Widget>[
-                          for (final dot in DotColorToken.values)
-                            GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onTap: () =>
-                                  setState(() => _colorToken = dot.token),
-                              child: Container(
-                                height: 34,
-                                decoration: BoxDecoration(
-                                  color: _colorToken == dot.token
-                                      ? dot.color.withValues(alpha: 0.20)
-                                      : c.bgSurface2,
-                                  borderRadius: BorderRadius.circular(8),
-                                  border: Border.all(
-                                    color: _colorToken == dot.token
-                                        ? dot.color
-                                        : c.borderSubtle,
-                                    width: _colorToken == dot.token ? 1.5 : 1,
-                                  ),
-                                ),
-                                child: Center(
-                                  child: ColorDot(color: dot.color, size: 11),
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
                     ],
                   ),
                 ),
@@ -807,7 +950,6 @@ class _HabitEditorDialogState extends ConsumerState<HabitEditorDialog> {
 
 class _ChoiceChip extends StatelessWidget {
   final String label;
-  final String? colorToken;
   final bool selected;
   final VoidCallback onTap;
 
@@ -815,7 +957,6 @@ class _ChoiceChip extends StatelessWidget {
     required this.label,
     required this.selected,
     required this.onTap,
-    this.colorToken,
   });
 
   @override
@@ -834,20 +975,11 @@ class _ChoiceChip extends StatelessWidget {
             width: 1,
           ),
         ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            if (colorToken != null) ...<Widget>[
-              ColorDot(token: colorToken, size: 6),
-              const SizedBox(width: 6),
-            ],
-            Text(
-              label,
-              style: AppTypography.meta(c).copyWith(
-                color: selected ? c.textPrimary : c.textSecondary,
-              ),
-            ),
-          ],
+        child: Text(
+          label,
+          style: AppTypography.meta(c).copyWith(
+            color: selected ? c.textPrimary : c.textSecondary,
+          ),
         ),
       ),
     );

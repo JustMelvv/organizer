@@ -32,6 +32,8 @@ class _QuickCaptureDialog extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final isMobile =
+        MediaQuery.sizeOf(context).width < AppSpacing.desktopBreakpoint;
     return Shortcuts(
       shortcuts: const <ShortcutActivator, Intent>{
         SingleActivator(LogicalKeyboardKey.escape): DismissIntent(),
@@ -48,9 +50,12 @@ class _QuickCaptureDialog extends StatelessWidget {
         child: Dialog(
           backgroundColor: Colors.transparent,
           elevation: 0,
-          insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+          insetPadding: isMobile
+              ? const EdgeInsets.symmetric(horizontal: 10, vertical: 16)
+              : const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 560),
+            constraints:
+                BoxConstraints(maxWidth: isMobile ? double.infinity : 580),
             child: Container(
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
