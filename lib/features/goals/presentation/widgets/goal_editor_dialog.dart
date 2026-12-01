@@ -1,0 +1,625 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../../../app/theme/app_colors.dart';
+import '../../../../app/theme/app_spacing.dart';
+import '../../../../app/theme/app_typography.dart';
+import '../../../../core/date/local_date.dart';
+import '../../../../core/widgets/widgets.dart';
+import '../../../../data/db/app_database.dart';
+import '../../../tasks/presentation/tasks_providers.dart';
+import '../../domain/goal_models.dart';
+import '../goals_providers.dart';
+
+/// Opens a dark Pure-Black/Graphite dialog for creating or editing a [Goal].
+Future<void> showGoalEditorDialog(
+  BuildContext context, {
+  Goal? existing,
+}) {
+  return showDialog<void>(
+    context: context,
+    builder: (ctx) => GoalEditorDialog(existing: existing),
+  );
+}
+
+class GoalEditorDialog extends ConsumerStatefulWidget {
+  final Goal? existing;
+
+  const GoalEditorDialog({super.key, this.existing});
+
+  @override
+  ConsumerState<GoalEditorDialog> createState() => _GoalEditorDialogState();
+}
+
+class _GoalEditorDialogState extends ConsumerState<GoalEditorDialog> {
+  late final TextEditingController _titleController;
+  late final TextEditingController _descController;
+  late final TextEditingController _targetValueController;
+  late final TextEditingController _currentValueController;
+  late final TextEditingController _unitController;
+
+  late GoalHorizon _horizon;
+  late GoalProgressMode _progressMode;
+  late String _colorToken;
+  String? _areaId;
+  late LocalDate _startDate;
+  LocalDate? _targetDate;
+  String? _titleError;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final g = widget.existing;
+    _titleController = TextEditingController(text: g?.title ?? '');
+    _descController = TextEditingController(text: g?.descriptionMd ?? '');
+
+    if (g != null) {
+      _horizon = GoalHorizon.fromValue(g.horizon);
+      final bounds = GoalPeriodHelper.resolveGoalBounds(
+        startDate: g.startDate,
+        targetDate: g.targetDate,
+        horizon: g.horizon,
+        periodKey: g.periodKey,
+        createdAt: g.createdAt,
+      );
+      _startDate = bounds.start;
+      _targetDate = bounds.end;
+      if (_targetDate == null && _horizon != GoalHorizon.indefinite) {
+        _horizon = GoalHorizon.indefinite;
+      }
+    } else {
+      _horizon = GoalHorizon.quarter;
+      _startDate = LocalDate.today();
+      _targetDate = GoalPeriodHelper.presetDates(_horizon, _startDate).end;
+    }
+
+    _progressMode = GoalProgressMode.fromValue(g?.progressMode);
+    _targetValueController = TextEditingController(
+      text: g != null ? _fmtNum(g.targetValue) : '100',
+    );
+    _currentValueController = TextEditingController(
+      text: g != null ? _fmtNum(g.currentValue) : '0',
+    );
+    _unitController = TextEditingController(text: g?.unit ?? '%');
+    _colorToken = g?.colorToken ?? DotColorToken.indigo.token;
+    _areaId = g?.areaId;
+  }
+
+  @override
+  void dispose() {
+    _titleController.dispose();
+    _descController.dispose();
+    _targetValueController.dispose();
+    _currentValueController.dispose();
+    _unitController.dispose();
+    super.dispose();
+  }
+
+  static String _fmtNum(double v) =>
+      v == v.roundToDouble() ? v.toInt().toString() : v.toStringAsFixed(1);
+
+  void _applyHorizonPreset(GoalHorizon next) {
+    setState(() {
+      _horizon = next;
+      switch (next) {
+        case GoalHorizon.month:
+        case GoalHorizon.quarter:
+        case GoalHorizon.year:
+          _targetDate = GoalPeriodHelper.presetDates(next, _startDate).end;
+        case GoalHorizon.custom:
+          _targetDate ??= _startDate.addMonths(1);
+        case GoalHorizon.indefinite:
+          _targetDate = null;
+      }
+    });
+  }
+
+  Future<void> _pickStartDate() async {
+    final now = LocalDate.today();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: DateTime(_startDate.year, _startDate.month, _startDate.day),
+      firstDate: DateTime(now.year - 5),
+      lastDate: DateTime(now.year + 10),
+    );
+    if (picked != null && mounted) {
+      final newStart = LocalDate.fromDateTime(picked);
+      setState(() {
+        _startDate = newStart;
+        if (_horizon == GoalHorizon.month ||
+            _horizon == GoalHorizon.quarter ||
+            _horizon == GoalHorizon.year) {
+          _targetDate = GoalPeriodHelper.presetDates(_horizon, newStart).end;
+        } else if (_targetDate != null && _targetDate! < newStart) {
+          _targetDate = newStart;
+        }
+      });
+    }
+  }
+
+  Future<void> _pickTargetDate() async {
+    final now = LocalDate.today();
+    final initial = _targetDate ?? _startDate.addMonths(1);
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: DateTime(initial.year, initial.month, initial.day),
+      firstDate: DateTime(now.year - 5),
+      lastDate: DateTime(now.year + 10),
+    );
+    if (picked != null && mounted) {
+      final newEnd = LocalDate.fromDateTime(picked);
+      setState(() {
+        if (newEnd < _startDate) {
+          _startDate = newEnd;
+        }
+        _targetDate = newEnd;
+        if (_horizon == GoalHorizon.indefinite) {
+          _horizon = GoalHorizon.custom;
+        } else if (_horizon != GoalHorizon.custom) {
+          final expectedPresetEnd =
+              GoalPeriodHelper.presetDates(_horizon, _startDate).end;
+          if (expectedPresetEnd != newEnd) {
+            _horizon = GoalHorizon.custom;
+          }
+        }
+      });
+    }
+  }
+
+  Future<void> _save() async {
+    final title = _titleController.text.trim();
+    if (_saving) return;
+    if (title.isEmpty) {
+      setState(() => _titleError = 'Введите название цели');
+      return;
+    }
+    setState(() {
+      _titleError = null;
+      _saving = true;
+    });
+
+    final repo = ref.read(goalRepositoryProvider);
+    final targetVal =
+        double.tryParse(_targetValueController.text.replaceAll(',', '.')) ??
+            100.0;
+    final currentVal =
+        double.tryParse(_currentValueController.text.replaceAll(',', '.')) ??
+            0.0;
+
+    final resolvedTargetDate =
+        _horizon == GoalHorizon.indefinite ? null : _targetDate;
+    final resolvedHorizon =
+        resolvedTargetDate == null ? GoalHorizon.indefinite : _horizon;
+    final period = GoalPeriodHelper.derivePeriodKey(
+      horizon: resolvedHorizon,
+      start: _startDate,
+      end: resolvedTargetDate,
+    );
+
+    if (widget.existing == null) {
+      await repo.createGoal(
+        title: title,
+        descriptionMd: _descController.text.trim().isEmpty
+            ? null
+            : _descController.text.trim(),
+        areaId: _areaId,
+        horizon: resolvedHorizon,
+        periodKey: period,
+        startDate: _startDate,
+        targetDate: resolvedTargetDate,
+        progressMode: _progressMode,
+        targetValue: targetVal <= 0 ? 100.0 : targetVal,
+        currentValue: currentVal < 0 ? 0.0 : currentVal,
+        unit: _unitController.text.trim(),
+        colorToken: _colorToken,
+      );
+    } else {
+      await repo.updateGoal(widget.existing!.id, <String, Object?>{
+        'title': title,
+        'descriptionMd': _descController.text.trim().isEmpty
+            ? null
+            : _descController.text.trim(),
+        'areaId': _areaId,
+        'horizon': resolvedHorizon.value,
+        'periodKey': period,
+        'startDate': _startDate.toIsoString(),
+        'targetDate': resolvedTargetDate?.toIsoString(),
+        'progressMode': _progressMode.value,
+        'targetValue': targetVal <= 0 ? 100.0 : targetVal,
+        'currentValue': currentVal < 0 ? 0.0 : currentVal,
+        'unit': _unitController.text.trim().isEmpty
+            ? null
+            : _unitController.text.trim(),
+        'colorToken': _colorToken,
+      });
+    }
+
+    if (mounted) Navigator.of(context).pop();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final isMobile =
+        MediaQuery.sizeOf(context).width < AppSpacing.desktopBreakpoint;
+    final areas = ref.watch(areasProvider).asData?.value ?? const <Area>[];
+    final inputHeight = isMobile
+        ? AppSpacing.inputHeightMdMobile
+        : AppSpacing.controlHeightMd;
+
+    final isIndefinite = _horizon == GoalHorizon.indefinite;
+    final durationDays =
+        _targetDate != null ? _targetDate!.differenceInDays(_startDate) + 1 : null;
+
+    return Dialog(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 500, maxHeight: 680),
+        child: Padding(
+          padding: const EdgeInsets.all(AppSpacing.xl),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Text(
+                widget.existing == null ? 'Новая цель' : 'Редактировать цель',
+                style: AppTypography.screenTitle(c).copyWith(fontSize: 18),
+              ),
+              const SizedBox(height: 16),
+              Flexible(
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      AppInput(
+                        controller: _titleController,
+                        labelText: 'Название цели',
+                        hintText: 'Например: Выйти на стабильный режим тренировок',
+                        errorText: _titleError,
+                        onChanged: (_) {
+                          if (_titleError != null) {
+                            setState(() => _titleError = null);
+                          }
+                        },
+                        autofocus: true,
+                      ),
+              const SizedBox(height: 12),
+              AppInput(
+                controller: _descController,
+                labelText: 'Критерий успеха / Описание',
+                hintText: 'По какому результату пойму, что цель закрыта',
+                maxLines: 3,
+              ),
+              const SizedBox(height: 14),
+              Text('Срок цели', style: AppTypography.meta(c)),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: <Widget>[
+                  for (final h in GoalHorizon.values)
+                    _OptionChip(
+                      label: h.label,
+                      selected: _horizon == h,
+                      onTap: () => _applyHorizonPreset(h),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: <Widget>[
+                  Expanded(
+                    child: _DatePickerField(
+                      label: 'Дата старта',
+                      valueText: _startDate.year != LocalDate.today().year
+                          ? '${_startDate.formatShortRussian()} ${_startDate.year}'
+                          : _startDate.formatShortRussian(),
+                      hasValue: true,
+                      height: inputHeight,
+                      onTap: _pickStartDate,
+                    ),
+                  ),
+                  if (!isIndefinite) ...<Widget>[
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: _DatePickerField(
+                        label: 'Дата окончания',
+                        valueText: _targetDate != null
+                            ? (_targetDate!.year != LocalDate.today().year
+                                ? '${_targetDate!.formatShortRussian()} ${_targetDate!.year}'
+                                : _targetDate!.formatShortRussian())
+                            : 'Выбрать дату',
+                        hasValue: _targetDate != null,
+                        height: inputHeight,
+                        onTap: _pickTargetDate,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                isIndefinite || durationDays == null
+                    ? 'Бессрочная цель: без дедлайна. Для привычек прогресс копится до целевого числа.'
+                    : 'Длительность: $durationDays дн — прогресс привычек считается накопительно за весь срок.',
+                style: AppTypography.meta(c).copyWith(
+                  fontSize: 11.5,
+                  color: c.textMuted,
+                ),
+              ),
+              const SizedBox(height: 14),
+              Text('Режим прогресса', style: AppTypography.meta(c)),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: <Widget>[
+                  for (final m in GoalProgressMode.values)
+                    _OptionChip(
+                      label: m.label,
+                      selected: _progressMode == m,
+                      onTap: () => setState(() => _progressMode = m),
+                    ),
+                ],
+              ),
+              if (_progressMode == GoalProgressMode.manual) ...<Widget>[
+                const SizedBox(height: 12),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: AppInput(
+                        controller: _currentValueController,
+                        labelText: 'Текущее',
+                        hintText: '0',
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: AppInput(
+                        controller: _targetValueController,
+                        labelText: 'Цель',
+                        hintText: '100',
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: AppInput(
+                        controller: _unitController,
+                        labelText: 'Единица',
+                        hintText: '%, км, книг',
+                      ),
+                    ),
+                  ],
+                ),
+              ] else if (isIndefinite) ...<Widget>[
+                const SizedBox(height: 12),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: AppInput(
+                        controller: _targetValueController,
+                        labelText: 'Целевое число',
+                        hintText: '100',
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: AppInput(
+                        controller: _unitController,
+                        labelText: 'Единица',
+                        hintText: 'вып., км, раз',
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 5),
+                Text(
+                  'Ориентир для привычек без срока (например: 100 тренировок или 500 км).',
+                  style: AppTypography.meta(c).copyWith(
+                    fontSize: 11,
+                    color: c.textMuted,
+                  ),
+                ),
+              ],
+              if (areas.isNotEmpty) ...<Widget>[
+                const SizedBox(height: 14),
+                Text('Сфера жизни', style: AppTypography.meta(c)),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: <Widget>[
+                    _OptionChip(
+                      label: 'Без сферы',
+                      selected: _areaId == null,
+                      onTap: () => setState(() => _areaId = null),
+                    ),
+                    for (final a in areas)
+                      _OptionChip(
+                        label: a.name,
+                        dotColor: c.dotColor(a.colorToken),
+                        selected: _areaId == a.id,
+                        onTap: () => setState(() => _areaId = a.id),
+                      ),
+                  ],
+                ),
+              ],
+              const SizedBox(height: 14),
+              Text('Цвет', style: AppTypography.meta(c)),
+              const SizedBox(height: 8),
+              BalancedCardGrid(
+                columns: 5,
+                spacing: 8,
+                runSpacing: 8,
+                children: <Widget>[
+                  for (final token in DotColorToken.values)
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => setState(() => _colorToken = token.token),
+                      child: Container(
+                        height: 34,
+                        decoration: BoxDecoration(
+                          color: _colorToken == token.token
+                              ? token.color.withValues(alpha: 0.2)
+                              : c.bgSurface2,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(
+                            color: _colorToken == token.token
+                                ? token.color
+                                : c.borderSubtle,
+                            width: _colorToken == token.token ? 1.5 : 1,
+                          ),
+                        ),
+                        child: Center(
+                          child: ColorDot(color: token.color, size: 11),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 20),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: <Widget>[
+                  AppButton(
+                    label: 'Отмена',
+                    variant: AppButtonVariant.ghost,
+                    onPressed: () => Navigator.of(context).pop(),
+                  ),
+                  const SizedBox(width: 8),
+                  AppButton(
+                    label: widget.existing == null ? 'Создать' : 'Сохранить',
+                    variant: AppButtonVariant.primary,
+                    onPressed: _saving ? null : _save,
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DatePickerField extends StatelessWidget {
+  final String label;
+  final String valueText;
+  final bool hasValue;
+  final double height;
+  final VoidCallback onTap;
+
+  const _DatePickerField({
+    required this.label,
+    required this.valueText,
+    required this.hasValue,
+    required this.height,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Text(label, style: AppTypography.meta(c)),
+        const SizedBox(height: 6),
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap,
+          child: Container(
+            height: height,
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            decoration: BoxDecoration(
+              color: c.bgSurface2,
+              borderRadius: BorderRadius.circular(
+                AppSpacing.radiusControl,
+              ),
+              border: Border.all(
+                color: c.borderSubtle,
+                width: 1,
+              ),
+            ),
+            child: Row(
+              children: <Widget>[
+                Icon(
+                  Icons.event_outlined,
+                  size: 15,
+                  color: c.textSecondary,
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    valueText,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTypography.meta(c).copyWith(
+                      color: hasValue ? c.textPrimary : c.textMuted,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _OptionChip extends StatelessWidget {
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+  final Color? dotColor;
+
+  const _OptionChip({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    this.dotColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: selected ? c.bgSurface3 : c.bgSurface2,
+          borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
+          border: Border.all(
+            color: selected ? c.accentPrimary : c.borderSubtle,
+            width: 1,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            if (dotColor != null) ...<Widget>[
+              ColorDot(color: dotColor, size: 7),
+              const SizedBox(width: 6),
+            ],
+            Text(
+              label,
+              style: AppTypography.meta(c).copyWith(
+                color: selected ? c.textPrimary : c.textSecondary,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

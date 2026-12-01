@@ -1,0 +1,810 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../app/theme/app_colors.dart';
+import '../../app/theme/app_spacing.dart';
+import '../../app/theme/app_typography.dart';
+import '../../core/date/local_date.dart';
+import '../../core/widgets/widgets.dart';
+import '../../data/db/app_database.dart';
+import '../habits/domain/habit_engine.dart';
+import '../habits/domain/habit_models.dart';
+import '../habits/presentation/habits_providers.dart';
+import '../tasks/domain/task_models.dart';
+import '../tasks/presentation/tasks_providers.dart';
+import '../tasks/presentation/widgets/project_area_dialogs.dart';
+import '../tasks/presentation/widgets/task_detail_panel.dart';
+
+/// Unified tabular archive of completed/cancelled tasks and archived habits.
+class ArchiveScreen extends ConsumerStatefulWidget {
+  const ArchiveScreen({super.key});
+
+  @override
+  ConsumerState<ArchiveScreen> createState() => _ArchiveScreenState();
+}
+
+class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
+  int _tabIndex = 0; // 0 = Tasks, 1 = Habits
+  String _searchQuery = '';
+  String? _selectedTaskId;
+  final TextEditingController _searchController = TextEditingController();
+  final ScrollController _horizontalScrollController = ScrollController();
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    _horizontalScrollController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final isDesktop =
+        MediaQuery.sizeOf(context).width >= AppSpacing.desktopBreakpoint;
+    final today = LocalDate.today();
+
+    final allTasks =
+        ref.watch(allTasksProvider).asData?.value ?? const <Task>[];
+    final archivedHabits =
+        ref.watch(archivedHabitsProvider).asData?.value ?? const <Habit>[];
+    final logsByHabit = ref.watch(habitLogsMapProvider);
+    final areas = ref.watch(areasProvider).asData?.value ?? const <Area>[];
+    final projects =
+        ref.watch(projectsProvider).asData?.value ?? const <Project>[];
+
+    final areaById = <String, Area>{for (final a in areas) a.id: a};
+    final projectById = <String, Project>{for (final p in projects) p.id: p};
+
+    final query = _searchQuery.trim().toLowerCase();
+
+    final completedTasks = allTasks.where((t) {
+      if (t.deletedAt != null) return false;
+      if (!TaskStatus.fromValue(t.status).isClosed) return false;
+      if (query.isEmpty) return true;
+      final projName =
+          t.projectId != null ? (projectById[t.projectId]?.name ?? '') : '';
+      final areaName =
+          t.areaId != null ? (areaById[t.areaId]?.name ?? '') : '';
+      return t.title.toLowerCase().contains(query) ||
+          projName.toLowerCase().contains(query) ||
+          areaName.toLowerCase().contains(query);
+    }).toList()
+      ..sort(
+        (a, b) => (b.completedAt ?? b.updatedAt)
+            .compareTo(a.completedAt ?? a.updatedAt),
+      );
+
+    final filteredHabits = archivedHabits.where((h) {
+      if (query.isEmpty) return true;
+      final areaName =
+          h.areaId != null ? (areaById[h.areaId]?.name ?? '') : '';
+      return h.name.toLowerCase().contains(query) ||
+          areaName.toLowerCase().contains(query);
+    }).toList();
+
+    final taskRepo = ref.read(taskRepositoryProvider);
+    final habitRepo = ref.read(habitRepositoryProvider);
+
+    final mainColumn = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        ScreenHeader(
+          title: 'Архив',
+          subtitle:
+              'Завершённые задачи: ${completedTasks.length} · Архивные привычки: ${filteredHabits.length}',
+          onBack: isDesktop ? null : () => context.go('/today'),
+        ),
+        Container(
+          padding: EdgeInsets.symmetric(
+            horizontal: AppSpacing.pagePadding(isDesktop),
+            vertical: 10,
+          ),
+          decoration: BoxDecoration(
+            color: c.bgCanvas,
+            border: Border(
+              bottom: BorderSide(color: c.borderSubtle, width: 1),
+            ),
+          ),
+          child: isDesktop
+              ? Row(
+                  children: <Widget>[
+                    _ArchiveTabBar(
+                      selectedIndex: _tabIndex,
+                      tasksCount: completedTasks.length,
+                      habitsCount: filteredHabits.length,
+                      onSelect: (idx) => setState(() => _tabIndex = idx),
+                    ),
+                    const SizedBox(width: 12),
+                    SizedBox(
+                      width: 260,
+                      child: AppInput(
+                        controller: _searchController,
+                        compact: true,
+                        showClearButton: true,
+                        hintText: 'Поиск по архиву...',
+                        prefixIcon: Icon(
+                          Icons.search_rounded,
+                          size: 16,
+                          color: c.textMuted,
+                        ),
+                        onChanged: (v) => setState(() => _searchQuery = v),
+                      ),
+                    ),
+                  ],
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    _ArchiveTabBar(
+                      selectedIndex: _tabIndex,
+                      tasksCount: completedTasks.length,
+                      habitsCount: filteredHabits.length,
+                      expanded: true,
+                      onSelect: (idx) => setState(() => _tabIndex = idx),
+                    ),
+                    const SizedBox(height: 8),
+                    AppInput(
+                      controller: _searchController,
+                      compact: true,
+                      showClearButton: true,
+                      hintText: 'Поиск по архиву...',
+                      prefixIcon: Icon(
+                        Icons.search_rounded,
+                        size: 16,
+                        color: c.textMuted,
+                      ),
+                      onChanged: (v) => setState(() => _searchQuery = v),
+                    ),
+                  ],
+                ),
+        ),
+        Expanded(
+          child: _tabIndex == 0
+              ? _buildTasksTable(
+                  context: context,
+                  c: c,
+                  isDesktop: isDesktop,
+                  tasks: completedTasks,
+                  projectById: projectById,
+                  areaById: areaById,
+                  onOpenTask: (t) {
+                    if (isDesktop) {
+                      setState(() => _selectedTaskId = t.id);
+                    } else {
+                      showTaskDetailBottomSheet(context, taskId: t.id);
+                    }
+                  },
+                  onRestoreTask: (t) => taskRepo.patchTask(
+                    t.id,
+                    const <String, Object?>{
+                      'status': 'todo',
+                      'completedAt': null,
+                    },
+                  ),
+                  onDeleteTask: (t) async {
+                    final confirmed = await showConfirmDeleteDialog(
+                      context,
+                      title: 'Удалить задачу «${t.title}»?',
+                      message: 'Это действие нельзя отменить.',
+                    );
+                    if (!confirmed || !mounted) return;
+                    if (_selectedTaskId == t.id) {
+                      setState(() => _selectedTaskId = null);
+                    }
+                    await taskRepo.deleteTask(t.id);
+                  },
+                )
+              : _buildHabitsTable(
+                  context: context,
+                  c: c,
+                  isDesktop: isDesktop,
+                  today: today,
+                  habits: filteredHabits,
+                  logsByHabit: logsByHabit,
+                  areaById: areaById,
+                  onRestoreHabit: (h) => habitRepo.restoreHabit(h),
+                  onDeleteHabit: (h) async {
+                    final confirmed = await showConfirmDeleteDialog(
+                      context,
+                      title: 'Удалить привычку «${h.name}»?',
+                      message:
+                          'Привычка и вся её история отметок будут удалены безвозвратно.',
+                    );
+                    if (!confirmed || !mounted) return;
+                    await habitRepo.deleteHabit(h.id);
+                  },
+                ),
+        ),
+      ],
+    );
+
+    return ColoredBox(
+      color: c.bgCanvas,
+      child: SafeArea(
+        bottom: false,
+        child: Row(
+          children: <Widget>[
+            Expanded(child: mainColumn),
+            if (_tabIndex == 0 &&
+                isDesktop &&
+                _selectedTaskId != null &&
+                allTasks.any((t) => t.id == _selectedTaskId))
+              SizedBox(
+                width: AppSpacing.detailPanelWidth,
+                child: TaskDetailPanel(
+                  taskId: _selectedTaskId!,
+                  onClose: () => setState(() => _selectedTaskId = null),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTasksTable({
+    required BuildContext context,
+    required AppColors c,
+    required bool isDesktop,
+    required List<Task> tasks,
+    required Map<String, Project> projectById,
+    required Map<String, Area> areaById,
+    required ValueChanged<Task> onOpenTask,
+    required ValueChanged<Task> onRestoreTask,
+    required ValueChanged<Task> onDeleteTask,
+  }) {
+    if (tasks.isEmpty) {
+      return EmptyState(
+        icon: Icons.archive_outlined,
+        title: _searchQuery.trim().isNotEmpty
+            ? 'Ничего не найдено'
+            : 'Нет завершённых задач',
+        description:
+            'Завершённые и отменённые задачи можно просмотреть или вернуть в работу.',
+      );
+    }
+
+    return LayoutBuilder(
+      builder: (ctx, constraints) {
+        final minTableWidth = 740.0;
+        final tableWidth = constraints.maxWidth > minTableWidth
+            ? constraints.maxWidth
+            : minTableWidth;
+
+        return Scrollbar(
+          controller: _horizontalScrollController,
+          thumbVisibility: isDesktop && tableWidth > constraints.maxWidth + 1,
+          child: SingleChildScrollView(
+            controller: _horizontalScrollController,
+            scrollDirection: Axis.horizontal,
+            child: SizedBox(
+              width: tableWidth,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Container(
+                    height: 36,
+                    padding: EdgeInsets.symmetric(
+                      horizontal: isDesktop ? 28 : 16,
+                    ),
+                    decoration: BoxDecoration(
+                      color: c.bgSurface1,
+                      border: Border(
+                        bottom: BorderSide(color: c.borderSubtle, width: 1),
+                      ),
+                    ),
+                    child: Row(
+                      children: <Widget>[
+                        Expanded(
+                          flex: 4,
+                          child: _TableHeaderCell('ЗАДАЧА'),
+                        ),
+                        const SizedBox(
+                          width: 112,
+                          child: _TableHeaderCell('СТАТУС'),
+                        ),
+                        const SizedBox(
+                          width: 150,
+                          child: _TableHeaderCell('ПРОЕКТ / СФЕРА'),
+                        ),
+                        const SizedBox(
+                          width: 118,
+                          child: _TableHeaderCell('ЗАВЕРШЕНО'),
+                        ),
+                        const SizedBox(
+                          width: 172,
+                          child: _TableHeaderCell('ДЕЙСТВИЯ'),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Expanded(
+                    child: ListView.builder(
+                      itemCount: tasks.length,
+                      itemBuilder: (_, index) {
+                        final t = tasks[index];
+                        final status = TaskStatus.fromValue(t.status);
+                        final proj = t.projectId != null
+                            ? projectById[t.projectId]
+                            : null;
+                        final area =
+                            t.areaId != null ? areaById[t.areaId] : null;
+                        final contextName = proj?.name ?? area?.name ?? '—';
+                        final contextColor =
+                            proj?.colorToken ?? area?.colorToken;
+                        final completedEpoch = t.completedAt ?? t.updatedAt;
+                        final completedDate = LocalDate.fromDateTime(
+                          DateTime.fromMillisecondsSinceEpoch(completedEpoch),
+                        );
+                        final isSelected =
+                            isDesktop && _selectedTaskId == t.id;
+
+                        return Container(
+                          height: 46,
+                          padding: EdgeInsets.symmetric(
+                            horizontal: isDesktop ? 28 : 16,
+                          ),
+                          decoration: BoxDecoration(
+                            color: isSelected ? c.bgSurface2 : c.bgCanvas,
+                            border: Border(
+                              bottom: BorderSide(
+                                color: c.borderSubtle,
+                                width: 1,
+                              ),
+                            ),
+                          ),
+                          child: Row(
+                            children: <Widget>[
+                              Expanded(
+                                flex: 4,
+                                child: GestureDetector(
+                                  behavior: HitTestBehavior.opaque,
+                                  onTap: () => onOpenTask(t),
+                                  child: Row(
+                                    children: <Widget>[
+                                      Icon(
+                                        status == TaskStatus.done
+                                            ? Icons.check_circle_rounded
+                                            : Icons.cancel_outlined,
+                                        size: 16,
+                                        color: status == TaskStatus.done
+                                            ? c.semanticSuccess
+                                            : c.textMuted,
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          t.title,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style:
+                                              AppTypography.bodyDesktop(c)
+                                                  .copyWith(
+                                            fontSize: 13.5,
+                                            color: c.textPrimary,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              SizedBox(
+                                width: 112,
+                                child: Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: _StatusBadge(
+                                    label: status.label,
+                                    color: status == TaskStatus.done
+                                        ? c.semanticSuccess
+                                        : c.textMuted,
+                                  ),
+                                ),
+                              ),
+                              SizedBox(
+                                width: 150,
+                                child: Row(
+                                  children: <Widget>[
+                                    if (contextColor != null) ...<Widget>[
+                                      ColorDot(token: contextColor, size: 6),
+                                      const SizedBox(width: 6),
+                                    ],
+                                    Expanded(
+                                      child: Text(
+                                        contextName,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: AppTypography.meta(c),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              SizedBox(
+                                width: 118,
+                                child: Text(
+                                  completedDate.formatShortRussian(),
+                                  style: AppTypography.tabular(
+                                    AppTypography.meta(c),
+                                  ),
+                                ),
+                              ),
+                              SizedBox(
+                                width: 172,
+                                child: Row(
+                                  children: <Widget>[
+                                    Flexible(
+                                      child: AppButton(
+                                        label: 'Вернуть',
+                                        size: AppButtonSize.sm,
+                                        variant: AppButtonVariant.ghost,
+                                        onPressed: () => onRestoreTask(t),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 4),
+                                    IconButton(
+                                      tooltip: 'Удалить',
+                                      onPressed: () => onDeleteTask(t),
+                                      icon: Icon(
+                                        Icons.delete_outline_rounded,
+                                        size: 16,
+                                        color: c.textMuted,
+                                      ),
+                                      padding: EdgeInsets.zero,
+                                      constraints: const BoxConstraints(
+                                        minWidth: 30,
+                                        minHeight: 30,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildHabitsTable({
+    required BuildContext context,
+    required AppColors c,
+    required bool isDesktop,
+    required LocalDate today,
+    required List<Habit> habits,
+    required Map<String, Map<LocalDate, HabitLog>> logsByHabit,
+    required Map<String, Area> areaById,
+    required ValueChanged<Habit> onRestoreHabit,
+    required ValueChanged<Habit> onDeleteHabit,
+  }) {
+    if (habits.isEmpty) {
+      return EmptyState(
+        icon: Icons.medication_outlined,
+        title: _searchQuery.trim().isNotEmpty
+            ? 'Ничего не найдено'
+            : 'Архив привычек пуст',
+        description:
+            'Сюда попадают архивированные привычки и завершённые курсы лекарств.',
+      );
+    }
+
+    return LayoutBuilder(
+      builder: (ctx, constraints) {
+        final minTableWidth = 820.0;
+        final tableWidth = constraints.maxWidth > minTableWidth
+            ? constraints.maxWidth
+            : minTableWidth;
+
+        return Scrollbar(
+          controller: _horizontalScrollController,
+          thumbVisibility: isDesktop && tableWidth > constraints.maxWidth + 1,
+          child: SingleChildScrollView(
+            controller: _horizontalScrollController,
+            scrollDirection: Axis.horizontal,
+            child: SizedBox(
+              width: tableWidth,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Container(
+                    height: 36,
+                    padding: EdgeInsets.symmetric(
+                      horizontal: isDesktop ? 28 : 16,
+                    ),
+                    decoration: BoxDecoration(
+                      color: c.bgSurface1,
+                      border: Border(
+                        bottom: BorderSide(color: c.borderSubtle, width: 1),
+                      ),
+                    ),
+                    child: Row(
+                      children: <Widget>[
+                        const Expanded(
+                          flex: 3,
+                          child: _TableHeaderCell('ПРИВЫЧКА'),
+                        ),
+                        const SizedBox(
+                          width: 118,
+                          child: _TableHeaderCell('ТИП'),
+                        ),
+                        const SizedBox(
+                          width: 130,
+                          child: _TableHeaderCell('СФЕРА'),
+                        ),
+                        const SizedBox(
+                          width: 185,
+                          child: _TableHeaderCell('КУРС / РАСПИСАНИЕ'),
+                        ),
+                        const SizedBox(
+                          width: 82,
+                          child: _TableHeaderCell('ОТМЕТОК'),
+                        ),
+                        const SizedBox(
+                          width: 188,
+                          child: _TableHeaderCell('ДЕЙСТВИЯ'),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Expanded(
+                    child: ListView.builder(
+                      itemCount: habits.length,
+                      itemBuilder: (_, index) {
+                        final h = habits[index];
+                        final type = HabitType.fromValue(h.habitType);
+                        final area =
+                            h.areaId != null ? areaById[h.areaId] : null;
+                        final habitColor = c.dotColor(h.colorToken);
+                        final logs = logsByHabit[h.id] ??
+                            const <LocalDate, HabitLog>{};
+                        final doneCount = logs.values
+                            .where((l) => HabitEngine.isDayCompleted(h, l))
+                            .length;
+                        final medInfo =
+                            HabitEngine.medicationCourseInfo(h, today);
+                        final isExpiredMed =
+                            HabitEngine.isMedicationExpired(h, today);
+                        final String scheduleLabel;
+                        if (type == HabitType.medication && medInfo != null) {
+                          scheduleLabel = medInfo.totalDays != null
+                              ? '${medInfo.start.formatShortRussian()} – ${medInfo.end!.formatShortRussian()} (${medInfo.totalDays} дн.)'
+                              : 'с ${medInfo.start.formatShortRussian()} · без срока';
+                        } else {
+                          scheduleLabel =
+                              HabitScheduleType.fromValue(h.scheduleType).label;
+                        }
+
+                        return Container(
+                          height: 48,
+                          padding: EdgeInsets.symmetric(
+                            horizontal: isDesktop ? 28 : 16,
+                          ),
+                          decoration: BoxDecoration(
+                            color: c.bgCanvas,
+                            border: Border(
+                              bottom: BorderSide(
+                                color: c.borderSubtle,
+                                width: 1,
+                              ),
+                            ),
+                          ),
+                          child: Row(
+                            children: <Widget>[
+                              Expanded(
+                                flex: 3,
+                                child: Row(
+                                  children: <Widget>[
+                                    if (type == HabitType.medication)
+                                      Icon(
+                                        Icons.medication_outlined,
+                                        size: 16,
+                                        color: habitColor,
+                                      )
+                                    else
+                                      ColorDot(color: habitColor, size: 7),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        h.name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: AppTypography.bodyDesktop(c)
+                                            .copyWith(fontSize: 13.5),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              SizedBox(
+                                width: 118,
+                                child: Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: _StatusBadge(
+                                    label: type.label,
+                                    color: type == HabitType.medication
+                                        ? habitColor
+                                        : c.textSecondary,
+                                  ),
+                                ),
+                              ),
+                              SizedBox(
+                                width: 130,
+                                child: Row(
+                                  children: <Widget>[
+                                    if (area != null) ...<Widget>[
+                                      ColorDot(
+                                        token: area.colorToken,
+                                        size: 6,
+                                      ),
+                                      const SizedBox(width: 6),
+                                    ],
+                                    Expanded(
+                                      child: Text(
+                                        area?.name ?? '—',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: AppTypography.meta(c),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              SizedBox(
+                                width: 185,
+                                child: Text(
+                                  scheduleLabel,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: AppTypography.meta(c),
+                                ),
+                              ),
+                              SizedBox(
+                                width: 82,
+                                child: Text(
+                                  '$doneCount',
+                                  style: AppTypography.tabular(
+                                    AppTypography.meta(c).copyWith(
+                                      color: c.textPrimary,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              SizedBox(
+                                width: 188,
+                                child: Row(
+                                  children: <Widget>[
+                                    Flexible(
+                                      child: AppButton(
+                                        label: isExpiredMed
+                                            ? 'Повторить'
+                                            : 'Восстановить',
+                                        size: AppButtonSize.sm,
+                                        variant: AppButtonVariant.ghost,
+                                        onPressed: () => onRestoreHabit(h),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 4),
+                                    IconButton(
+                                      tooltip: 'Удалить',
+                                      onPressed: () => onDeleteHabit(h),
+                                      icon: Icon(
+                                        Icons.delete_outline_rounded,
+                                        size: 16,
+                                        color: c.textMuted,
+                                      ),
+                                      padding: EdgeInsets.zero,
+                                      constraints: const BoxConstraints(
+                                        minWidth: 30,
+                                        minHeight: 30,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _ArchiveTabBar extends StatelessWidget {
+  final int selectedIndex;
+  final int tasksCount;
+  final int habitsCount;
+  final bool expanded;
+  final ValueChanged<int> onSelect;
+
+  const _ArchiveTabBar({
+    required this.selectedIndex,
+    required this.tasksCount,
+    required this.habitsCount,
+    this.expanded = false,
+    required this.onSelect,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return AppSegmentedControl<int>(
+      items: <({int value, String label})>[
+        (value: 0, label: 'Завершённые задачи ($tasksCount)'),
+        (value: 1, label: 'Архивные привычки ($habitsCount)'),
+      ],
+      selected: selectedIndex,
+      expanded: expanded,
+      onChanged: onSelect,
+    );
+  }
+}
+
+class _TableHeaderCell extends StatelessWidget {
+  final String label;
+  const _TableHeaderCell(this.label);
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Text(
+      label,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: AppTypography.meta(c).copyWith(
+        fontSize: 10.5,
+        fontWeight: FontWeight.w600,
+        letterSpacing: 0.5,
+        color: c.textMuted,
+      ),
+    );
+  }
+}
+
+class _StatusBadge extends StatelessWidget {
+  final String label;
+  final Color color;
+
+  const _StatusBadge({
+    required this.label,
+    required this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(5),
+        border: Border.all(color: color.withValues(alpha: 0.35), width: 1),
+      ),
+      child: Text(
+        label,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: AppTypography.meta(c).copyWith(
+          fontSize: 11,
+          color: color,
+        ),
+      ),
+    );
+  }
+}

@@ -1,0 +1,185 @@
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../app/theme/app_colors.dart';
+import '../../app/theme/app_spacing.dart';
+import '../../app/theme/app_typography.dart';
+
+enum AppButtonVariant { primary, secondary, ghost, danger }
+
+enum AppButtonSize { sm, md }
+
+/// Minimalist flat button with 10px radius, 1px hairline border, keyboard focus
+/// ring, screen-reader semantics, and no colored glow.
+class AppButton extends StatefulWidget {
+  final String label;
+  final VoidCallback? onPressed;
+  final IconData? icon;
+  final AppButtonVariant variant;
+  final AppButtonSize size;
+  final bool expanded;
+
+  const AppButton({
+    super.key,
+    required this.label,
+    required this.onPressed,
+    this.icon,
+    this.variant = AppButtonVariant.secondary,
+    this.size = AppButtonSize.md,
+    this.expanded = false,
+  });
+
+  @override
+  State<AppButton> createState() => _AppButtonState();
+}
+
+class _AppButtonState extends State<AppButton> {
+  bool _hovered = false;
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final enabled = widget.onPressed != null;
+
+    final (Color bg, Color fg, Color border) = switch (widget.variant) {
+      AppButtonVariant.primary => (
+          _hovered && enabled
+              ? c.accentPrimary.withValues(alpha: 0.9)
+              : c.accentPrimary,
+          c.accentForeground,
+          _focused && enabled
+              ? c.textPrimary
+              : c.accentPrimary.withValues(alpha: 0),
+        ),
+      AppButtonVariant.secondary => (
+          _hovered && enabled ? c.bgSurface3 : c.bgSurface2,
+          c.textPrimary,
+          _focused && enabled
+              ? c.accentPrimary
+              : (_hovered && enabled ? c.borderStrong : c.borderSubtle),
+        ),
+      AppButtonVariant.ghost => (
+          _hovered && enabled
+              ? c.bgSurface3
+              : c.bgSurface3.withValues(alpha: 0),
+          _hovered && enabled ? c.textPrimary : c.textSecondary,
+          _focused && enabled
+              ? c.accentPrimary
+              : c.borderSubtle.withValues(alpha: 0),
+        ),
+      AppButtonVariant.danger => (
+          _hovered && enabled
+              ? c.semanticDanger.withValues(alpha: 0.16)
+              : c.semanticDanger.withValues(alpha: 0.10),
+          c.semanticDanger,
+          _focused && enabled
+              ? c.semanticDanger
+              : c.semanticDanger.withValues(alpha: 0.35),
+        ),
+    };
+
+    final isMobile =
+        MediaQuery.sizeOf(context).width < AppSpacing.desktopBreakpoint;
+    final padding = widget.size == AppButtonSize.sm
+        ? EdgeInsets.symmetric(
+            horizontal: isMobile
+                ? (widget.variant == AppButtonVariant.primary ? 14 : 12)
+                : 12,
+          )
+        : EdgeInsets.symmetric(horizontal: isMobile ? 16 : 14);
+    final height = widget.size == AppButtonSize.sm
+        ? (isMobile
+            ? AppSpacing.controlHeightSmMobile
+            : AppSpacing.controlHeightSm)
+        : (isMobile
+            ? AppSpacing.controlHeightMdMobile
+            : AppSpacing.controlHeightMd);
+
+    final fontSize = widget.size == AppButtonSize.sm
+        ? (isMobile ? 13.0 : 12.0)
+        : (isMobile ? 14.5 : 13.5);
+    final iconSize = widget.size == AppButtonSize.sm
+        ? (isMobile ? 16.0 : 14.0)
+        : (isMobile ? 18.0 : 16.0);
+
+    final content = AnimatedContainer(
+      duration: AppSpacing.anim(context),
+      curve: AppSpacing.animCurve,
+      height: height,
+      padding: padding,
+      decoration: BoxDecoration(
+        color: enabled ? bg : bg.withValues(alpha: 0.45),
+        borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
+        border: Border.all(
+          color: border,
+          width: border.a == 0 ? 0 : (_focused && enabled ? 1.5 : 1),
+        ),
+      ),
+      child: Row(
+        mainAxisSize: widget.expanded ? MainAxisSize.max : MainAxisSize.min,
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: <Widget>[
+          if (widget.icon != null) ...<Widget>[
+            Icon(
+              widget.icon,
+              size: iconSize,
+              color: enabled ? fg : fg.withValues(alpha: 0.45),
+            ),
+            const SizedBox(width: 6),
+          ],
+          Flexible(
+            child: Text(
+              widget.label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: AppTypography.tabular(
+                TextStyle(
+                  fontFamily: AppTypography.fontFamily,
+                  fontSize: fontSize,
+                  fontWeight: FontWeight.w500,
+                  color: enabled ? fg : fg.withValues(alpha: 0.45),
+                  height: 1.2,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      label: widget.label,
+      child: MouseRegion(
+        cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: FocusableActionDetector(
+          enabled: enabled,
+          onShowFocusHighlight: (v) {
+            if (_focused != v) setState(() => _focused = v);
+          },
+          shortcuts: const <ShortcutActivator, Intent>{
+            SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
+            SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
+          },
+          actions: <Type, Action<Intent>>{
+            ActivateIntent: CallbackAction<ActivateIntent>(
+              onInvoke: (_) {
+                widget.onPressed?.call();
+                return null;
+              },
+            ),
+          },
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: widget.onPressed,
+            child: content,
+          ),
+        ),
+      ),
+    );
+  }
+}

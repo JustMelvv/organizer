@@ -1,0 +1,583 @@
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../../../app/theme/app_colors.dart';
+import '../../../../app/theme/app_spacing.dart';
+import '../../../../app/theme/app_typography.dart';
+import '../../../../core/date/local_date.dart';
+import '../../../../core/widgets/widgets.dart';
+import '../../../../data/db/app_database.dart';
+import '../../../../platform/platform_info.dart';
+import '../../domain/habit_engine.dart';
+import '../../domain/habit_models.dart';
+
+/// Compact habit row with 7-day Monday–Sunday interactive matrix.
+class HabitMatrixRow extends StatefulWidget {
+  final Habit habit;
+  final HabitEvaluation evaluation;
+  final Map<LocalDate, HabitLog> logsByDate;
+  final List<LocalDate> weekDays;
+  final LocalDate today;
+  final Area? area;
+  final void Function(LocalDate date) onTapDay;
+  final void Function(LocalDate date) onLongPressDay;
+  final VoidCallback onEdit;
+  final bool selected;
+
+  const HabitMatrixRow({
+    super.key,
+    required this.habit,
+    required this.evaluation,
+    required this.logsByDate,
+    required this.weekDays,
+    required this.today,
+    required this.onTapDay,
+    required this.onLongPressDay,
+    required this.onEdit,
+    this.area,
+    this.selected = false,
+  });
+
+  @override
+  State<HabitMatrixRow> createState() => _HabitMatrixRowState();
+}
+
+class _HabitMatrixRowState extends State<HabitMatrixRow> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final isCompact = MediaQuery.sizeOf(context).width < 600;
+    final cellSize = isCompact ? 24.0 : 28.0;
+    final cellGap = isCompact ? 4.0 : 6.0;
+    final isAtRisk = widget.evaluation.riskState == HabitRiskState.atRisk;
+    final isWeekFailed =
+        widget.evaluation.riskState == HabitRiskState.weekFailed;
+
+    final Color borderColor = widget.selected
+        ? c.accentPrimary
+        : (isAtRisk
+            ? c.semanticWarning.withValues(alpha: 0.45)
+            : (isWeekFailed
+                ? c.semanticDanger.withValues(alpha: 0.35)
+                : (_hovered ? c.borderStrong : c.borderSubtle)));
+
+    final Color bgColor = widget.selected
+        ? c.bgSurface2
+        : (isAtRisk
+            ? c.semanticWarning.withValues(alpha: 0.05)
+            : (_hovered ? c.bgSurface2 : c.bgSurface1));
+
+    final habitColor = c.dotColor(widget.habit.colorToken);
+    final isMedication =
+        HabitType.fromValue(widget.habit.habitType) == HabitType.medication;
+    final medCourse = HabitEngine.medicationCourseInfo(
+      widget.habit,
+      widget.today,
+    );
+    String? medLabel;
+    if (medCourse != null) {
+      if (medCourse.notStarted) {
+        medLabel = 'с ${medCourse.start.formatShortRussian()}';
+      } else if (medCourse.totalDays != null) {
+        final d = medCourse.dayIndex.clamp(1, medCourse.totalDays!);
+        medLabel = 'День $d/${medCourse.totalDays}';
+      } else {
+        medLabel = 'Бессрочно';
+      }
+    }
+
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: AnimatedContainer(
+        duration: AppSpacing.anim(context),
+        curve: AppSpacing.animCurve,
+        margin: const EdgeInsets.only(bottom: 6),
+        padding: EdgeInsets.symmetric(
+          horizontal: isCompact ? 12 : 14,
+          vertical: isCompact ? 12 : 10,
+        ),
+        decoration: BoxDecoration(
+          color: bgColor,
+          borderRadius: BorderRadius.circular(AppSpacing.radiusCard),
+          border: Border.all(color: borderColor, width: 1),
+        ),
+        child: isCompact
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: widget.onEdit,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Row(
+                          children: <Widget>[
+                            if (isMedication)
+                              Icon(
+                                Icons.medication_outlined,
+                                size: 15,
+                                color: habitColor,
+                              )
+                            else
+                              ColorDot(color: habitColor, size: 7),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                widget.habit.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: AppTypography.bodyDesktop(c).copyWith(
+                                  fontWeight: FontWeight.w500,
+                                  fontSize: 14.5,
+                                ),
+                              ),
+                            ),
+                            Icon(
+                              Icons.chevron_right_rounded,
+                              size: 16,
+                              color: c.textMuted,
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 5),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: <Widget>[
+                            if (medLabel != null)
+                              Text(
+                                medLabel,
+                                style: AppTypography.meta(c).copyWith(
+                                  color: habitColor,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            if (widget.evaluation.currentStreak > 0)
+                              StreakBadge(label: widget.evaluation.streakLabel),
+                            if (widget.evaluation.weeklyTarget != null)
+                              Text(
+                                widget.evaluation.isAntiWeeklyLimit
+                                    ? 'Можно: ${widget.evaluation.relapsesThisWeek}/${widget.evaluation.weeklyTarget} нед'
+                                    : '${widget.evaluation.doneThisWeek}/${widget.evaluation.weeklyTarget}',
+                                style: AppTypography.meta(c).copyWith(
+                                  color: widget.evaluation.isAntiWeeklyLimit
+                                      ? (widget.evaluation.relapsesThisWeek >
+                                              widget.evaluation.weeklyTarget!
+                                          ? c.semanticDanger
+                                          : (widget.evaluation.relapsesThisWeek ==
+                                                  widget
+                                                      .evaluation.weeklyTarget!
+                                              ? c.semanticWarning
+                                              : c.textSecondary))
+                                      : (widget.evaluation.doneThisWeek >=
+                                              widget.evaluation.weeklyTarget!
+                                          ? c.semanticSuccess
+                                          : c.textSecondary),
+                                ),
+                              ),
+                            if (HabitType.fromValue(widget.habit.habitType) ==
+                                HabitType.quantitative)
+                              Text(
+                                _formatQuantLabel(
+                                  widget.logsByDate[widget.today]?.value ?? 0,
+                                  widget.habit.targetValue ?? 1,
+                                  widget.habit.unit,
+                                ),
+                                style: AppTypography.meta(c),
+                              ),
+                            if (widget.area != null)
+                              Text(
+                                widget.area!.name,
+                                style: AppTypography.meta(c).copyWith(
+                                  color: c.textMuted,
+                                ),
+                              ),
+                            if (isAtRisk)
+                              _RiskBadge(
+                                label: widget.evaluation.isAntiWeeklyLimit
+                                    ? 'Лимит исчерпан'
+                                    : 'Под угрозой',
+                                color: c.semanticWarning,
+                              )
+                            else if (isWeekFailed)
+                              _RiskBadge(
+                                label: widget.evaluation.isAntiWeeklyLimit
+                                    ? 'Лимит превышен'
+                                    : 'Цель недели упущена',
+                                color: c.semanticDanger,
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: <Widget>[
+                      for (var i = 0; i < widget.weekDays.length; i++) ...<Widget>[
+                        if (i > 0) const SizedBox(width: 6),
+                        Expanded(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              Text(
+                                '${LocalDate.shortWeekdayNames[i]} ${widget.weekDays[i].day}',
+                                maxLines: 1,
+                                softWrap: false,
+                                overflow: TextOverflow.fade,
+                                textAlign: TextAlign.center,
+                                style: AppTypography.meta(c).copyWith(
+                                  fontSize: 10,
+                                  fontWeight: widget.weekDays[i] == widget.today
+                                      ? FontWeight.w600
+                                      : FontWeight.w400,
+                                  color: widget.weekDays[i] == widget.today
+                                      ? c.accentPrimary
+                                      : c.textMuted,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              _MatrixDayCell(
+                                habit: widget.habit,
+                                date: widget.weekDays[i],
+                                today: widget.today,
+                                log: widget.logsByDate[widget.weekDays[i]],
+                                habitColor: habitColor,
+                                size: 42.0,
+                                fillWidth: true,
+                                onTap: () => widget.onTapDay(widget.weekDays[i]),
+                                onLongPress: () =>
+                                    widget.onLongPressDay(widget.weekDays[i]),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
+              )
+            : Row(
+                children: <Widget>[
+                  Expanded(
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: widget.onEdit,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Row(
+                            children: <Widget>[
+                              if (isMedication)
+                                Icon(
+                                  Icons.medication_outlined,
+                                  size: 15,
+                                  color: habitColor,
+                                )
+                              else
+                                ColorDot(color: habitColor, size: 7),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  widget.habit.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: AppTypography.bodyDesktop(c).copyWith(
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 5),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 4,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: <Widget>[
+                              if (medLabel != null)
+                                Text(
+                                  medLabel,
+                                  style: AppTypography.meta(c).copyWith(
+                                    color: habitColor,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              if (widget.evaluation.currentStreak > 0)
+                                StreakBadge(
+                                    label: widget.evaluation.streakLabel),
+                              if (widget.evaluation.weeklyTarget != null)
+                                Text(
+                                  widget.evaluation.isAntiWeeklyLimit
+                                      ? 'Можно: ${widget.evaluation.relapsesThisWeek}/${widget.evaluation.weeklyTarget} нед'
+                                      : '${widget.evaluation.doneThisWeek}/${widget.evaluation.weeklyTarget}',
+                                  style: AppTypography.meta(c).copyWith(
+                                    color: widget.evaluation.isAntiWeeklyLimit
+                                        ? (widget.evaluation.relapsesThisWeek >
+                                                widget.evaluation.weeklyTarget!
+                                            ? c.semanticDanger
+                                            : (widget.evaluation
+                                                        .relapsesThisWeek ==
+                                                    widget.evaluation
+                                                        .weeklyTarget!
+                                                ? c.semanticWarning
+                                                : c.textSecondary))
+                                        : (widget.evaluation.doneThisWeek >=
+                                                widget.evaluation.weeklyTarget!
+                                            ? c.semanticSuccess
+                                            : c.textSecondary),
+                                  ),
+                                ),
+                              if (HabitType.fromValue(widget.habit.habitType) ==
+                                  HabitType.quantitative)
+                                Text(
+                                  _formatQuantLabel(
+                                    widget.logsByDate[widget.today]?.value ?? 0,
+                                    widget.habit.targetValue ?? 1,
+                                    widget.habit.unit,
+                                  ),
+                                  style: AppTypography.meta(c),
+                                ),
+                              if (widget.area != null)
+                                Text(
+                                  widget.area!.name,
+                                  style: AppTypography.meta(c).copyWith(
+                                    color: c.textMuted,
+                                  ),
+                                ),
+                              if (isAtRisk)
+                                _RiskBadge(
+                                  label: widget.evaluation.isAntiWeeklyLimit
+                                      ? 'Лимит исчерпан'
+                                      : 'Под угрозой',
+                                  color: c.semanticWarning,
+                                )
+                              else if (isWeekFailed)
+                                _RiskBadge(
+                                  label: widget.evaluation.isAntiWeeklyLimit
+                                      ? 'Лимит превышен'
+                                      : 'Цель недели упущена',
+                                  color: c.semanticDanger,
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      for (var i = 0; i < widget.weekDays.length; i++) ...<Widget>[
+                        if (i > 0) SizedBox(width: cellGap),
+                        _MatrixDayCell(
+                          habit: widget.habit,
+                          date: widget.weekDays[i],
+                          today: widget.today,
+                          log: widget.logsByDate[widget.weekDays[i]],
+                          habitColor: habitColor,
+                          size: cellSize,
+                          onTap: () => widget.onTapDay(widget.weekDays[i]),
+                          onLongPress: () =>
+                              widget.onLongPressDay(widget.weekDays[i]),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
+              ),
+      ),
+    );
+  }
+
+  String _formatQuantLabel(double value, double target, String? unit) {
+    String fmt(double v) =>
+        v == v.roundToDouble() ? v.toInt().toString() : v.toStringAsFixed(1);
+    final suffix = unit != null && unit.isNotEmpty ? ' $unit' : '';
+    return '${fmt(value)}/${fmt(target)}$suffix';
+  }
+}
+
+class _RiskBadge extends StatelessWidget {
+  final String label;
+  final Color color;
+
+  const _RiskBadge({
+    required this.label,
+    required this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(5),
+        border: Border.all(color: color.withValues(alpha: 0.35), width: 1),
+      ),
+      child: Text(
+        label,
+        style: AppTypography.meta(c).copyWith(
+          fontSize: 11,
+          color: color,
+        ),
+      ),
+    );
+  }
+}
+
+class _MatrixDayCell extends StatelessWidget {
+  final Habit habit;
+  final LocalDate date;
+  final LocalDate today;
+  final HabitLog? log;
+  final Color habitColor;
+  final double size;
+  final bool fillWidth;
+  final VoidCallback onTap;
+  final VoidCallback onLongPress;
+
+  const _MatrixDayCell({
+    required this.habit,
+    required this.date,
+    required this.today,
+    required this.log,
+    required this.habitColor,
+    required this.size,
+    this.fillWidth = false,
+    required this.onTap,
+    required this.onLongPress,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final isFuture = date > today;
+    final isToday = date == today;
+    final completed = HabitEngine.isDayCompleted(habit, log);
+    final relapse = HabitEngine.isDayRelapse(habit, log);
+    final isPartial = !completed &&
+        !relapse &&
+        log != null &&
+        log!.deletedAt == null &&
+        log!.value > 0 &&
+        HabitType.fromValue(habit.habitType) == HabitType.quantitative;
+
+    final ratio = isPartial && (habit.targetValue ?? 0) > 0
+        ? (log!.value / habit.targetValue!).clamp(0.15, 0.95)
+        : 0.0;
+
+    final isScheduledWeekday =
+        HabitScheduleType.fromValue(habit.scheduleType) ==
+            HabitScheduleType.specificWeekdays &&
+        HabitType.fromValue(habit.habitType) != HabitType.anti &&
+        habit.weekdaysMask != null &&
+        ((habit.weekdaysMask! & (1 << (date.weekday - 1))) != 0);
+
+    Color bg = isScheduledWeekday
+        ? Color.alphaBlend(
+            habitColor.withValues(alpha: c.isLight ? 0.13 : 0.11),
+            c.bgSurface2,
+          )
+        : c.bgSurface2;
+    Color border = isToday
+        ? c.borderStrong
+        : (isScheduledWeekday
+            ? habitColor.withValues(alpha: c.isLight ? 0.42 : 0.34)
+            : c.borderSubtle);
+    Widget? child;
+
+    if (completed) {
+      bg = habitColor.withValues(alpha: 0.22);
+      border = habitColor.withValues(alpha: 0.75);
+      child = Icon(
+        Icons.check_rounded,
+        size: size * 0.56,
+        color: habitColor,
+      );
+    } else if (relapse) {
+      bg = c.semanticDanger.withValues(alpha: 0.16);
+      border = c.semanticDanger.withValues(alpha: 0.65);
+      child = Icon(
+        Icons.close_rounded,
+        size: size * 0.56,
+        color: c.semanticDanger,
+      );
+    } else if (isPartial) {
+      bg = c.bgSurface2;
+      border = habitColor.withValues(alpha: 0.45);
+      child = Align(
+        alignment: Alignment.bottomCenter,
+        child: FractionallySizedBox(
+          heightFactor: ratio,
+          widthFactor: 1,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: habitColor.withValues(alpha: 0.35),
+              borderRadius: const BorderRadius.vertical(
+                bottom: Radius.circular(5),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    final isAnti = HabitType.fromValue(habit.habitType) == HabitType.anti;
+    final statusLabel = completed
+        ? (isAnti ? 'Чистый день' : 'Выполнено')
+        : (relapse ? (isAnti ? 'Случай / срыв' : 'Срыв') : 'Не отмечено');
+    final tooltip = isFuture
+        ? date.formatShortRussian()
+        : (isAnti
+            ? '${date.formatShortRussian()} · $statusLabel\nКлик — чистый день · ПКМ/удержание — отметить случай'
+            : '${date.formatShortRussian()} · $statusLabel');
+
+    return Tooltip(
+      message: tooltip,
+      child: MouseRegion(
+        cursor:
+            isFuture ? SystemMouseCursors.basic : SystemMouseCursors.click,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: isFuture
+              ? null
+              : () {
+                  if (PlatformInfo.isMobile) {
+                    HapticFeedback.lightImpact();
+                  }
+                  onTap();
+                },
+          onLongPress: isFuture ? null : onLongPress,
+          onSecondaryTap: isFuture ? null : onLongPress,
+          child: Opacity(
+            opacity: isFuture ? 0.35 : 1.0,
+            child: AnimatedContainer(
+              duration: AppSpacing.anim(context),
+              curve: AppSpacing.animCurve,
+              width: fillWidth ? double.infinity : size,
+              height: size,
+              decoration: BoxDecoration(
+                color: bg,
+                borderRadius: BorderRadius.circular(fillWidth ? 10 : 6),
+                border: Border.all(
+                  color: border,
+                  width: isToday && !completed && !relapse ? 1.5 : 1,
+                ),
+              ),
+              child: child,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

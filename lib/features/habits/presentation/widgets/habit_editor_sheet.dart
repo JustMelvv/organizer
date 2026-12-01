@@ -1,0 +1,855 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../../../app/theme/app_colors.dart';
+import '../../../../app/theme/app_spacing.dart';
+import '../../../../app/theme/app_typography.dart';
+import '../../../../core/date/local_date.dart';
+import '../../../../core/widgets/widgets.dart';
+import '../../../../data/db/app_database.dart';
+import '../../../tasks/presentation/tasks_providers.dart';
+import '../../../tasks/presentation/views/task_view_shared.dart';
+import '../../../tasks/presentation/widgets/project_area_dialogs.dart';
+import '../../domain/habit_models.dart';
+import '../habits_providers.dart';
+
+/// Opens a clean dark modal dialog for creating or editing a habit.
+Future<void> showHabitEditorDialog(
+  BuildContext context, {
+  Habit? existing,
+}) {
+  return showDialog<void>(
+    context: context,
+    builder: (ctx) => HabitEditorDialog(existing: existing),
+  );
+}
+
+class HabitEditorDialog extends ConsumerStatefulWidget {
+  final Habit? existing;
+
+  const HabitEditorDialog({super.key, this.existing});
+
+  @override
+  ConsumerState<HabitEditorDialog> createState() => _HabitEditorDialogState();
+}
+
+enum _HabitReminderCadence {
+  bySchedule('По расписанию'),
+  weekdays('Дни недели'),
+  specificDate('Конкретная дата');
+
+  final String label;
+  const _HabitReminderCadence(this.label);
+}
+
+class _HabitEditorDialogState extends ConsumerState<HabitEditorDialog> {
+  late final TextEditingController _nameController;
+  late final TextEditingController _targetValueController;
+  late final TextEditingController _stepValueController;
+  late final TextEditingController _unitController;
+  late final TextEditingController _courseDurationController;
+
+  late HabitType _habitType;
+  late HabitScheduleType _scheduleType;
+  late HabitTimeOfDay _timeOfDay;
+  late String _colorToken;
+  String? _areaId;
+  int _targetPerWeek = 3;
+  int _antiAllowedPerWeek = 0;
+  int _weekdaysMask = 0x15; // Mon, Wed, Fri (bits 0, 2, 4)
+  int _intervalDays = 2;
+  late LocalDate _courseStartDate;
+  late bool _courseIndefinite;
+  String? _reminderTime;
+  _HabitReminderCadence _reminderCadence = _HabitReminderCadence.bySchedule;
+  int _reminderWeekdaysMask = 0x1F; // Mon..Fri
+  LocalDate? _reminderDate;
+  String? _nameError;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final h = widget.existing;
+    _nameController = TextEditingController(text: h?.name ?? '');
+    _targetValueController = TextEditingController(
+      text: h?.targetValue != null ? _fmtNum(h!.targetValue!) : '2000',
+    );
+    _stepValueController = TextEditingController(
+      text: h?.stepValue != null ? _fmtNum(h!.stepValue!) : '250',
+    );
+    _unitController = TextEditingController(text: h?.unit ?? 'мл');
+    _courseDurationController = TextEditingController(
+      text: (h?.courseDurationDays != null && h!.courseDurationDays! > 0)
+          ? '${h.courseDurationDays}'
+          : '7',
+    );
+
+    _habitType = HabitType.fromValue(h?.habitType);
+    _scheduleType = HabitScheduleType.fromValue(h?.scheduleType);
+    _timeOfDay = HabitTimeOfDay.fromValue(h?.timeOfDay);
+    _colorToken = h?.colorToken ?? DotColorToken.sage.token;
+    _areaId = h?.areaId;
+    _targetPerWeek = (h?.targetPerWeek ?? 3).clamp(1, 6);
+    _antiAllowedPerWeek =
+        _habitType == HabitType.anti ? (h?.targetPerWeek ?? 0).clamp(0, 6) : 0;
+    _weekdaysMask = h?.weekdaysMask ?? 0x15;
+    _intervalDays = (h?.intervalDays ?? 2).clamp(2, 30);
+    _courseStartDate = LocalDate.tryParse(h?.courseStartDate) ??
+        LocalDate.tryParse(h?.anchorDate) ??
+        LocalDate.today();
+    _courseIndefinite = h != null && h.courseDurationDays == null;
+
+    _reminderTime = h?.reminderTime;
+    final parsedDate = LocalDate.tryParse(h?.reminderDate);
+    if (parsedDate != null) {
+      _reminderCadence = _HabitReminderCadence.specificDate;
+      _reminderDate = parsedDate;
+    } else if (h?.reminderWeekdaysMask != null && h!.reminderWeekdaysMask! != 0) {
+      _reminderCadence = _HabitReminderCadence.weekdays;
+      _reminderWeekdaysMask = h.reminderWeekdaysMask!;
+    } else {
+      _reminderCadence = _HabitReminderCadence.bySchedule;
+    }
+  }
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _targetValueController.dispose();
+    _stepValueController.dispose();
+    _unitController.dispose();
+    _courseDurationController.dispose();
+    super.dispose();
+  }
+
+  static String _fmtNum(double v) =>
+      v == v.roundToDouble() ? v.toInt().toString() : v.toString();
+
+  Future<void> _save() async {
+    final name = _nameController.text.trim();
+    if (_saving) return;
+    if (name.isEmpty) {
+      setState(() => _nameError = 'Введите название привычки');
+      return;
+    }
+    setState(() {
+      _nameError = null;
+      _saving = true;
+    });
+
+    final repo = ref.read(habitRepositoryProvider);
+    final isQuant = _habitType == HabitType.quantitative;
+    final targetVal = isQuant
+        ? (double.tryParse(_targetValueController.text.replaceAll(',', '.')) ??
+            1.0)
+        : null;
+    final stepVal = isQuant
+        ? (double.tryParse(_stepValueController.text.replaceAll(',', '.')) ??
+            1.0)
+        : null;
+    final unit = isQuant ? _unitController.text.trim() : null;
+    final reminder = _reminderTime;
+    final int? effectiveReminderMask = reminder != null &&
+            _reminderCadence == _HabitReminderCadence.weekdays
+        ? _reminderWeekdaysMask
+        : null;
+    final String? effectiveReminderDate = reminder != null &&
+            _reminderCadence == _HabitReminderCadence.specificDate
+        ? (_reminderDate ?? LocalDate.today()).toIsoString()
+        : null;
+
+    final effectiveSchedule = _habitType == HabitType.anti
+        ? HabitScheduleType.daily
+        : _scheduleType;
+    final int? effectiveTargetPerWeek = _habitType == HabitType.anti
+        ? (_antiAllowedPerWeek > 0 ? _antiAllowedPerWeek : null)
+        : (effectiveSchedule == HabitScheduleType.timesPerWeek
+            ? _targetPerWeek
+            : null);
+
+    final isMed = _habitType == HabitType.medication;
+    final parsedDays = int.tryParse(_courseDurationController.text.trim());
+    final int? effectiveDurationDays = isMed && !_courseIndefinite
+        ? ((parsedDays != null && parsedDays >= 1) ? parsedDays.clamp(1, 3650) : 7)
+        : null;
+    final String? effectiveCourseStart =
+        isMed ? _courseStartDate.toIsoString() : null;
+
+    if (widget.existing == null) {
+      await repo.createHabit(
+        name: name,
+        colorToken: _colorToken,
+        areaId: _areaId,
+        habitType: _habitType,
+        scheduleType: effectiveSchedule,
+        targetPerWeek: effectiveTargetPerWeek,
+        weekdaysMask:
+            effectiveSchedule == HabitScheduleType.specificWeekdays
+                ? _weekdaysMask
+                : null,
+        intervalDays:
+            effectiveSchedule == HabitScheduleType.everyNDays
+                ? _intervalDays
+                : null,
+        anchorDate: isMed ? _courseStartDate : null,
+        timeOfDay: _timeOfDay,
+        targetValue: targetVal,
+        stepValue: stepVal,
+        unit: unit,
+        reminderTime: reminder,
+        reminderWeekdaysMask: effectiveReminderMask,
+        reminderDate: effectiveReminderDate,
+        courseStartDate: effectiveCourseStart,
+        courseDurationDays: effectiveDurationDays,
+      );
+    } else {
+      await repo.updateHabit(widget.existing!.id, <String, Object?>{
+        'name': name,
+        'colorToken': _colorToken,
+        'areaId': _areaId,
+        'habitType': _habitType.value,
+        'scheduleType': effectiveSchedule.value,
+        'targetPerWeek': effectiveTargetPerWeek,
+        'weekdaysMask':
+            effectiveSchedule == HabitScheduleType.specificWeekdays
+                ? _weekdaysMask
+                : null,
+        'intervalDays':
+            effectiveSchedule == HabitScheduleType.everyNDays
+                ? _intervalDays
+                : null,
+        if (isMed) 'anchorDate': effectiveCourseStart,
+        'timeOfDay': _timeOfDay.value,
+        'targetValue': targetVal,
+        'stepValue': stepVal,
+        'unit': unit,
+        'reminderTime': reminder,
+        'reminderWeekdaysMask': effectiveReminderMask,
+        'reminderDate': effectiveReminderDate,
+        'courseStartDate': effectiveCourseStart,
+        'courseDurationDays': effectiveDurationDays,
+      });
+    }
+
+    if (mounted) {
+      Navigator.of(context).pop();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final areas = ref.watch(areasProvider).asData?.value ?? const <Area>[];
+    final isEdit = widget.existing != null;
+
+    return Dialog(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 460, maxHeight: 680),
+        child: Padding(
+          padding: const EdgeInsets.all(AppSpacing.xl),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Row(
+                children: <Widget>[
+                  Text(
+                    isEdit ? 'Редактировать привычку' : 'Новая привычка',
+                    style: TextStyle(
+                      fontFamily: AppTypography.fontFamily,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                      color: c.textPrimary,
+                    ),
+                  ),
+                  const Spacer(),
+                  if (isEdit)
+                    Tooltip(
+                      message: 'Удалить привычку',
+                      child: IconButton(
+                        icon: Icon(
+                          Icons.delete_outline_rounded,
+                          size: 18,
+                          color: c.semanticDanger,
+                        ),
+                        onPressed: () async {
+                          final confirmed = await showConfirmDeleteDialog(
+                            context,
+                            title: 'Удалить привычку «${widget.existing!.name}»?',
+                            message:
+                                'Привычка и вся её история отметок будут удалены безвозвратно.',
+                          );
+                          if (!confirmed || !context.mounted) return;
+                          final id = widget.existing!.id;
+                          await ref
+                              .read(habitRepositoryProvider)
+                              .deleteHabit(id);
+                          if (ref.read(selectedHabitIdProvider) == id) {
+                            ref
+                                .read(selectedHabitIdProvider.notifier)
+                                .select(null);
+                          }
+                          if (context.mounted) {
+                            Navigator.of(context).pop();
+                          }
+                        },
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Flexible(
+                child: SingleChildScrollView(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      AppInput(
+                        controller: _nameController,
+                        autofocus: true,
+                        labelText: 'Название',
+                        hintText: 'Например: Зарядка, Вода, Без сладкого',
+                        errorText: _nameError,
+                        onChanged: (_) {
+                          if (_nameError != null) {
+                            setState(() => _nameError = null);
+                          }
+                        },
+                      ),
+                      const SizedBox(height: 14),
+                      Text('Тип привычки', style: AppTypography.meta(c)),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: <Widget>[
+                          for (final t in HabitType.values)
+                            _ChoiceChip(
+                              label: t.label,
+                              selected: _habitType == t,
+                              onTap: () => setState(() => _habitType = t),
+                            ),
+                        ],
+                      ),
+                      if (_habitType == HabitType.quantitative) ...<Widget>[
+                        const SizedBox(height: 14),
+                        Row(
+                          children: <Widget>[
+                            Expanded(
+                              child: AppInput(
+                                controller: _targetValueController,
+                                labelText: 'Цель дня',
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: AppInput(
+                                controller: _stepValueController,
+                                labelText: 'Шаг (+tap)',
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: AppInput(
+                                controller: _unitController,
+                                labelText: 'Ед. изм.',
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                      if (_habitType == HabitType.anti) ...<Widget>[
+                        const SizedBox(height: 14),
+                        Text(
+                          'Лимит в неделю (сколько раз можно)',
+                          style: AppTypography.meta(c),
+                        ),
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: <Widget>[
+                            _ChoiceChip(
+                              label: 'Нельзя (0)',
+                              selected: _antiAllowedPerWeek == 0,
+                              onTap: () =>
+                                  setState(() => _antiAllowedPerWeek = 0),
+                            ),
+                            for (var n = 1; n <= 6; n++)
+                              _ChoiceChip(
+                                label: '$n / нед',
+                                selected: _antiAllowedPerWeek == n,
+                                onTap: () =>
+                                    setState(() => _antiAllowedPerWeek = n),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          'Случаи (удержание/ПКМ по дню) в пределах лимита не сбрасывают недельную серию.',
+                          style: AppTypography.meta(c).copyWith(
+                            fontSize: 11,
+                            color: c.textMuted,
+                          ),
+                        ),
+                      ],
+                      if (_habitType == HabitType.medication) ...<Widget>[
+                        const SizedBox(height: 14),
+                        Text(
+                          'Курс приёма лекарства',
+                          style: AppTypography.meta(c),
+                        ),
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: <Widget>[
+                            _ChoiceChip(
+                              label:
+                                  'Старт: ${_courseStartDate.formatRelativeRussian()}',
+                              selected: true,
+                              onTap: () async {
+                                final picked =
+                                    await TaskViewHelpers.pickLocalDate(
+                                  context,
+                                  initialDate: _courseStartDate,
+                                );
+                                if (picked != null && mounted) {
+                                  setState(() => _courseStartDate = picked);
+                                }
+                              },
+                            ),
+                            _ChoiceChip(
+                              label: 'Сегодня',
+                              selected: _courseStartDate == LocalDate.today(),
+                              onTap: () => setState(
+                                () => _courseStartDate = LocalDate.today(),
+                              ),
+                            ),
+                            _ChoiceChip(
+                              label: 'Завтра',
+                              selected: _courseStartDate ==
+                                  LocalDate.today().addDays(1),
+                              onTap: () => setState(
+                                () => _courseStartDate =
+                                    LocalDate.today().addDays(1),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        Text('Срок курса', style: AppTypography.meta(c)),
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: <Widget>[
+                            _ChoiceChip(
+                              label: 'Без срока',
+                              selected: _courseIndefinite,
+                              onTap: () =>
+                                  setState(() => _courseIndefinite = true),
+                            ),
+                            for (final d in const <int>[5, 7, 10, 14, 30])
+                              _ChoiceChip(
+                                label: '$d дн.',
+                                selected: !_courseIndefinite &&
+                                    _courseDurationController.text.trim() ==
+                                        '$d',
+                                onTap: () => setState(() {
+                                  _courseIndefinite = false;
+                                  _courseDurationController.text = '$d';
+                                }),
+                              ),
+                          ],
+                        ),
+                        if (!_courseIndefinite) ...<Widget>[
+                          const SizedBox(height: 8),
+                          AppInput(
+                            controller: _courseDurationController,
+                            labelText: 'Длительность (дней)',
+                            hintText: 'Например: 7',
+                            keyboardType: TextInputType.number,
+                            onChanged: (_) => setState(() {}),
+                          ),
+                        ],
+                        const SizedBox(height: 6),
+                        Builder(
+                          builder: (_) {
+                            final parsed = int.tryParse(
+                              _courseDurationController.text.trim(),
+                            );
+                            final days = (parsed != null && parsed >= 1)
+                                ? parsed.clamp(1, 3650)
+                                : 7;
+                            final endDate =
+                                _courseStartDate.addDays(days - 1);
+                            return Text(
+                              _courseIndefinite
+                                  ? 'Бессрочный курс с ${_courseStartDate.formatShortRussian()}.'
+                                  : 'Курс: ${_courseStartDate.formatShortRussian()} – ${endDate.formatShortRussian()} ($days дн.). После окончания автоматически перейдёт в архив.',
+                              style: AppTypography.meta(c).copyWith(
+                                fontSize: 11,
+                                color: c.textMuted,
+                              ),
+                            );
+                          },
+                        ),
+                      ],
+                      if (_habitType != HabitType.anti) ...<Widget>[
+                        const SizedBox(height: 14),
+                        Text('Расписание', style: AppTypography.meta(c)),
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: <Widget>[
+                            for (final s in HabitScheduleType.values)
+                              _ChoiceChip(
+                                label: s.label,
+                                selected: _scheduleType == s,
+                                onTap: () => setState(() => _scheduleType = s),
+                              ),
+                          ],
+                        ),
+                        if (_scheduleType == HabitScheduleType.timesPerWeek) ...<Widget>[
+                          const SizedBox(height: 10),
+                          Wrap(
+                            spacing: 6,
+                            children: <Widget>[
+                              for (var n = 1; n <= 6; n++)
+                                _ChoiceChip(
+                                  label: '$n / нед',
+                                  selected: _targetPerWeek == n,
+                                  onTap: () =>
+                                      setState(() => _targetPerWeek = n),
+                                ),
+                            ],
+                          ),
+                        ],
+                        if (_scheduleType ==
+                            HabitScheduleType.specificWeekdays) ...<Widget>[
+                          const SizedBox(height: 10),
+                          Wrap(
+                            spacing: 6,
+                            children: <Widget>[
+                              for (var d = 0; d < 7; d++)
+                                _ChoiceChip(
+                                  label: LocalDate.shortWeekdayNames[d],
+                                  selected: (_weekdaysMask & (1 << d)) != 0,
+                                  onTap: () {
+                                    setState(() {
+                                      final next = _weekdaysMask ^ (1 << d);
+                                      if (next != 0) _weekdaysMask = next;
+                                    });
+                                  },
+                                ),
+                            ],
+                          ),
+                        ],
+                        if (_scheduleType ==
+                            HabitScheduleType.everyNDays) ...<Widget>[
+                          const SizedBox(height: 10),
+                          Wrap(
+                            spacing: 6,
+                            children: <Widget>[
+                              for (final n in <int>[2, 3, 4, 5, 7])
+                                _ChoiceChip(
+                                  label: 'Раз в $n дн.',
+                                  selected: _intervalDays == n,
+                                  onTap: () =>
+                                      setState(() => _intervalDays = n),
+                                ),
+                            ],
+                          ),
+                        ],
+                      ],
+                      const SizedBox(height: 14),
+                      Text('Время суток', style: AppTypography.meta(c)),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: <Widget>[
+                          for (final tod in HabitTimeOfDay.values)
+                            _ChoiceChip(
+                              label: tod.label,
+                              selected: _timeOfDay == tod,
+                              onTap: () => setState(() => _timeOfDay = tod),
+                            ),
+                        ],
+                      ),
+                      if (areas.isNotEmpty) ...<Widget>[
+                        const SizedBox(height: 14),
+                        Text('Сфера жизни', style: AppTypography.meta(c)),
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: <Widget>[
+                            _ChoiceChip(
+                              label: 'Без сферы',
+                              selected: _areaId == null,
+                              onTap: () => setState(() => _areaId = null),
+                            ),
+                            for (final a in areas)
+                              _ChoiceChip(
+                                label: a.name,
+                                colorToken: a.colorToken,
+                                selected: _areaId == a.id,
+                                onTap: () => setState(() => _areaId = a.id),
+                              ),
+                          ],
+                        ),
+                      ],
+                      const SizedBox(height: 14),
+                      Text('Напоминание', style: AppTypography.meta(c)),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: <Widget>[
+                          _ChoiceChip(
+                            label: _reminderTime ?? 'Выбрать время...',
+                            selected: _reminderTime != null,
+                            onTap: () async {
+                              final picked =
+                                  await TaskViewHelpers.pickTimeString(
+                                context,
+                                initialTime: _reminderTime ?? '20:00',
+                              );
+                              if (picked != null && mounted) {
+                                setState(() => _reminderTime = picked);
+                              }
+                            },
+                          ),
+                          for (final preset in const <String>[
+                            '08:00',
+                            '13:00',
+                            '20:00',
+                          ])
+                            _ChoiceChip(
+                              label: preset,
+                              selected: _reminderTime == preset,
+                              onTap: () => setState(
+                                () => _reminderTime =
+                                    _reminderTime == preset ? null : preset,
+                              ),
+                            ),
+                          if (_reminderTime != null)
+                            _ChoiceChip(
+                              label: 'Выкл',
+                              selected: false,
+                              onTap: () => setState(() => _reminderTime = null),
+                            ),
+                        ],
+                      ),
+                      if (_reminderTime != null) ...<Widget>[
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: <Widget>[
+                            for (final cad in _HabitReminderCadence.values)
+                              _ChoiceChip(
+                                label: cad.label,
+                                selected: _reminderCadence == cad,
+                                onTap: () => setState(() {
+                                  _reminderCadence = cad;
+                                  if (cad ==
+                                          _HabitReminderCadence.specificDate &&
+                                      _reminderDate == null) {
+                                    _reminderDate = LocalDate.today();
+                                  }
+                                }),
+                              ),
+                          ],
+                        ),
+                        if (_reminderCadence ==
+                            _HabitReminderCadence.weekdays) ...<Widget>[
+                          const SizedBox(height: 8),
+                          Row(
+                            children: <Widget>[
+                              for (var d = 0; d < 7; d++) ...<Widget>[
+                                if (d > 0) const SizedBox(width: 4),
+                                Expanded(
+                                  child: GestureDetector(
+                                    behavior: HitTestBehavior.opaque,
+                                    onTap: () {
+                                      setState(() {
+                                        final next =
+                                            _reminderWeekdaysMask ^ (1 << d);
+                                        if (next != 0) {
+                                          _reminderWeekdaysMask = next;
+                                        }
+                                      });
+                                    },
+                                    child: Container(
+                                      height: 32,
+                                      alignment: Alignment.center,
+                                      decoration: BoxDecoration(
+                                        color: (_reminderWeekdaysMask &
+                                                    (1 << d)) !=
+                                                0
+                                            ? c.bgSurface3
+                                            : c.bgSurface2,
+                                        borderRadius: BorderRadius.circular(8),
+                                        border: Border.all(
+                                          color: (_reminderWeekdaysMask &
+                                                      (1 << d)) !=
+                                                  0
+                                              ? c.accentPrimary
+                                              : c.borderSubtle,
+                                        ),
+                                      ),
+                                      child: Text(
+                                        LocalDate.shortWeekdayNames[d],
+                                        style: AppTypography.meta(c).copyWith(
+                                          fontSize: 11.5,
+                                          color: (_reminderWeekdaysMask &
+                                                      (1 << d)) !=
+                                                  0
+                                              ? c.textPrimary
+                                              : c.textSecondary,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ],
+                        if (_reminderCadence ==
+                            _HabitReminderCadence.specificDate) ...<Widget>[
+                          const SizedBox(height: 8),
+                          _ChoiceChip(
+                            label:
+                                'Дата: ${(_reminderDate ?? LocalDate.today()).formatFullRussian()}',
+                            selected: true,
+                            onTap: () async {
+                              final picked =
+                                  await TaskViewHelpers.pickLocalDate(
+                                context,
+                                initialDate: _reminderDate ?? LocalDate.today(),
+                              );
+                              if (picked != null && mounted) {
+                                setState(() => _reminderDate = picked);
+                              }
+                            },
+                          ),
+                        ],
+                      ],
+                      const SizedBox(height: 14),
+                      Text('Цвет', style: AppTypography.meta(c)),
+                      const SizedBox(height: 8),
+                      BalancedCardGrid(
+                        columns: 5,
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: <Widget>[
+                          for (final dot in DotColorToken.values)
+                            GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: () =>
+                                  setState(() => _colorToken = dot.token),
+                              child: Container(
+                                height: 34,
+                                decoration: BoxDecoration(
+                                  color: _colorToken == dot.token
+                                      ? dot.color.withValues(alpha: 0.20)
+                                      : c.bgSurface2,
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: _colorToken == dot.token
+                                        ? dot.color
+                                        : c.borderSubtle,
+                                    width: _colorToken == dot.token ? 1.5 : 1,
+                                  ),
+                                ),
+                                child: Center(
+                                  child: ColorDot(color: dot.color, size: 11),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 18),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: <Widget>[
+                  AppButton(
+                    label: 'Отмена',
+                    variant: AppButtonVariant.ghost,
+                    onPressed: () => Navigator.of(context).pop(),
+                  ),
+                  const SizedBox(width: 8),
+                  AppButton(
+                    label: isEdit ? 'Сохранить' : 'Создать',
+                    variant: AppButtonVariant.primary,
+                    onPressed: _save,
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ChoiceChip extends StatelessWidget {
+  final String label;
+  final String? colorToken;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _ChoiceChip({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    this.colorToken,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: selected ? c.bgSurface3 : c.bgSurface2,
+          borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
+          border: Border.all(
+            color: selected ? c.accentPrimary : c.borderSubtle,
+            width: 1,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            if (colorToken != null) ...<Widget>[
+              ColorDot(token: colorToken, size: 6),
+              const SizedBox(width: 6),
+            ],
+            Text(
+              label,
+              style: AppTypography.meta(c).copyWith(
+                color: selected ? c.textPrimary : c.textSecondary,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

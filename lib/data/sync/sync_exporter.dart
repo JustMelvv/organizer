@@ -1,0 +1,691 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:drift/drift.dart';
+import 'package:path/path.dart' as p;
+
+import '../../core/date/local_date.dart';
+import '../../core/hlc/hlc_clock.dart';
+import '../../core/utils/uuid_v7.dart';
+import '../../features/goals/domain/goal_models.dart';
+import '../db/app_database.dart';
+import 'event_log_writer.dart';
+import 'sync_event.dart';
+
+/// Handles initial export of local-only entities into Syncthing JSONL logs
+/// as well as user-facing JSON and Markdown backups (`exports/`).
+class SyncExporter {
+  final AppDatabase db;
+  final EventLogWriter writer;
+
+  const SyncExporter({
+    required this.db,
+    this.writer = const EventLogWriter(),
+  });
+
+  /// Exports all local records that have not yet been logged to `events/<ownDeviceId>/`.
+  Future<int> exportLocalDatabaseToLog(
+    Directory syncDir, {
+    required String ownDeviceId,
+    required HlcClock clock,
+  }) async {
+    final clocks = await db.select(db.fieldClocks).get();
+    final maxHlcByEntity = <String, HlcTimestamp>{};
+    for (final fc in clocks) {
+      final ts = HlcTimestamp.tryParse(fc.hlc);
+      if (ts == null) continue;
+      final key = '${fc.entityType}|${fc.entityId}';
+      final prev = maxHlcByEntity[key];
+      if (prev == null || ts > prev) {
+        maxHlcByEntity[key] = ts;
+      }
+    }
+
+    final events = <SyncEvent>[];
+    String hlcFor(String type, String id) =>
+        (maxHlcByEntity['$type|$id'] ?? clock.now()).toString();
+
+    for (final a in await db.select(db.areas).get()) {
+      events.add(SyncEvent(
+        id: UuidV7.generate(),
+        hlc: hlcFor(SyncEntityType.area, a.id),
+        deviceId: ownDeviceId,
+        module: SyncModule.core,
+        entityType: SyncEntityType.area,
+        entityId: a.id,
+        op: SyncOp.upsert,
+        fields: _areaFields(a),
+      ));
+    }
+    for (final t in await db.select(db.tags).get()) {
+      events.add(SyncEvent(
+        id: UuidV7.generate(),
+        hlc: hlcFor(SyncEntityType.tag, t.id),
+        deviceId: ownDeviceId,
+        module: SyncModule.core,
+        entityType: SyncEntityType.tag,
+        entityId: t.id,
+        op: SyncOp.upsert,
+        fields: _tagFields(t),
+      ));
+    }
+    for (final l in await db.select(db.entityLinks).get()) {
+      events.add(SyncEvent(
+        id: UuidV7.generate(),
+        hlc: hlcFor(SyncEntityType.entityLink, l.id),
+        deviceId: ownDeviceId,
+        module: SyncModule.core,
+        entityType: SyncEntityType.entityLink,
+        entityId: l.id,
+        op: SyncOp.upsert,
+        fields: _entityLinkFields(l),
+      ));
+    }
+    final settings = await (db.select(db.appSettings)
+          ..where((s) => s.id.equals('singleton')))
+        .getSingleOrNull();
+    if (settings != null) {
+      events.add(SyncEvent(
+        id: UuidV7.generate(),
+        hlc: hlcFor(SyncEntityType.appSettings, 'singleton'),
+        deviceId: ownDeviceId,
+        module: SyncModule.core,
+        entityType: SyncEntityType.appSettings,
+        entityId: 'singleton',
+        op: SyncOp.upsert,
+        fields: <String, Object?>{
+          'autoUrgentDays': settings.autoUrgentDays,
+          'habitAtRiskHour': settings.habitAtRiskHour,
+          'dailyHabitsReminderEnabled': settings.dailyHabitsReminderEnabled,
+          'dailyHabitsReminderTime': settings.dailyHabitsReminderTime,
+          'defaultTaskRemindersJson': settings.defaultTaskRemindersJson,
+          'accentColorToken': settings.accentColorToken,
+          'updatedAt': settings.updatedAt,
+        },
+      ));
+    }
+    for (final proj in await db.select(db.projects).get()) {
+      events.add(SyncEvent(
+        id: UuidV7.generate(),
+        hlc: hlcFor(SyncEntityType.project, proj.id),
+        deviceId: ownDeviceId,
+        module: SyncModule.tasks,
+        entityType: SyncEntityType.project,
+        entityId: proj.id,
+        op: SyncOp.upsert,
+        fields: _projectFields(proj),
+      ));
+    }
+    for (final sec in await db.select(db.sections).get()) {
+      events.add(SyncEvent(
+        id: UuidV7.generate(),
+        hlc: hlcFor(SyncEntityType.section, sec.id),
+        deviceId: ownDeviceId,
+        module: SyncModule.tasks,
+        entityType: SyncEntityType.section,
+        entityId: sec.id,
+        op: SyncOp.upsert,
+        fields: _sectionFields(sec),
+      ));
+    }
+    for (final task in await db.select(db.tasks).get()) {
+      events.add(SyncEvent(
+        id: UuidV7.generate(),
+        hlc: hlcFor(SyncEntityType.task, task.id),
+        deviceId: ownDeviceId,
+        module: SyncModule.tasks,
+        entityType: SyncEntityType.task,
+        entityId: task.id,
+        op: SyncOp.upsert,
+        fields: _taskFields(task),
+      ));
+    }
+    for (final sub in await db.select(db.subtasks).get()) {
+      events.add(SyncEvent(
+        id: UuidV7.generate(),
+        hlc: hlcFor(SyncEntityType.subtask, sub.id),
+        deviceId: ownDeviceId,
+        module: SyncModule.tasks,
+        entityType: SyncEntityType.subtask,
+        entityId: sub.id,
+        op: SyncOp.upsert,
+        fields: _subtaskFields(sub),
+      ));
+    }
+    for (final tt in await db.select(db.taskTags).get()) {
+      final entityId = '${tt.taskId}:${tt.tagId}';
+      events.add(SyncEvent(
+        id: UuidV7.generate(),
+        hlc: hlcFor(SyncEntityType.taskTag, entityId),
+        deviceId: ownDeviceId,
+        module: SyncModule.tasks,
+        entityType: SyncEntityType.taskTag,
+        entityId: entityId,
+        op: SyncOp.upsert,
+        fields: <String, Object?>{
+          'taskId': tt.taskId,
+          'tagId': tt.tagId,
+          'deletedAt': tt.deletedAt,
+        },
+      ));
+    }
+    for (final sf in await db.select(db.savedFilters).get()) {
+      events.add(SyncEvent(
+        id: UuidV7.generate(),
+        hlc: hlcFor(SyncEntityType.savedFilter, sf.id),
+        deviceId: ownDeviceId,
+        module: SyncModule.tasks,
+        entityType: SyncEntityType.savedFilter,
+        entityId: sf.id,
+        op: SyncOp.upsert,
+        fields: <String, Object?>{
+          'name': sf.name,
+          'filterConfigJson': sf.filterConfigJson,
+          'sortOrder': sf.sortOrder,
+          'deletedAt': sf.deletedAt,
+        },
+      ));
+    }
+    for (final h in await db.select(db.habits).get()) {
+      events.add(SyncEvent(
+        id: UuidV7.generate(),
+        hlc: hlcFor(SyncEntityType.habit, h.id),
+        deviceId: ownDeviceId,
+        module: SyncModule.habits,
+        entityType: SyncEntityType.habit,
+        entityId: h.id,
+        op: SyncOp.upsert,
+        fields: _habitFields(h),
+      ));
+    }
+    for (final log in await db.select(db.habitLogs).get()) {
+      events.add(SyncEvent(
+        id: UuidV7.generate(),
+        hlc: hlcFor(SyncEntityType.habitLog, log.id),
+        deviceId: ownDeviceId,
+        module: SyncModule.habits,
+        entityType: SyncEntityType.habitLog,
+        entityId: log.id,
+        op: SyncOp.upsert,
+        fields: _habitLogFields(log),
+      ));
+    }
+    for (final g in await db.select(db.goals).get()) {
+      events.add(SyncEvent(
+        id: UuidV7.generate(),
+        hlc: hlcFor(SyncEntityType.goal, g.id),
+        deviceId: ownDeviceId,
+        module: SyncModule.goals,
+        entityType: SyncEntityType.goal,
+        entityId: g.id,
+        op: SyncOp.upsert,
+        fields: _goalFields(g),
+      ));
+    }
+    for (final r in await db.select(db.reviews).get()) {
+      events.add(SyncEvent(
+        id: UuidV7.generate(),
+        hlc: hlcFor(SyncEntityType.review, r.id),
+        deviceId: ownDeviceId,
+        module: SyncModule.goals,
+        entityType: SyncEntityType.review,
+        entityId: r.id,
+        op: SyncOp.upsert,
+        fields: _reviewFields(r),
+      ));
+    }
+    for (final hl in await db.select(db.healthDailyLogs).get()) {
+      events.add(SyncEvent(
+        id: UuidV7.generate(),
+        hlc: hlcFor(SyncEntityType.healthDailyLog, hl.dateKey),
+        deviceId: ownDeviceId,
+        module: SyncModule.health,
+        entityType: SyncEntityType.healthDailyLog,
+        entityId: hl.dateKey,
+        op: SyncOp.upsert,
+        fields: _healthDailyLogFields(hl),
+      ));
+    }
+
+    if (events.isEmpty) return 0;
+
+    await writer.appendEventsBatch(syncDir, events);
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    await db.transaction(() async {
+      for (final e in events) {
+        await db.into(db.appliedEvents).insert(
+              AppliedEventsCompanion.insert(eventId: e.id, appliedAt: nowMs),
+              mode: InsertMode.insertOrIgnore,
+            );
+      }
+    });
+    return events.length;
+  }
+
+  /// Writes a complete readable JSON dump of all domain tables into [targetDir].
+  Future<File> exportBackupJson(Directory targetDir) async {
+    await targetDir.create(recursive: true);
+    final stamp = _fileTimestamp();
+    final file = File(p.join(targetDir.path, 'personal_os_backup_$stamp.json'));
+
+    final payload = <String, Object?>{
+      'schemaVersion': 2,
+      'exportedAt': DateTime.now().toUtc().toIso8601String(),
+      'areas': (await db.select(db.areas).get())
+          .map((a) => <String, Object?>{'id': a.id, ..._areaFields(a)})
+          .toList(),
+      'tags': (await db.select(db.tags).get())
+          .map((t) => <String, Object?>{'id': t.id, ..._tagFields(t)})
+          .toList(),
+      'projects': (await db.select(db.projects).get())
+          .map((pr) => <String, Object?>{'id': pr.id, ..._projectFields(pr)})
+          .toList(),
+      'sections': (await db.select(db.sections).get())
+          .map((s) => <String, Object?>{'id': s.id, ..._sectionFields(s)})
+          .toList(),
+      'tasks': (await db.select(db.tasks).get())
+          .map((t) => <String, Object?>{'id': t.id, ..._taskFields(t)})
+          .toList(),
+      'subtasks': (await db.select(db.subtasks).get())
+          .map((s) => <String, Object?>{'id': s.id, ..._subtaskFields(s)})
+          .toList(),
+      'taskTags': (await db.select(db.taskTags).get())
+          .map((tt) => <String, Object?>{
+                'taskId': tt.taskId,
+                'tagId': tt.tagId,
+                'deletedAt': tt.deletedAt,
+              })
+          .toList(),
+      'habits': (await db.select(db.habits).get())
+          .map((h) => <String, Object?>{'id': h.id, ..._habitFields(h)})
+          .toList(),
+      'habitLogs': (await db.select(db.habitLogs).get())
+          .map((l) => <String, Object?>{'id': l.id, ..._habitLogFields(l)})
+          .toList(),
+      'goals': (await db.select(db.goals).get())
+          .map((g) => <String, Object?>{'id': g.id, ..._goalFields(g)})
+          .toList(),
+      'reviews': (await db.select(db.reviews).get())
+          .map((r) => <String, Object?>{'id': r.id, ..._reviewFields(r)})
+          .toList(),
+      'healthDailyLogs': (await db.select(db.healthDailyLogs).get())
+          .map((hl) => <String, Object?>{..._healthDailyLogFields(hl)})
+          .toList(),
+      'entityLinks': (await db.select(db.entityLinks).get())
+          .map((l) => <String, Object?>{'id': l.id, ..._entityLinkFields(l)})
+          .toList(),
+      'savedFilters': (await db.select(db.savedFilters).get())
+          .map((sf) => <String, Object?>{
+                'id': sf.id,
+                'name': sf.name,
+                'filterConfigJson': sf.filterConfigJson,
+                'sortOrder': sf.sortOrder,
+                'deletedAt': sf.deletedAt,
+              })
+          .toList(),
+    };
+
+    await file.writeAsString(
+      const JsonEncoder.withIndent('  ').convert(payload),
+      flush: true,
+    );
+    return file;
+  }
+
+  /// Writes a readable Russian Markdown archive of projects, tasks, and habits.
+  Future<File> exportBackupMarkdown(Directory targetDir) async {
+    await targetDir.create(recursive: true);
+    final stamp = _fileTimestamp();
+    final file =
+        File(p.join(targetDir.path, 'personal_os_archive_$stamp.md'));
+
+    final areas = await (db.select(db.areas)
+          ..where((a) => a.deletedAt.isNull()))
+        .get();
+    final projects = await (db.select(db.projects)
+          ..where((pr) => pr.deletedAt.isNull()))
+        .get();
+    final tasks = await (db.select(db.tasks)
+          ..where((t) => t.deletedAt.isNull()))
+        .get();
+    final subtasks = await (db.select(db.subtasks)
+          ..where((s) => s.deletedAt.isNull()))
+        .get();
+    final habits = await (db.select(db.habits)
+          ..where((h) => h.deletedAt.isNull()))
+        .get();
+    final habitLogs = await (db.select(db.habitLogs)
+          ..where((l) => l.deletedAt.isNull()))
+        .get();
+    final goals = await (db.select(db.goals)
+          ..where((g) => g.deletedAt.isNull()))
+        .get();
+    final reviews = await (db.select(db.reviews)
+          ..where((r) => r.deletedAt.isNull()))
+        .get();
+    final healthLogs = await (db.select(db.healthDailyLogs)
+          ..where((hl) => hl.deletedAt.isNull())
+          ..orderBy([(hl) => OrderingTerm.desc(hl.dateKey)]))
+        .get();
+
+    final areaById = <String, Area>{for (final a in areas) a.id: a};
+    final projById = <String, Project>{for (final pr in projects) pr.id: pr};
+    final subsByTask = <String, List<Subtask>>{};
+    for (final s in subtasks) {
+      subsByTask.putIfAbsent(s.taskId, () => <Subtask>[]).add(s);
+    }
+
+    final md = StringBuffer()
+      ..writeln('# Архив «Organizer»')
+      ..writeln()
+      ..writeln('Экспортировано: ${DateTime.now().toIso8601String()}')
+      ..writeln();
+
+    md.writeln('## Сферы и проекты');
+    if (areas.isEmpty && projects.isEmpty) {
+      md.writeln('_Нет сфер и проектов._');
+    } else {
+      for (final a in areas) {
+        md.writeln('- Сфера: **${a.name}**');
+      }
+      for (final pr in projects) {
+        final areaName = pr.areaId != null ? areaById[pr.areaId]?.name : null;
+        final suffix = areaName != null ? ' ($areaName)' : '';
+        md.writeln('- Проект: **${pr.name}**$suffix [${pr.status}]');
+      }
+    }
+    md.writeln();
+
+    final activeTasks = tasks
+        .where((t) => t.status != 'done' && t.status != 'cancelled')
+        .toList();
+    final closedTasks = tasks
+        .where((t) => t.status == 'done' || t.status == 'cancelled')
+        .toList();
+
+    void writeTaskList(String heading, List<Task> list) {
+      md.writeln('## $heading (${list.length})');
+      if (list.isEmpty) {
+        md.writeln('_Пусто._');
+        md.writeln();
+        return;
+      }
+      for (final t in list) {
+        final mark = t.status == 'done' ? 'x' : ' ';
+        final flags = <String>[
+          if (t.isImportant) 'Важно',
+          if (t.isUrgent) 'Срочно',
+          if (t.projectId != null && projById[t.projectId] != null)
+            '@${projById[t.projectId]!.name}',
+          if (t.scheduledDate != null) 'план ${t.scheduledDate}',
+          if (t.deadline != null) 'до ${t.deadline}',
+        ];
+        final meta = flags.isEmpty ? '' : ' _(${flags.join(' · ')})_';
+        md.writeln('- [$mark] ${t.title}$meta');
+        for (final sub in subsByTask[t.id] ?? const <Subtask>[]) {
+          final smark = sub.isDone ? 'x' : ' ';
+          md.writeln('  - [$smark] ${sub.title}');
+        }
+      }
+      md.writeln();
+    }
+
+    writeTaskList('Активные задачи', activeTasks);
+    writeTaskList('Завершённые задачи', closedTasks);
+
+    md.writeln('## Привычки (${habits.length})');
+    if (habits.isEmpty) {
+      md.writeln('_Нет привычек._');
+    } else {
+      for (final h in habits) {
+        final count = habitLogs
+            .where((l) => l.habitId == h.id && l.status == 'completed')
+            .length;
+        md.writeln(
+          '- **${h.name}** · тип `${h.habitType}` · расписание `${h.scheduleType}` · выполнено дней: $count',
+        );
+      }
+    }
+    md.writeln();
+
+    md.writeln('## Цели (${goals.length})');
+    if (goals.isEmpty) {
+      md.writeln('_Нет целей._');
+    } else {
+      final today = LocalDate.today();
+      for (final g in goals) {
+        final areaName = g.areaId != null ? areaById[g.areaId]?.name : null;
+        final suffix = areaName != null ? ' ($areaName)' : '';
+        final bounds = GoalPeriodHelper.resolveGoalBounds(
+          startDate: g.startDate,
+          targetDate: g.targetDate,
+          horizon: g.horizon,
+          periodKey: g.periodKey,
+          createdAt: g.createdAt,
+          fallbackToday: today,
+        );
+        final range = GoalPeriodHelper.formatGoalRangeRussian(
+          start: bounds.start,
+          end: bounds.end,
+          today: today,
+        );
+        md.writeln(
+          '- **${g.title}**$suffix · $range · [${g.status}] · ${g.currentValue}/${g.targetValue}${g.unit != null ? ' ${g.unit}' : ''}',
+        );
+      }
+    }
+    md.writeln();
+
+    md.writeln('## Обзоры (Ревью) (${reviews.length})');
+    if (reviews.isEmpty) {
+      md.writeln('_Нет обзоров._');
+    } else {
+      for (final r in reviews) {
+        final rateLabel = r.rating != null ? ' · оценка ${r.rating}/5' : '';
+        md.writeln('- **${r.periodKey}** (${r.reviewType}) [${r.status}]$rateLabel');
+      }
+    }
+    md.writeln();
+
+    md.writeln('## Здоровье и состояние (${healthLogs.length})');
+    if (healthLogs.isEmpty) {
+      md.writeln('_Нет записей._');
+    } else {
+      for (final hl in healthLogs.take(30)) {
+        final parts = <String>[
+          if (hl.sleepHours != null) 'сон ${hl.sleepHours!.toStringAsFixed(1)} ч',
+          if (hl.mood != null) 'настроение ${hl.mood}/5',
+          if (hl.energy != null) 'энергия ${hl.energy}/5',
+          if (hl.weightKg != null) 'вес ${hl.weightKg!.toStringAsFixed(1)} кг',
+          if (hl.workoutFlag)
+            'тренировка${hl.workoutType != null ? ' (${hl.workoutType})' : ''}',
+        ];
+        md.writeln('- **${hl.dateKey}**: ${parts.isEmpty ? 'отмечено' : parts.join(' · ')}');
+      }
+    }
+
+    await file.writeAsString(md.toString(), flush: true);
+    return file;
+  }
+
+  static String _fileTimestamp() {
+    final now = DateTime.now();
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${now.year}${two(now.month)}${two(now.day)}_${two(now.hour)}${two(now.minute)}${two(now.second)}';
+  }
+
+  static Map<String, Object?> _areaFields(Area a) => <String, Object?>{
+        'name': a.name,
+        'icon': a.icon,
+        'colorToken': a.colorToken,
+        'sortOrder': a.sortOrder,
+        'isArchived': a.isArchived,
+        'createdAt': a.createdAt,
+        'updatedAt': a.updatedAt,
+        'deletedAt': a.deletedAt,
+      };
+
+  static Map<String, Object?> _tagFields(Tag t) => <String, Object?>{
+        'name': t.name,
+        'colorToken': t.colorToken,
+        'createdAt': t.createdAt,
+        'deletedAt': t.deletedAt,
+      };
+
+  static Map<String, Object?> _entityLinkFields(EntityLink l) =>
+      <String, Object?>{
+        'sourceType': l.sourceType,
+        'sourceId': l.sourceId,
+        'targetType': l.targetType,
+        'targetId': l.targetId,
+        'relation': l.relation,
+        'weight': l.weight,
+        'createdAt': l.createdAt,
+        'deletedAt': l.deletedAt,
+      };
+
+  static Map<String, Object?> _projectFields(Project pr) => <String, Object?>{
+        'areaId': pr.areaId,
+        'name': pr.name,
+        'descriptionMd': pr.descriptionMd,
+        'icon': pr.icon,
+        'colorToken': pr.colorToken,
+        'status': pr.status,
+        'useStatusSections': pr.useStatusSections,
+        'visibleStatusesJson': pr.visibleStatusesJson,
+        'sortOrder': pr.sortOrder,
+        'createdAt': pr.createdAt,
+        'updatedAt': pr.updatedAt,
+        'deletedAt': pr.deletedAt,
+      };
+
+  static Map<String, Object?> _sectionFields(Section s) => <String, Object?>{
+        'projectId': s.projectId,
+        'name': s.name,
+        'sortOrder': s.sortOrder,
+        'createdAt': s.createdAt,
+        'deletedAt': s.deletedAt,
+      };
+
+  static Map<String, Object?> _taskFields(Task t) => <String, Object?>{
+        'title': t.title,
+        'descriptionMd': t.descriptionMd,
+        'areaId': t.areaId,
+        'projectId': t.projectId,
+        'sectionId': t.sectionId,
+        'status': t.status,
+        'isImportant': t.isImportant,
+        'isUrgent': t.isUrgent,
+        'suppressAutoUrgent': t.suppressAutoUrgent,
+        'isEvent': t.isEvent,
+        'scheduledDate': t.scheduledDate,
+        'scheduledTime': t.scheduledTime,
+        'deadline': t.deadline,
+        'recurrenceJson': t.recurrenceJson,
+        'reminderOffsetsJson': t.reminderOffsetsJson,
+        'linkedHabitId': t.linkedHabitId,
+        'sortOrder': t.sortOrder,
+        'completedAt': t.completedAt,
+        'createdAt': t.createdAt,
+        'updatedAt': t.updatedAt,
+        'deletedAt': t.deletedAt,
+      };
+
+  static Map<String, Object?> _subtaskFields(Subtask s) => <String, Object?>{
+        'taskId': s.taskId,
+        'title': s.title,
+        'isDone': s.isDone,
+        'sortOrder': s.sortOrder,
+        'createdAt': s.createdAt,
+        'deletedAt': s.deletedAt,
+      };
+
+  static Map<String, Object?> _habitFields(Habit h) => <String, Object?>{
+        'name': h.name,
+        'icon': h.icon,
+        'colorToken': h.colorToken,
+        'areaId': h.areaId,
+        'habitType': h.habitType,
+        'scheduleType': h.scheduleType,
+        'targetPerWeek': h.targetPerWeek,
+        'weekdaysMask': h.weekdaysMask,
+        'intervalDays': h.intervalDays,
+        'anchorDate': h.anchorDate,
+        'timeOfDay': h.timeOfDay,
+        'targetValue': h.targetValue,
+        'stepValue': h.stepValue,
+        'unit': h.unit,
+        'reminderTime': h.reminderTime,
+        'reminderWeekdaysMask': h.reminderWeekdaysMask,
+        'reminderDate': h.reminderDate,
+        'courseStartDate': h.courseStartDate,
+        'courseDurationDays': h.courseDurationDays,
+        'sortOrder': h.sortOrder,
+        'isArchived': h.isArchived,
+        'createdAt': h.createdAt,
+        'updatedAt': h.updatedAt,
+        'deletedAt': h.deletedAt,
+      };
+
+  static Map<String, Object?> _habitLogFields(HabitLog l) => <String, Object?>{
+        'habitId': l.habitId,
+        'dateKey': l.dateKey,
+        'status': l.status,
+        'value': l.value,
+        'updatedAt': l.updatedAt,
+        'deletedAt': l.deletedAt,
+      };
+
+  static Map<String, Object?> _goalFields(Goal g) => <String, Object?>{
+        'title': g.title,
+        'descriptionMd': g.descriptionMd,
+        'areaId': g.areaId,
+        'horizon': g.horizon,
+        'periodKey': g.periodKey,
+        'startDate': g.startDate,
+        'targetDate': g.targetDate,
+        'status': g.status,
+        'progressMode': g.progressMode,
+        'targetValue': g.targetValue,
+        'currentValue': g.currentValue,
+        'unit': g.unit,
+        'colorToken': g.colorToken,
+        'sortOrder': g.sortOrder,
+        'createdAt': g.createdAt,
+        'updatedAt': g.updatedAt,
+        'deletedAt': g.deletedAt,
+      };
+
+  static Map<String, Object?> _reviewFields(Review r) => <String, Object?>{
+        'reviewType': r.reviewType,
+        'periodKey': r.periodKey,
+        'periodStart': r.periodStart,
+        'periodEnd': r.periodEnd,
+        'winsMd': r.winsMd,
+        'challengesMd': r.challengesMd,
+        'lessonsMd': r.lessonsMd,
+        'nextFocusMd': r.nextFocusMd,
+        'rating': r.rating,
+        'status': r.status,
+        'completedAt': r.completedAt,
+        'createdAt': r.createdAt,
+        'updatedAt': r.updatedAt,
+        'deletedAt': r.deletedAt,
+      };
+
+  static Map<String, Object?> _healthDailyLogFields(HealthDailyLog hl) =>
+      <String, Object?>{
+        'dateKey': hl.dateKey,
+        'sleepHours': hl.sleepHours,
+        'sleepQuality': hl.sleepQuality,
+        'mood': hl.mood,
+        'energy': hl.energy,
+        'weightKg': hl.weightKg,
+        'workoutFlag': hl.workoutFlag,
+        'workoutType': hl.workoutType,
+        'notesMd': hl.notesMd,
+        'createdAt': hl.createdAt,
+        'updatedAt': hl.updatedAt,
+        'deletedAt': hl.deletedAt,
+      };
+}

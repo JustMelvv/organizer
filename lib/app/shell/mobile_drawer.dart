@@ -1,0 +1,774 @@
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../core/widgets/app_brand_mark.dart';
+import '../../core/widgets/color_dot.dart';
+import '../../data/db/app_database.dart';
+import '../../data/sync/sync_providers.dart';
+import '../../data/sync/sync_status.dart';
+import '../../features/tasks/presentation/tasks_providers.dart';
+import '../../features/tasks/presentation/widgets/project_area_dialogs.dart';
+import '../state/ui_prefs_provider.dart';
+import '../theme/app_colors.dart';
+import '../theme/app_spacing.dart';
+import '../theme/app_typography.dart';
+import 'sync_status_indicator.dart';
+
+/// Slide-out drawer on Android for projects, areas, Syncthing status, and settings.
+class MobileDrawer extends ConsumerWidget {
+  final VoidCallback onOpenSettings;
+  final VoidCallback? onOpenArchive;
+  final VoidCallback? onOpenCommandPalette;
+  final VoidCallback? onOpenQuickCapture;
+
+  const MobileDrawer({
+    super.key,
+    required this.onOpenSettings,
+    this.onOpenArchive,
+    this.onOpenCommandPalette,
+    this.onOpenQuickCapture,
+  });
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final c = context.colors;
+    final areas = ref.watch(areasProvider).asData?.value ?? const <Area>[];
+    final projects =
+        ref.watch(projectsProvider).asData?.value ?? const <Project>[];
+    final uiPrefs = ref.watch(uiPrefsProvider);
+    final activeScope = ref.watch(taskListScopeProvider);
+    final syncStatus = ref.watch(syncStatusProvider);
+    final isSyncing = syncStatus.state == SyncConnectionState.syncing;
+    final repo = ref.read(taskRepositoryProvider);
+    final areaById = <String, Area>{for (final a in areas) a.id: a};
+    final projectById = <String, Project>{for (final p in projects) p.id: p};
+    final orderedScopeKeys = uiPrefs.resolvedScopeKeys(
+      areaIds: areas.map((a) => a.id),
+      projectIds: projects.map((p) => p.id),
+    );
+    final orderedAreaIds = <String>[
+      for (final k in orderedScopeKeys)
+        if (k.startsWith('area:') && areaById.containsKey(k.substring(5)))
+          k.substring(5),
+    ];
+    final orderedProjects = <Project>[
+      for (final k in orderedScopeKeys)
+        if (k.startsWith('project:') && projectById.containsKey(k.substring(8)))
+          projectById[k.substring(8)]!,
+    ];
+    final projectsByArea = <String, List<Project>>{};
+    final unassignedProjects = <Project>[];
+    for (final proj in orderedProjects) {
+      if (proj.areaId != null && areaById.containsKey(proj.areaId)) {
+        projectsByArea.putIfAbsent(proj.areaId!, () => <Project>[]).add(proj);
+      } else {
+        unassignedProjects.add(proj);
+      }
+    }
+    final collapsedAreaIds = uiPrefs.collapsedAreaIds.toSet();
+
+    return Drawer(
+      width: 280,
+      backgroundColor: c.bgSurface1,
+      child: Container(
+        decoration: BoxDecoration(
+          color: c.bgSurface1,
+          border: Border(
+            right: BorderSide(color: c.borderSubtle, width: 1),
+          ),
+        ),
+        child: SafeArea(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+                child: Row(
+                  children: <Widget>[
+                    const AppBrandMark(size: 20),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Organizer',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontFamily: AppTypography.fontFamily,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          color: c.textPrimary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (onOpenQuickCapture != null)
+                Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    14,
+                    0,
+                    14,
+                    onOpenCommandPalette != null ? 8 : 12,
+                  ),
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () {
+                      Navigator.of(context).pop();
+                      onOpenQuickCapture!();
+                    },
+                    child: Container(
+                      height: 44,
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      decoration: BoxDecoration(
+                        color: c.bgSurface2,
+                        borderRadius: BorderRadius.circular(
+                          AppSpacing.radiusControl,
+                        ),
+                        border: Border.all(
+                          color: c.accentPrimary.withValues(alpha: 0.45),
+                          width: 1,
+                        ),
+                      ),
+                      child: Row(
+                        children: <Widget>[
+                          Icon(
+                            Icons.add_rounded,
+                            size: 19,
+                            color: c.accentPrimary,
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            'Новая задача',
+                            style: AppTypography.bodyMobile(c).copyWith(
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              if (onOpenCommandPalette != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () {
+                      Navigator.of(context).pop();
+                      onOpenCommandPalette!();
+                    },
+                    child: Container(
+                      height: 42,
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      decoration: BoxDecoration(
+                        color: c.bgSurface2,
+                        borderRadius: BorderRadius.circular(
+                          AppSpacing.radiusControl,
+                        ),
+                        border: Border.all(color: c.borderSubtle, width: 1),
+                      ),
+                      child: Row(
+                        children: <Widget>[
+                          Icon(
+                            Icons.search_rounded,
+                            size: 18,
+                            color: c.textSecondary,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Поиск...',
+                              style: AppTypography.bodyMobile(c).copyWith(
+                                fontSize: 14,
+                                color: c.textSecondary,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              Divider(color: c.borderSubtle, height: 1),
+              Expanded(
+                child: ListView(
+                  padding: const EdgeInsets.all(14),
+                  children: <Widget>[
+                    Text(
+                      'СФЕРЫ И ПРОЕКТЫ',
+                      style: AppTypography.meta(c).copyWith(
+                        letterSpacing: 0.6,
+                        color: c.textMuted,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: _DrawerActionButton(
+                            icon: Icons.workspaces_outlined,
+                            label: '+ Сфера',
+                            onTap: () {
+                              showCreateAreaDialog(
+                                context,
+                                onSubmit: (name, color) async {
+                                  final id = await repo.createArea(
+                                    name: name,
+                                    colorToken: color,
+                                  );
+                                  ref
+                                      .read(taskListScopeProvider.notifier)
+                                      .setScope(TaskListScope.area(id));
+                                  if (context.mounted) {
+                                    Navigator.of(context).pop();
+                                    context.go('/tasks');
+                                  }
+                                },
+                              );
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: _DrawerActionButton(
+                            icon: Icons.create_new_folder_outlined,
+                            label: '+ Проект',
+                            onTap: () {
+                              showCreateProjectDialog(
+                                context,
+                                areas: areas,
+                                initialAreaId: activeScope.kind ==
+                                        TaskScopeKind.area
+                                    ? activeScope.targetId
+                                    : null,
+                                onSubmit: (name, color, areaId) async {
+                                  final id = await repo.createProject(
+                                    name: name,
+                                    colorToken: color,
+                                    areaId: areaId,
+                                  );
+                                  if (areaId != null) {
+                                    ref
+                                        .read(uiPrefsProvider.notifier)
+                                        .setAreaCollapsed(areaId, false);
+                                  }
+                                  ref
+                                      .read(taskListScopeProvider.notifier)
+                                      .setScope(TaskListScope.project(id));
+                                  if (context.mounted) {
+                                    Navigator.of(context).pop();
+                                    context.go('/tasks');
+                                  }
+                                },
+                              );
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    if (areas.isEmpty && projects.isEmpty)
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: c.bgSurface2,
+                          borderRadius: BorderRadius.circular(
+                            AppSpacing.radiusControl,
+                          ),
+                          border: Border.all(color: c.borderSubtle, width: 1),
+                        ),
+                        child: Text(
+                          'Создайте сферу или проект кнопками выше.',
+                          style: AppTypography.meta(c),
+                        ),
+                      )
+                    else ...<Widget>[
+                      for (final areaId in orderedAreaIds)
+                        Builder(
+                          builder: (ctx) {
+                            final area = areaById[areaId]!;
+                            final areaKey = 'area:$areaId';
+                            final childProjects =
+                                projectsByArea[areaId] ?? const <Project>[];
+                            final isAreaCollapsed =
+                                collapsedAreaIds.contains(areaId);
+                            final areaScope = TaskListScope.area(areaId);
+
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: <Widget>[
+                                _DrawerNavRow(
+                                  label: area.name,
+                                  colorToken: area.colorToken,
+                                  hasChildren: childProjects.isNotEmpty,
+                                  isExpanded: !isAreaCollapsed,
+                                  onToggleExpand: childProjects.isNotEmpty
+                                      ? () => ref
+                                          .read(uiPrefsProvider.notifier)
+                                          .toggleAreaCollapsed(areaId)
+                                      : null,
+                                  onTap: () {
+                                    ref
+                                        .read(taskListScopeProvider.notifier)
+                                        .setScope(areaScope);
+                                    Navigator.of(context).pop();
+                                    context.go('/tasks');
+                                  },
+                                  onEdit: () => showEditAreaDialog(
+                                    ctx,
+                                    area: area,
+                                    onSubmit: (name, color) => repo.updateArea(
+                                      area.id,
+                                      name: name,
+                                      colorToken: color,
+                                    ),
+                                  ),
+                                  onDelete: () async {
+                                    final confirmed =
+                                        await showConfirmDeleteDialog(
+                                      ctx,
+                                      title: 'Удалить сферу «${area.name}»?',
+                                      message:
+                                          'Сфера будет удалена. Проекты и задачи сохранятся.',
+                                    );
+                                    if (!confirmed) return;
+                                    if (activeScope == areaScope) {
+                                      ref
+                                          .read(taskListScopeProvider.notifier)
+                                          .setScope(
+                                            const TaskListScope.inbox(),
+                                          );
+                                    }
+                                    ref
+                                        .read(uiPrefsProvider.notifier)
+                                        .removeScopeKey(areaKey);
+                                    await repo.deleteArea(area.id);
+                                  },
+                                ),
+                                if (!isAreaCollapsed)
+                                  for (final proj in childProjects)
+                                    _DrawerNavRow(
+                                      label: proj.name,
+                                      colorToken: proj.colorToken,
+                                      indent: 24,
+                                      onTap: () {
+                                        ref
+                                            .read(
+                                              taskListScopeProvider.notifier,
+                                            )
+                                            .setScope(
+                                              TaskListScope.project(proj.id),
+                                            );
+                                        Navigator.of(context).pop();
+                                        context.go('/tasks');
+                                      },
+                                      onEdit: () => showEditProjectDialog(
+                                        ctx,
+                                        project: proj,
+                                        areas: areas,
+                                        onSubmit: (
+                                          name,
+                                          color,
+                                          nextAreaId,
+                                        ) async {
+                                          await repo.updateProject(
+                                            proj.id,
+                                            name: name,
+                                            colorToken: color,
+                                            areaId: nextAreaId,
+                                            updateAreaId: true,
+                                          );
+                                          if (nextAreaId != null) {
+                                            ref
+                                                .read(uiPrefsProvider.notifier)
+                                                .setAreaCollapsed(
+                                                  nextAreaId,
+                                                  false,
+                                                );
+                                          }
+                                        },
+                                      ),
+                                      onDelete: () async {
+                                        final confirmed =
+                                            await showConfirmDeleteDialog(
+                                          ctx,
+                                          title:
+                                              'Удалить проект «${proj.name}»?',
+                                          message:
+                                              'Проект и его секции будут удалены. Задачи сохранятся.',
+                                        );
+                                        if (!confirmed) return;
+                                        if (activeScope ==
+                                            TaskListScope.project(proj.id)) {
+                                          ref
+                                              .read(
+                                                taskListScopeProvider.notifier,
+                                              )
+                                              .setScope(
+                                                const TaskListScope.inbox(),
+                                              );
+                                        }
+                                        ref
+                                            .read(uiPrefsProvider.notifier)
+                                            .removeScopeKey(
+                                              'project:${proj.id}',
+                                            );
+                                        await repo.deleteProject(proj.id);
+                                      },
+                                    ),
+                              ],
+                            );
+                          },
+                        ),
+                      for (final proj in unassignedProjects)
+                        Builder(
+                          builder: (ctx) {
+                            final projScope = TaskListScope.project(proj.id);
+                            return _DrawerNavRow(
+                              label: proj.name,
+                              colorToken: proj.colorToken,
+                              onTap: () {
+                                ref
+                                    .read(taskListScopeProvider.notifier)
+                                    .setScope(projScope);
+                                Navigator.of(context).pop();
+                                context.go('/tasks');
+                              },
+                              onEdit: () => showEditProjectDialog(
+                                ctx,
+                                project: proj,
+                                areas: areas,
+                                onSubmit: (name, color, nextAreaId) async {
+                                  await repo.updateProject(
+                                    proj.id,
+                                    name: name,
+                                    colorToken: color,
+                                    areaId: nextAreaId,
+                                    updateAreaId: true,
+                                  );
+                                  if (nextAreaId != null) {
+                                    ref
+                                        .read(uiPrefsProvider.notifier)
+                                        .setAreaCollapsed(nextAreaId, false);
+                                  }
+                                },
+                              ),
+                              onDelete: () async {
+                                final confirmed = await showConfirmDeleteDialog(
+                                  ctx,
+                                  title: 'Удалить проект «${proj.name}»?',
+                                  message:
+                                      'Проект и его секции будут удалены. Задачи сохранятся.',
+                                );
+                                if (!confirmed) return;
+                                if (activeScope == projScope) {
+                                  ref
+                                      .read(taskListScopeProvider.notifier)
+                                      .setScope(const TaskListScope.inbox());
+                                }
+                                ref
+                                    .read(uiPrefsProvider.notifier)
+                                    .removeScopeKey('project:${proj.id}');
+                                await repo.deleteProject(proj.id);
+                              },
+                            );
+                          },
+                        ),
+                    ],
+                  ],
+                ),
+              ),
+              Divider(color: c.borderSubtle, height: 1),
+              Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    SyncStatusIndicator(
+                      onTap: () {
+                        Navigator.of(context).pop();
+                        onOpenSettings();
+                      },
+                    ),
+                    const SizedBox(height: 8),
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () {
+                        HapticFeedback.lightImpact();
+                        ref.read(syncCoordinatorProvider).syncNow();
+                      },
+                      child: Container(
+                        height: 44,
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        decoration: BoxDecoration(
+                          color: isSyncing
+                              ? c.accentPrimary.withValues(alpha: 0.14)
+                              : c.bgSurface2,
+                          borderRadius: BorderRadius.circular(
+                            AppSpacing.radiusControl,
+                          ),
+                          border: Border.all(
+                            color: isSyncing
+                                ? c.accentPrimary.withValues(alpha: 0.5)
+                                : c.borderSubtle,
+                            width: 1,
+                          ),
+                        ),
+                        child: Row(
+                          children: <Widget>[
+                            Icon(
+                              Icons.sync_rounded,
+                              size: 18,
+                              color: isSyncing
+                                  ? c.accentPrimary
+                                  : c.textSecondary,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                isSyncing
+                                    ? 'Синхронизация...'
+                                    : 'Синхронизировать',
+                                style: AppTypography.bodyMobile(c).copyWith(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w500,
+                                  color: isSyncing
+                                      ? c.accentPrimary
+                                      : c.textPrimary,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () {
+                        Navigator.of(context).pop();
+                        if (onOpenArchive != null) {
+                          onOpenArchive!();
+                        } else {
+                          context.go('/archive');
+                        }
+                      },
+                      child: Container(
+                        height: 44,
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        decoration: BoxDecoration(
+                          color: c.bgSurface2,
+                          borderRadius: BorderRadius.circular(
+                            AppSpacing.radiusControl,
+                          ),
+                          border: Border.all(color: c.borderSubtle, width: 1),
+                        ),
+                        child: Row(
+                          children: <Widget>[
+                            Icon(
+                              Icons.archive_outlined,
+                              size: 18,
+                              color: c.textSecondary,
+                            ),
+                            const SizedBox(width: 10),
+                            Text(
+                              'Архив',
+                              style: AppTypography.bodyMobile(c).copyWith(
+                                fontSize: 14,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () {
+                        Navigator.of(context).pop();
+                        onOpenSettings();
+                      },
+                      child: Container(
+                        height: 44,
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        decoration: BoxDecoration(
+                          color: c.bgSurface2,
+                          borderRadius: BorderRadius.circular(
+                            AppSpacing.radiusControl,
+                          ),
+                          border: Border.all(color: c.borderSubtle, width: 1),
+                        ),
+                        child: Row(
+                          children: <Widget>[
+                            Icon(
+                              Icons.settings_outlined,
+                              size: 18,
+                              color: c.textSecondary,
+                            ),
+                            const SizedBox(width: 10),
+                            Text(
+                              'Настройки',
+                              style: AppTypography.bodyMobile(c).copyWith(
+                                fontSize: 14,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DrawerNavRow extends StatelessWidget {
+  final String label;
+  final String? colorToken;
+  final double indent;
+  final bool hasChildren;
+  final bool isExpanded;
+  final VoidCallback? onToggleExpand;
+  final VoidCallback onTap;
+  final VoidCallback? onEdit;
+  final VoidCallback? onDelete;
+
+  const _DrawerNavRow({
+    required this.label,
+    required this.onTap,
+    this.colorToken,
+    this.indent = 6,
+    this.hasChildren = false,
+    this.isExpanded = false,
+    this.onToggleExpand,
+    this.onEdit,
+    this.onDelete,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Padding(
+        padding: EdgeInsets.only(top: 4, bottom: 4, left: indent, right: 6),
+        child: Row(
+          children: <Widget>[
+            if (hasChildren && onToggleExpand != null)
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: onToggleExpand,
+                child: Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: Icon(
+                    isExpanded
+                        ? Icons.keyboard_arrow_down_rounded
+                        : Icons.keyboard_arrow_right_rounded,
+                    size: 18,
+                    color: c.textMuted,
+                  ),
+                ),
+              ),
+            ColorDot(token: colorToken, size: 7),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppTypography.bodyMobile(c).copyWith(fontSize: 14),
+              ),
+            ),
+            if (onEdit != null)
+              IconButton(
+                onPressed: onEdit,
+                icon: Icon(
+                  Icons.edit_outlined,
+                  size: 17,
+                  color: c.textSecondary,
+                ),
+                tooltip: 'Редактировать',
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+              ),
+            if (onEdit != null && onDelete != null) const SizedBox(width: 4),
+            if (onDelete != null)
+              IconButton(
+                onPressed: onDelete,
+                icon: Icon(
+                  Icons.delete_outline_rounded,
+                  size: 17,
+                  color: c.textSecondary,
+                ),
+                tooltip: 'Удалить',
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _DrawerActionButton extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  const _DrawerActionButton({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () {
+        HapticFeedback.lightImpact();
+        onTap();
+      },
+      child: Container(
+        height: 38,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        decoration: BoxDecoration(
+          color: c.bgSurface2,
+          borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
+          border: Border.all(color: c.borderSubtle, width: 1),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: <Widget>[
+            Icon(icon, size: 15, color: c.accentPrimary),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppTypography.meta(c).copyWith(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w500,
+                  color: c.textPrimary,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

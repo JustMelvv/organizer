@@ -1,0 +1,471 @@
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../app/theme/app_colors.dart';
+import '../../app/theme/app_spacing.dart';
+import '../../app/theme/app_typography.dart';
+import 'color_dot.dart';
+
+/// Accessible icon-only button with hover, keyboard focus ring, tooltip, and
+/// mobile-safe 44x44 touch target.
+class AppIconButton extends StatefulWidget {
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback? onPressed;
+  final double? size;
+  final double? iconSize;
+  final Color? iconColor;
+  final Color? backgroundColor;
+  final Color? borderColor;
+
+  const AppIconButton({
+    super.key,
+    required this.icon,
+    required this.tooltip,
+    required this.onPressed,
+    this.size,
+    this.iconSize,
+    this.iconColor,
+    this.backgroundColor,
+    this.borderColor,
+  });
+
+  @override
+  State<AppIconButton> createState() => _AppIconButtonState();
+}
+
+class _AppIconButtonState extends State<AppIconButton> {
+  bool _hovered = false;
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final enabled = widget.onPressed != null;
+    final isMobile =
+        MediaQuery.sizeOf(context).width < AppSpacing.desktopBreakpoint;
+    final boxSize =
+        widget.size ?? (isMobile ? AppSpacing.touchTargetMobile : 32.0);
+    final glyphSize = widget.iconSize ?? (isMobile ? 20.0 : 17.0);
+
+    final bg = widget.backgroundColor ??
+        (_hovered && enabled ? c.bgSurface3 : c.bgSurface2);
+    final border = _focused && enabled
+        ? c.accentPrimary
+        : (widget.borderColor ??
+            (_hovered && enabled ? c.borderStrong : c.borderSubtle));
+    final fg = enabled
+        ? (widget.iconColor ?? (_hovered ? c.textPrimary : c.textSecondary))
+        : c.textMuted.withValues(alpha: 0.45);
+
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      label: widget.tooltip,
+      child: Tooltip(
+        message: widget.tooltip,
+        child: MouseRegion(
+          cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
+          onEnter: (_) => setState(() => _hovered = true),
+          onExit: (_) => setState(() => _hovered = false),
+          child: FocusableActionDetector(
+            enabled: enabled,
+            onShowFocusHighlight: (v) {
+              if (_focused != v) setState(() => _focused = v);
+            },
+            shortcuts: const <ShortcutActivator, Intent>{
+              SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
+              SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
+            },
+            actions: <Type, Action<Intent>>{
+              ActivateIntent: CallbackAction<ActivateIntent>(
+                onInvoke: (_) {
+                  widget.onPressed?.call();
+                  return null;
+                },
+              ),
+            },
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: widget.onPressed,
+              child: AnimatedContainer(
+                duration: AppSpacing.anim(context),
+                curve: AppSpacing.animCurve,
+                width: boxSize,
+                height: boxSize,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: enabled ? bg : bg.withValues(alpha: 0.5),
+                  borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
+                  border: Border.all(
+                    color: border,
+                    width: _focused && enabled ? 1.5 : 1,
+                  ),
+                ),
+                child: Icon(widget.icon, size: glyphSize, color: fg),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Unified selectable filter/setting pill with hover, keyboard focus ring,
+/// semantic selection state, and optional color dot.
+class AppChoiceChip extends StatefulWidget {
+  final String label;
+  final bool selected;
+  final VoidCallback? onTap;
+  final Color? dotColor;
+  final String? dotToken;
+  final bool centered;
+  final bool compact;
+  final Color? activeBorderColor;
+
+  const AppChoiceChip({
+    super.key,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    this.dotColor,
+    this.dotToken,
+    this.centered = false,
+    this.compact = false,
+    this.activeBorderColor,
+  });
+
+  @override
+  State<AppChoiceChip> createState() => _AppChoiceChipState();
+}
+
+class _AppChoiceChipState extends State<AppChoiceChip> {
+  bool _hovered = false;
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final enabled = widget.onTap != null;
+    final isMobile =
+        MediaQuery.sizeOf(context).width < AppSpacing.desktopBreakpoint;
+    final height = widget.compact
+        ? (isMobile ? 34.0 : 28.0)
+        : (isMobile ? AppSpacing.controlHeightSmMobile : AppSpacing.controlHeightSm);
+
+    final bg = widget.selected
+        ? c.bgSurface3
+        : (_hovered && enabled ? c.bgSurface2 : c.bgSurface1);
+    final border = _focused && enabled
+        ? c.accentPrimary
+        : (widget.selected
+            ? (widget.activeBorderColor ?? c.borderStrong)
+            : (_hovered && enabled ? c.borderStrong : c.borderSubtle));
+    final resolvedDot = widget.dotColor ??
+        (widget.dotToken != null ? c.dotColor(widget.dotToken) : null);
+
+    return Semantics(
+      button: true,
+      selected: widget.selected,
+      enabled: enabled,
+      label: widget.label,
+      child: MouseRegion(
+        cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: FocusableActionDetector(
+          enabled: enabled,
+          onShowFocusHighlight: (v) {
+            if (_focused != v) setState(() => _focused = v);
+          },
+          shortcuts: const <ShortcutActivator, Intent>{
+            SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
+            SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
+          },
+          actions: <Type, Action<Intent>>{
+            ActivateIntent: CallbackAction<ActivateIntent>(
+              onInvoke: (_) {
+                widget.onTap?.call();
+                return null;
+              },
+            ),
+          },
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: widget.onTap,
+            child: Opacity(
+              opacity: enabled ? 1.0 : 0.42,
+              child: AnimatedContainer(
+                duration: AppSpacing.anim(context),
+                curve: AppSpacing.animCurve,
+                height: height,
+                padding: EdgeInsets.symmetric(
+                  horizontal: widget.compact ? 8 : 12,
+                ),
+                alignment: widget.centered ? Alignment.center : null,
+                decoration: BoxDecoration(
+                  color: bg,
+                  borderRadius: BorderRadius.circular(
+                    widget.compact ? 6 : AppSpacing.radiusControl,
+                  ),
+                  border: Border.all(
+                    color: border,
+                    width: _focused && enabled ? 1.5 : 1,
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize:
+                      widget.centered ? MainAxisSize.max : MainAxisSize.min,
+                  mainAxisAlignment: widget.centered
+                      ? MainAxisAlignment.center
+                      : MainAxisAlignment.start,
+                  children: <Widget>[
+                    if (resolvedDot != null) ...<Widget>[
+                      ColorDot(color: resolvedDot, size: 6),
+                      const SizedBox(width: 6),
+                    ],
+                    Flexible(
+                      child: Text(
+                        widget.label,
+                        maxLines: 1,
+                        softWrap: false,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: widget.centered ? TextAlign.center : null,
+                        style: AppTypography.meta(c).copyWith(
+                          fontSize: widget.compact ? 11.5 : 12.0,
+                          color: widget.selected ? c.textPrimary : c.textSecondary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Unified segmented tab/mode switcher with consistent height, keyboard focus,
+/// and semantic selection state.
+class AppSegmentedControl<T> extends StatelessWidget {
+  final List<({T value, String label})> items;
+  final T selected;
+  final ValueChanged<T> onChanged;
+  final bool expanded;
+
+  const AppSegmentedControl({
+    super.key,
+    required this.items,
+    required this.selected,
+    required this.onChanged,
+    this.expanded = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final isMobile =
+        MediaQuery.sizeOf(context).width < AppSpacing.desktopBreakpoint;
+    final height =
+        isMobile ? AppSpacing.controlHeightSmMobile : AppSpacing.controlHeightSm;
+
+    return Container(
+      height: height,
+      padding: const EdgeInsets.all(2),
+      decoration: BoxDecoration(
+        color: c.bgSurface1,
+        borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
+        border: Border.all(color: c.borderSubtle, width: 1),
+      ),
+      child: Row(
+        mainAxisSize: expanded ? MainAxisSize.max : MainAxisSize.min,
+        children: <Widget>[
+          for (final item in items)
+            if (expanded)
+              Expanded(
+                child: _SegmentItem(
+                  label: item.label,
+                  selected: item.value == selected,
+                  onTap: () => onChanged(item.value),
+                ),
+              )
+            else
+              _SegmentItem(
+                label: item.label,
+                selected: item.value == selected,
+                onTap: () => onChanged(item.value),
+              ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SegmentItem extends StatefulWidget {
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _SegmentItem({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  State<_SegmentItem> createState() => _SegmentItemState();
+}
+
+class _SegmentItemState extends State<_SegmentItem> {
+  bool _hovered = false;
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final isCompact = MediaQuery.sizeOf(context).width < 600;
+
+    return Semantics(
+      button: true,
+      selected: widget.selected,
+      label: widget.label,
+      child: FocusableActionDetector(
+        mouseCursor: SystemMouseCursors.click,
+        onShowHoverHighlight: (v) {
+          if (_hovered != v) setState(() => _hovered = v);
+        },
+        onShowFocusHighlight: (v) {
+          if (_focused != v) setState(() => _focused = v);
+        },
+        shortcuts: const <ShortcutActivator, Intent>{
+          SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
+          SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
+        },
+        actions: <Type, Action<Intent>>{
+          ActivateIntent: CallbackAction<ActivateIntent>(
+            onInvoke: (_) {
+              widget.onTap();
+              return null;
+            },
+          ),
+        },
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: AppSpacing.anim(context),
+            curve: AppSpacing.animCurve,
+            padding: EdgeInsets.symmetric(horizontal: isCompact ? 10 : 12),
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: widget.selected
+                  ? c.bgSurface3
+                  : (_hovered
+                      ? c.bgSurface2
+                      : c.bgSurface3.withValues(alpha: 0)),
+              borderRadius: BorderRadius.circular(7),
+              border: _focused
+                  ? Border.all(color: c.accentPrimary, width: 1.5)
+                  : null,
+            ),
+            child: Text(
+              widget.label,
+              maxLines: 1,
+              softWrap: false,
+              overflow: TextOverflow.ellipsis,
+              style: AppTypography.meta(c).copyWith(
+                color: widget.selected ? c.textPrimary : c.textSecondary,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Unified KPI / metric summary card used in Health analytics, Habits analytics,
+/// and Reviews.
+class AppMetricCard extends StatelessWidget {
+  final String label;
+  final String value;
+  final String? sub;
+  final Color? valueColor;
+  final Widget? leading;
+  final EdgeInsetsGeometry padding;
+
+  const AppMetricCard({
+    super.key,
+    required this.label,
+    required this.value,
+    this.sub,
+    this.valueColor,
+    this.leading,
+    this.padding = const EdgeInsets.all(AppSpacing.md),
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Container(
+      padding: padding,
+      decoration: BoxDecoration(
+        color: c.bgSurface2,
+        borderRadius: BorderRadius.circular(AppSpacing.radiusCard),
+        border: Border.all(color: c.borderSubtle, width: 1),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: AppTypography.meta(c),
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              if (leading != null) ...<Widget>[
+                leading!,
+                const SizedBox(width: 6),
+              ],
+              Flexible(
+                child: Text(
+                  value,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTypography.tabular(
+                    AppTypography.screenTitle(c).copyWith(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w600,
+                      color: valueColor ?? c.textPrimary,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (sub != null) ...<Widget>[
+            const SizedBox(height: 2),
+            Text(
+              sub!,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: AppTypography.meta(c).copyWith(
+                fontSize: 11.5,
+                color: c.textMuted,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}

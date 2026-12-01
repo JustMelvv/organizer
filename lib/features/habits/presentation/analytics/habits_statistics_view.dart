@@ -1,0 +1,319 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../../../../app/theme/app_colors.dart';
+import '../../../../app/theme/app_spacing.dart';
+import '../../../../app/theme/app_typography.dart';
+import '../../../../core/date/local_date.dart';
+import '../../../../core/widgets/widgets.dart';
+import '../../../../data/db/app_database.dart';
+import '../../domain/habit_analytics.dart';
+import 'habit_heatmap_widget.dart';
+import 'habit_trend_chart.dart';
+
+/// Global Habits Analytics view ("Статистика"): overall Heatmap, 7/30/90d summary,
+/// 12-week adherence trend, Area breakdown, and habit regularity ranking.
+class HabitsStatisticsView extends StatelessWidget {
+  final List<Habit> habits;
+  final Map<String, Map<LocalDate, HabitLog>> logsByHabit;
+  final List<Area> areas;
+  final LocalDate today;
+  final int defaultAtRiskHour;
+  final bool isDesktop;
+  final ValueChanged<String> onSelectHabit;
+
+  const HabitsStatisticsView({
+    super.key,
+    required this.habits,
+    required this.logsByHabit,
+    required this.areas,
+    required this.today,
+    required this.defaultAtRiskHour,
+    required this.isDesktop,
+    required this.onSelectHabit,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    if (habits.isEmpty) {
+      return const EmptyState(
+        icon: Icons.bar_chart_rounded,
+        title: 'Нет данных для статистики',
+        description:
+            'Создайте первую привычку в режиме «Трекер» и отмечайте выполнение.',
+      );
+    }
+
+    final analytics = HabitAnalyticsEngine.computeGlobalAnalytics(
+      habits: habits,
+      logsByHabit: logsByHabit,
+      areas: areas,
+      today: today,
+      defaultAtRiskHour: defaultAtRiskHour,
+    );
+
+    return ListView(
+      padding: EdgeInsets.symmetric(
+        horizontal: AppSpacing.pagePadding(isDesktop),
+        vertical: AppSpacing.lg,
+      ),
+      children: <Widget>[
+        // Summary metric cards in balanced rectangular grid
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final cols = constraints.maxWidth >= 820
+                ? 5
+                : (constraints.maxWidth >= 500 ? 3 : 2);
+            return BalancedCardGrid(
+              columns: cols,
+              spacing: 10,
+              runSpacing: 10,
+              children: <Widget>[
+                _GlobalStatCard(
+                  label: 'За 7 дней',
+                  value: '${analytics.rate7d.percent}%',
+                  sub:
+                      '${analytics.rate7d.completed}/${analytics.rate7d.due}',
+                  accent: c.accentPrimary,
+                ),
+                _GlobalStatCard(
+                  label: 'За 30 дней',
+                  value: '${analytics.rate30d.percent}%',
+                  sub:
+                      '${analytics.rate30d.completed}/${analytics.rate30d.due}',
+                  accent: c.semanticSuccess,
+                ),
+                _GlobalStatCard(
+                  label: 'За 90 дней',
+                  value: '${analytics.rate90d.percent}%',
+                  sub:
+                      '${analytics.rate90d.completed}/${analytics.rate90d.due}',
+                ),
+                _GlobalStatCard(
+                  label: 'Идеальные дни (90 дн)',
+                  value: '${analytics.perfectDays90}',
+                  sub: 'Все привычки дня закрыты',
+                ),
+                _GlobalStatCard(
+                  label: 'Идеальные недели (12 нед)',
+                  value: '${analytics.perfectWeeks12}',
+                  sub: '100% недельного плана',
+                ),
+              ],
+            );
+          },
+        ),
+        const SizedBox(height: 16),
+        HabitHeatmapWidget(
+          title: 'Общая тепловая карта привычек',
+          initialMonths: isDesktop ? 12 : 6,
+          cellsBuilder: (weeks) => HabitAnalyticsEngine.buildGlobalHeatmap(
+            habits: habits,
+            logsByHabit: logsByHabit,
+            today: today,
+            weeks: weeks,
+          ),
+        ),
+        const SizedBox(height: 16),
+        HabitTrendChart(
+          points: analytics.weeklyTrend12,
+          title: 'Общая динамика по неделям (12 недель)',
+          accentColor: c.semanticSuccess,
+        ),
+        const SizedBox(height: 16),
+        if (analytics.byArea.isNotEmpty) ...<Widget>[
+          AppSurface(
+            level: AppSurfaceLevel.surface2,
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Text(
+                  'Стабильность по сферам жизни (30 дней)',
+                  style: AppTypography.sectionTitle(c).copyWith(
+                    color: c.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                for (final stat in analytics.byArea) ...<Widget>[
+                  _AreaStabilityRow(stat: stat),
+                  const SizedBox(height: 8),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+        ],
+        AppSurface(
+          level: AppSurfaceLevel.surface2,
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Text(
+                'Рейтинг регулярности привычек',
+                style: AppTypography.sectionTitle(c).copyWith(
+                  color: c.textPrimary,
+                ),
+              ),
+              const SizedBox(height: 10),
+              for (final item in analytics.ranking)
+                _HabitRankingRow(
+                  item: item,
+                  onTap: () => onSelectHabit(item.habit.id),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _GlobalStatCard extends StatelessWidget {
+  final String label;
+  final String value;
+  final String sub;
+  final Color? accent;
+
+  const _GlobalStatCard({
+    required this.label,
+    required this.value,
+    required this.sub,
+    this.accent,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return AppMetricCard(
+      label: label,
+      value: value,
+      sub: sub,
+      valueColor: accent,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+    );
+  }
+}
+
+class _AreaStabilityRow extends StatelessWidget {
+  final AreaStabilityStat stat;
+
+  const _AreaStabilityRow({required this.stat});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final barColor = stat.area != null
+        ? c.dotColor(stat.area!.colorToken)
+        : c.textSecondary;
+
+    return Row(
+      children: <Widget>[
+        ColorDot(color: barColor, size: 7),
+        const SizedBox(width: 8),
+        SizedBox(
+          width: 130,
+          child: Text(
+            stat.area?.name ?? 'Без сферы',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: AppTypography.bodyDesktop(c).copyWith(fontSize: 13),
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Container(
+            height: 6,
+            decoration: BoxDecoration(
+              color: c.bgSurface3,
+              borderRadius: BorderRadius.circular(3),
+            ),
+            alignment: Alignment.centerLeft,
+            child: FractionallySizedBox(
+              widthFactor: stat.rate30d.clamp(0.02, 1.0),
+              child: Container(
+                decoration: BoxDecoration(
+                  color: barColor,
+                  borderRadius: BorderRadius.circular(3),
+                ),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 10),
+        SizedBox(
+          width: 44,
+          child: Text(
+            '${stat.percent}%',
+            textAlign: TextAlign.right,
+            style: AppTypography.meta(c).copyWith(color: c.textPrimary),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _HabitRankingRow extends StatelessWidget {
+  final HabitRegularityRank item;
+  final VoidCallback onTap;
+
+  const _HabitRankingRow({
+    required this.item,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final color = c.dotColor(item.habit.colorToken);
+    final pct30 = item.stats.rate30d.percent;
+    final pct7 = item.stats.rate7d.percent;
+    final streak = item.stats.evaluation.streakLabel;
+
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+        decoration: BoxDecoration(
+          border: Border(bottom: BorderSide(color: c.borderSubtle, width: 1)),
+        ),
+        child: Row(
+          children: <Widget>[
+            ColorDot(color: color, size: 7),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                item.habit.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppTypography.bodyDesktop(c),
+              ),
+            ),
+            const SizedBox(width: 10),
+            StreakBadge(label: streak, subtle: true),
+            const SizedBox(width: 14),
+            Text(
+              '7д: $pct7%',
+              style: AppTypography.meta(c).copyWith(color: c.textMuted),
+            ),
+            const SizedBox(width: 12),
+            SizedBox(
+              width: 44,
+              child: Text(
+                '$pct30%',
+                textAlign: TextAlign.right,
+                style: AppTypography.meta(c).copyWith(
+                  color: pct30 >= 75
+                      ? c.semanticSuccess
+                      : (pct30 >= 40 ? c.textPrimary : c.semanticWarning),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

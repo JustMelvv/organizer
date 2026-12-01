@@ -1,0 +1,379 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data' show BytesBuilder;
+
+/// Default WebDAV settings (disabled by default; user enters provider & credentials).
+abstract final class WebDavDefaults {
+  static const String url = '';
+  static const String username = '';
+  static const String password = '';
+  static const String remoteRoot = 'OrganizerSync';
+}
+
+/// Popular WebDAV provider presets for quick selection in Settings.
+enum WebDavProviderPreset {
+  koofr('Koofr', 'https://app.koofr.net/dav/Koofr'),
+  yandex('Яндекс.Диск', 'https://webdav.yandex.ru'),
+  custom('Nextcloud / Свой', '');
+
+  final String label;
+  final String defaultUrl;
+
+  const WebDavProviderPreset(this.label, this.defaultUrl);
+}
+
+/// WebDAV connection settings.
+class WebDavConfig {
+  final String baseUrl;
+  final String username;
+  final String password;
+  final String remoteRoot;
+
+  const WebDavConfig({
+    this.baseUrl = WebDavDefaults.url,
+    this.username = WebDavDefaults.username,
+    this.password = WebDavDefaults.password,
+    this.remoteRoot = WebDavDefaults.remoteRoot,
+  });
+
+  bool get isValid =>
+      baseUrl.trim().isNotEmpty &&
+      username.trim().isNotEmpty &&
+      password.isNotEmpty;
+
+  String get normalizedBaseUrl {
+    var url = baseUrl.trim();
+    while (url.endsWith('/')) {
+      url = url.substring(0, url.length - 1);
+    }
+    return url;
+  }
+
+  String get normalizedRoot {
+    var root = remoteRoot.trim();
+    while (root.startsWith('/')) {
+      root = root.substring(1);
+    }
+    while (root.endsWith('/')) {
+      root = root.substring(0, root.length - 1);
+    }
+    return root;
+  }
+}
+
+class WebDavEntry {
+  final String name;
+  final String relativePath;
+  final bool isCollection;
+  final int? contentLength;
+
+  const WebDavEntry({
+    required this.name,
+    required this.relativePath,
+    required this.isCollection,
+    this.contentLength,
+  });
+}
+
+class WebDavException implements Exception {
+  final int? statusCode;
+  final String message;
+
+  const WebDavException(this.message, {this.statusCode});
+
+  @override
+  String toString() =>
+      statusCode != null ? 'WebDavException($statusCode): $message' : message;
+}
+
+/// Lightweight WebDAV client backed by `dart:io` [HttpClient] (zero extra deps).
+class WebDavClient {
+  final WebDavConfig config;
+  static const Duration _timeout = Duration(seconds: 15);
+
+  const WebDavClient(this.config);
+
+  String get _authHeader {
+    final token = base64Encode(
+      utf8.encode('${config.username.trim()}:${config.password}'),
+    );
+    return 'Basic $token';
+  }
+
+  Uri _buildUri(String relPath, {bool trailingSlash = false}) {
+    final cleanRel = relPath
+        .split('/')
+        .where((s) => s.isNotEmpty)
+        .map(Uri.encodeComponent)
+        .join('/');
+    final root = config.normalizedRoot;
+    final prefix = root.isEmpty ? '' : '/${Uri.encodeComponent(root)}';
+    final pathPart = cleanRel.isEmpty ? prefix : '$prefix/$cleanRel';
+    final full = '${config.normalizedBaseUrl}$pathPart${trailingSlash ? '/' : ''}';
+    return Uri.parse(full);
+  }
+
+  HttpClient _createHttpClient() {
+    return HttpClient()..connectionTimeout = _timeout;
+  }
+
+  Future<({bool ok, int? statusCode, String? message})> testConnection() async {
+    final client = _createHttpClient();
+    try {
+      final uri = Uri.parse('${config.normalizedBaseUrl}/');
+      final req = await client.openUrl('PROPFIND', uri).timeout(_timeout);
+      req.headers.set(HttpHeaders.authorizationHeader, _authHeader);
+      req.headers.set('Depth', '0');
+      final resp = await req.close().timeout(_timeout);
+      await resp.drain<void>();
+      if (resp.statusCode >= 200 && resp.statusCode < 300) {
+        return (ok: true, statusCode: resp.statusCode, message: null);
+      }
+      if (resp.statusCode == 401 || resp.statusCode == 403) {
+        return (
+          ok: false,
+          statusCode: resp.statusCode,
+          message:
+              'Ошибка авторизации (${resp.statusCode}). Проверьте логин или App Password Koofr.',
+        );
+      }
+      return (
+        ok: false,
+        statusCode: resp.statusCode,
+        message: 'Сервер вернул код ${resp.statusCode}',
+      );
+    } catch (e) {
+      return (
+        ok: false,
+        statusCode: null,
+        message: 'Нет соединения с WebDAV: $e',
+      );
+    } finally {
+      client.close();
+    }
+  }
+
+  /// Creates the remote root and any subdirectories in [relPath].
+  Future<void> ensureDirectory(String relPath) async {
+    final segments = <String>[
+      if (config.normalizedRoot.isNotEmpty) config.normalizedRoot,
+      ...relPath.split('/').where((s) => s.isNotEmpty),
+    ];
+    if (segments.isEmpty) return;
+
+    final client = _createHttpClient();
+    try {
+      var currentUrl = config.normalizedBaseUrl;
+      for (final seg in segments) {
+        currentUrl = '$currentUrl/${Uri.encodeComponent(seg)}';
+        final req =
+            await client.openUrl('MKCOL', Uri.parse('$currentUrl/')).timeout(_timeout);
+        req.headers.set(HttpHeaders.authorizationHeader, _authHeader);
+        final resp = await req.close().timeout(_timeout);
+        await resp.drain<void>();
+        if (resp.statusCode == 401 || resp.statusCode == 403) {
+          throw WebDavException(
+            'WebDAV авторизация отклонена',
+            statusCode: resp.statusCode,
+          );
+        }
+        // 200, 201, 204 = created; 301/405/409 = already exists
+        if (resp.statusCode >= 500) {
+          throw WebDavException(
+            'Ошибка MKCOL (${resp.statusCode})',
+            statusCode: resp.statusCode,
+          );
+        }
+      }
+    } finally {
+      client.close();
+    }
+  }
+
+  /// Lists direct children of [relPath] (`PROPFIND Depth: 1`).
+  /// Returns empty list if the directory does not exist (404).
+  Future<List<WebDavEntry>> listDirectory(String relPath) async {
+    final client = _createHttpClient();
+    try {
+      final targetUri = _buildUri(relPath, trailingSlash: true);
+      final req = await client.openUrl('PROPFIND', targetUri).timeout(_timeout);
+      req.headers.set(HttpHeaders.authorizationHeader, _authHeader);
+      req.headers.set('Depth', '1');
+      req.headers.set(
+        HttpHeaders.contentTypeHeader,
+        'application/xml; charset=utf-8',
+      );
+      req.write(
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<d:propfind xmlns:d="DAV:">'
+        '<d:prop><d:resourcetype/><d:getcontentlength/></d:prop>'
+        '</d:propfind>',
+      );
+      final resp = await req.close().timeout(_timeout);
+      final body = await utf8.decodeStream(resp).timeout(_timeout);
+
+      if (resp.statusCode == 404) {
+        return const <WebDavEntry>[];
+      }
+      if (resp.statusCode == 401 || resp.statusCode == 403) {
+        throw WebDavException(
+          'WebDAV авторизация отклонена',
+          statusCode: resp.statusCode,
+        );
+      }
+      if (resp.statusCode < 200 || resp.statusCode >= 300) {
+        throw WebDavException(
+          'Ошибка чтения каталога (${resp.statusCode})',
+          statusCode: resp.statusCode,
+        );
+      }
+
+      return _parsePropfindResponses(
+        body: body,
+        requestedRelPath: relPath,
+        targetPathPrefix: _trimTrailingSlash(targetUri.path),
+      );
+    } finally {
+      client.close();
+    }
+  }
+
+  Future<List<int>?> downloadFile(String relPath) async {
+    final client = _createHttpClient();
+    try {
+      final req = await client.getUrl(_buildUri(relPath)).timeout(_timeout);
+      req.headers.set(HttpHeaders.authorizationHeader, _authHeader);
+      final resp = await req.close().timeout(_timeout);
+      if (resp.statusCode == 404) {
+        await resp.drain<void>();
+        return null;
+      }
+      if (resp.statusCode == 401 || resp.statusCode == 403) {
+        await resp.drain<void>();
+        throw WebDavException(
+          'WebDAV авторизация отклонена',
+          statusCode: resp.statusCode,
+        );
+      }
+      if (resp.statusCode < 200 || resp.statusCode >= 300) {
+        await resp.drain<void>();
+        throw WebDavException(
+          'Ошибка скачивания файла (${resp.statusCode})',
+          statusCode: resp.statusCode,
+        );
+      }
+      final builder = BytesBuilder(copy: false);
+      await for (final chunk in resp.timeout(_timeout)) {
+        builder.add(chunk);
+      }
+      return builder.takeBytes();
+    } finally {
+      client.close();
+    }
+  }
+
+  Future<void> uploadBytes(
+    String relPath,
+    List<int> bytes, {
+    String contentType = 'application/octet-stream',
+  }) async {
+    final client = _createHttpClient();
+    try {
+      final req = await client.openUrl('PUT', _buildUri(relPath)).timeout(_timeout);
+      req.headers.set(HttpHeaders.authorizationHeader, _authHeader);
+      req.headers.set(HttpHeaders.contentTypeHeader, contentType);
+      req.headers.contentLength = bytes.length;
+      req.add(bytes);
+      final resp = await req.close().timeout(_timeout);
+      await resp.drain<void>();
+      if (resp.statusCode == 401 || resp.statusCode == 403) {
+        throw WebDavException(
+          'WebDAV авторизация отклонена',
+          statusCode: resp.statusCode,
+        );
+      }
+      if (resp.statusCode < 200 || resp.statusCode >= 300) {
+        throw WebDavException(
+          'Ошибка загрузки файла (${resp.statusCode})',
+          statusCode: resp.statusCode,
+        );
+      }
+    } finally {
+      client.close();
+    }
+  }
+
+  static List<WebDavEntry> _parsePropfindResponses({
+    required String body,
+    required String requestedRelPath,
+    required String targetPathPrefix,
+  }) {
+    final responseRe = RegExp(
+      r'<(?:\w+:)?response\b[^>]*>([\s\S]*?)</(?:\w+:)?response>',
+      caseSensitive: false,
+    );
+    final hrefRe = RegExp(
+      r'<(?:\w+:)?href\b[^>]*>([^<]+)</(?:\w+:)?href>',
+      caseSensitive: false,
+    );
+    final collectionRe = RegExp(
+      r'<(?:\w+:)?collection\b',
+      caseSensitive: false,
+    );
+    final lengthRe = RegExp(
+      r'<(?:\w+:)?getcontentlength\b[^>]*>(\d+)</(?:\w+:)?getcontentlength>',
+      caseSensitive: false,
+    );
+
+    final cleanRequestedRel = requestedRelPath
+        .split('/')
+        .where((s) => s.isNotEmpty)
+        .join('/');
+    final decodedTargetPrefix = Uri.decodeFull(targetPathPrefix);
+    final entries = <WebDavEntry>[];
+
+    for (final match in responseRe.allMatches(body)) {
+      final block = match.group(1) ?? '';
+      final hrefRaw = hrefRe.firstMatch(block)?.group(1)?.trim();
+      if (hrefRaw == null || hrefRaw.isEmpty) continue;
+
+      final parsedHref = Uri.tryParse(hrefRaw);
+      final hrefPath = _trimTrailingSlash(
+        Uri.decodeFull(parsedHref?.path ?? hrefRaw),
+      );
+      if (hrefPath == decodedTargetPrefix) {
+        // Skip the directory itself.
+        continue;
+      }
+
+      final segments = hrefPath.split('/').where((s) => s.isNotEmpty).toList();
+      if (segments.isEmpty) continue;
+      final name = segments.last;
+      if (name.isEmpty) continue;
+
+      final isCollection = collectionRe.hasMatch(block);
+      final lengthStr = lengthRe.firstMatch(block)?.group(1);
+      final contentLength = lengthStr != null ? int.tryParse(lengthStr) : null;
+      final entryRelPath =
+          cleanRequestedRel.isEmpty ? name : '$cleanRequestedRel/$name';
+
+      entries.add(
+        WebDavEntry(
+          name: name,
+          relativePath: entryRelPath,
+          isCollection: isCollection,
+          contentLength: contentLength,
+        ),
+      );
+    }
+    return entries;
+  }
+
+  static String _trimTrailingSlash(String path) {
+    var out = path;
+    while (out.length > 1 && out.endsWith('/')) {
+      out = out.substring(0, out.length - 1);
+    }
+    return out;
+  }
+}

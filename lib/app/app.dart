@@ -1,0 +1,228 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:ui' show PointerDeviceKind;
+
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:home_widget/home_widget.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../data/db/database_provider.dart';
+import '../data/sync/sync_providers.dart';
+import '../features/habits/presentation/habits_providers.dart';
+import '../platform/android/android_widget_service.dart';
+import '../platform/android/health_connect_service.dart';
+import '../platform/notifications/notification_service.dart';
+import '../platform/platform_info.dart';
+import '../platform/updates/update_providers.dart';
+import '../platform/windows/windows_desktop_service.dart';
+import 'router.dart';
+import 'shell/app_shell.dart';
+import 'state/ui_prefs_provider.dart';
+import 'theme/app_theme.dart';
+import 'theme/theme_provider.dart';
+
+/// Root widget configured with adaptive Dark/Light theme, GoRouter,
+/// WebDAV sync lifecycle triggers, Windows desktop integration, and notifications.
+class PersonalOsApp extends ConsumerStatefulWidget {
+  const PersonalOsApp({super.key});
+
+  @override
+  ConsumerState<PersonalOsApp> createState() => _PersonalOsAppState();
+}
+
+class _PersonalOsAppState extends ConsumerState<PersonalOsApp>
+    with WidgetsBindingObserver {
+  StreamSubscription<Uri?>? _widgetClickSub;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    Future.microtask(_initServices);
+  }
+
+  Future<void> _initServices() async {
+    if (!mounted) return;
+    final sync = ref.read(syncCoordinatorProvider);
+    try {
+      await sync.initialize();
+    } catch (_) {}
+    if (!mounted) return;
+
+    final isTest = Platform.environment.containsKey('FLUTTER_TEST') ||
+        WidgetsBinding.instance.runtimeType.toString().contains('Test');
+    if (isTest) return;
+
+    try {
+      final prefs = ref.read(uiPrefsProvider);
+      if (prefs.webDavEnabled && prefs.webDavConfig.isValid) {
+        unawaited(sync.configureWebDav(prefs.webDavConfig));
+      }
+      if (prefs.autoUpdateEnabled) {
+        Future<void>.delayed(const Duration(seconds: 3), () {
+          if (!mounted) return;
+          unawaited(
+            ref
+                .read(updateControllerProvider.notifier)
+                .checkForUpdates(silent: true),
+          );
+        });
+      }
+    } catch (_) {}
+
+    unawaited(
+      ref
+          .read(habitRepositoryProvider)
+          .archiveExpiredMedications()
+          .catchError((_) => 0),
+    );
+
+    if (PlatformInfo.isWindows) {
+      try {
+        final db = ref.read(databaseProvider);
+        final settings = await (db.select(db.appSettings)
+              ..where((s) => s.id.equals('singleton')))
+            .getSingleOrNull();
+        final win = WindowsDesktopService.instance;
+        win.onQuickCaptureTriggered = () {
+          ref.read(appShellActionsProvider).openQuickCapture?.call();
+        };
+        win.onSyncRequested = () => sync.syncNow();
+        await win.initialize(
+          initialMinimizeToTray: settings?.minimizeToTray ?? true,
+          initialHotkeyId: settings?.globalHotkey ?? 'ctrl+alt+space',
+        );
+      } catch (_) {}
+    }
+
+    if (PlatformInfo.isAndroid) {
+      try {
+        final initialUri = await HomeWidget.initiallyLaunchedFromHomeWidget();
+        _handleWidgetLaunchUri(initialUri);
+        _widgetClickSub =
+            HomeWidget.widgetClicked.listen(_handleWidgetLaunchUri);
+      } catch (_) {}
+      unawaited(
+        NotificationService.instance
+            .requestPermissionIfNeeded()
+            .then((_) {
+              if (!mounted) return;
+              NotificationService.instance
+                  .scheduleReschedule(ref.read(databaseProvider));
+            })
+            .catchError((_) {}),
+      );
+      unawaited(
+        ref
+            .read(healthConnectServiceProvider)
+            .autoSyncIfNeeded()
+            .catchError((_) => const HealthConnectSyncResult(synced: false)),
+      );
+    }
+  }
+
+  void _handleWidgetLaunchUri(Uri? uri) {
+    if (!mounted || uri == null) return;
+    if (uri.host == 'quick_add') {
+      void tryOpen() {
+        if (!mounted) return;
+        final open = ref.read(appShellActionsProvider).openQuickCapture;
+        if (open != null) {
+          open();
+        } else {
+          Future<void>.delayed(const Duration(milliseconds: 250), () {
+            if (!mounted) return;
+            ref.read(appShellActionsProvider).openQuickCapture?.call();
+          });
+        }
+      }
+
+      WidgetsBinding.instance.addPostFrameCallback((_) => tryOpen());
+    } else if (uri.host == 'open_habits' || uri.host == 'open_tasks') {
+      final targetBranch = uri.host == 'open_habits' ? 2 : 1;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        ref.read(appShellActionsProvider).selectBranch?.call(targetBranch);
+      });
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      try {
+        ref.read(syncCoordinatorProvider).handleAppResumed();
+        unawaited(
+          ref
+              .read(habitRepositoryProvider)
+              .archiveExpiredMedications()
+              .catchError((_) => 0),
+        );
+      } catch (_) {}
+      if (PlatformInfo.isAndroid &&
+          !Platform.environment.containsKey('FLUTTER_TEST')) {
+        unawaited(
+          ref
+              .read(healthConnectServiceProvider)
+              .autoSyncIfNeeded()
+              .catchError((_) => const HealthConnectSyncResult(synced: false)),
+        );
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _widgetClickSub?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    ref.watch(syncedAccentBridgeProvider);
+    ref.watch(notificationCoordinatorProvider);
+    ref.watch(androidWidgetSyncProvider);
+    final accent = ref.watch(accentPresetProvider);
+    final isLight = ref.watch(uiPrefsProvider.select((s) => s.isLightTheme));
+    final brightness = isLight ? Brightness.light : Brightness.dark;
+    final router = ref.watch(appRouterProvider);
+
+    final overlayStyle = SystemUiOverlayStyle(
+      statusBarColor: const Color(0x00000000),
+      statusBarIconBrightness: isLight ? Brightness.dark : Brightness.light,
+      statusBarBrightness: brightness,
+      systemNavigationBarColor:
+          isLight ? const Color(0xFFF6F7FA) : const Color(0xFF111114),
+      systemNavigationBarIconBrightness:
+          isLight ? Brightness.dark : Brightness.light,
+      systemNavigationBarDividerColor:
+          isLight ? const Color(0xFFE2E5EE) : const Color(0xFF24242B),
+    );
+
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: overlayStyle,
+      child: MaterialApp.router(
+        title: 'Organizer',
+        debugShowCheckedModeBanner: false,
+        scrollBehavior: const _AppScrollBehavior(),
+        theme: buildAppTheme(accent: accent, brightness: brightness),
+        routerConfig: router,
+      ),
+    );
+  }
+}
+
+class _AppScrollBehavior extends MaterialScrollBehavior {
+  const _AppScrollBehavior();
+
+  @override
+  Set<PointerDeviceKind> get dragDevices => const <PointerDeviceKind>{
+    PointerDeviceKind.touch,
+    PointerDeviceKind.mouse,
+    PointerDeviceKind.trackpad,
+    PointerDeviceKind.stylus,
+    PointerDeviceKind.unknown,
+  };
+}

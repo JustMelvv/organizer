@@ -1,0 +1,1258 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../app/theme/app_colors.dart';
+import '../../app/theme/app_spacing.dart';
+import '../../app/theme/app_typography.dart';
+import '../../core/date/local_date.dart';
+import '../../core/widgets/widgets.dart';
+import '../../data/db/app_database.dart';
+import '../../data/sync/sync_providers.dart';
+import '../../platform/platform_info.dart';
+import '../habits/domain/habit_engine.dart';
+import '../habits/domain/habit_models.dart';
+import '../habits/presentation/habits_providers.dart';
+import '../health/presentation/widgets/today_health_strip.dart';
+import '../tasks/domain/task_models.dart';
+import '../tasks/presentation/tasks_providers.dart';
+import '../tasks/presentation/widgets/project_area_dialogs.dart';
+import '../tasks/presentation/widgets/task_detail_panel.dart';
+import '../tasks/presentation/widgets/task_row.dart';
+
+/// Unified daily cockpit screen ("Сегодня", PLAN.md §7.2).
+class TodayScreen extends ConsumerStatefulWidget {
+  const TodayScreen({super.key});
+
+  @override
+  ConsumerState<TodayScreen> createState() => _TodayScreenState();
+}
+
+class _TodayScreenState extends ConsumerState<TodayScreen> {
+  bool _habitsExpanded = true;
+  bool _completedHabitsExpanded = true;
+  bool _overdueExpanded = true;
+  bool _completedTodayExpanded = false;
+  String? _selectedTodayTaskId;
+  Timer? _clockRefreshTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    final isTest = Platform.environment.containsKey('FLUTTER_TEST') ||
+        WidgetsBinding.instance.runtimeType.toString().contains('Test');
+    if (!isTest) {
+      _clockRefreshTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+        if (mounted) setState(() {});
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _clockRefreshTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _tapHabitChip(Habit habit, LocalDate today) async {
+    if (PlatformInfo.isMobile) {
+      HapticFeedback.lightImpact();
+    }
+    final repo = ref.read(habitRepositoryProvider);
+    switch (HabitType.fromValue(habit.habitType)) {
+      case HabitType.binary:
+      case HabitType.medication:
+        await repo.toggleBinaryDay(habit, today);
+      case HabitType.quantitative:
+        await repo.incrementQuantitativeDay(habit, today);
+      case HabitType.anti:
+        await repo.toggleAntiCleanDay(habit, today);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final today = LocalDate.today();
+    final isDesktop =
+        MediaQuery.sizeOf(context).width >= AppSpacing.desktopBreakpoint;
+
+    final settings = ref.watch(appSettingsProvider).asData?.value;
+    final autoUrgentDays = settings?.autoUrgentDays ?? 2;
+    final atRiskHour = settings?.habitAtRiskHour ?? 19;
+
+    final areas = ref.watch(areasProvider).asData?.value ?? const <Area>[];
+    final projects =
+        ref.watch(projectsProvider).asData?.value ?? const <Project>[];
+    final tags = ref.watch(tagsProvider).asData?.value ?? const <Tag>[];
+    final allTasks =
+        ref.watch(allTasksProvider).asData?.value ?? const <Task>[];
+    final allSubtasks =
+        ref.watch(allSubtasksProvider).asData?.value ?? const <Subtask>[];
+    final allTaskTags =
+        ref.watch(allTaskTagsProvider).asData?.value ?? const <TaskTag>[];
+
+    final habits = (ref.watch(habitsProvider).asData?.value ?? const <Habit>[])
+        .where((h) => !HabitEngine.isMedicationExpired(h, today))
+        .toList();
+    final logsByHabit = ref.watch(habitLogsMapProvider);
+
+    final areaById = <String, Area>{for (final a in areas) a.id: a};
+    final projectById = <String, Project>{for (final p in projects) p.id: p};
+    final tagById = <String, Tag>{for (final t in tags) t.id: t};
+    final subtasksByTask = <String, List<Subtask>>{};
+    for (final s in allSubtasks) {
+      subtasksByTask.putIfAbsent(s.taskId, () => <Subtask>[]).add(s);
+    }
+    final tagsByTask = <String, List<Tag>>{};
+    for (final tt in allTaskTags) {
+      final tag = tagById[tt.tagId];
+      if (tag != null) {
+        tagsByTask.putIfAbsent(tt.taskId, () => <Tag>[]).add(tag);
+      }
+    }
+
+    // Evaluate habits due today, separating daily/scheduled habits from weekly goals.
+    final dailyHabitItems =
+        <({Habit habit, HabitEvaluation eval, Map<LocalDate, HabitLog> logs})>[];
+    final weeklyHabitItems =
+        <({Habit habit, HabitEvaluation eval, Map<LocalDate, HabitLog> logs})>[];
+
+    bool isWeeklyHabit(Habit h, HabitEvaluation eval) {
+      return HabitScheduleType.fromValue(h.scheduleType) ==
+              HabitScheduleType.timesPerWeek ||
+          eval.weeklyTarget != null;
+    }
+
+    int riskRank(HabitRiskState s) => switch (s) {
+          HabitRiskState.atRisk => 0,
+          HabitRiskState.weekFailed => 1,
+          HabitRiskState.onTrack => 2,
+          HabitRiskState.completedToday => 3,
+        };
+
+    int compareByImportance(
+      ({Habit habit, HabitEvaluation eval, Map<LocalDate, HabitLog> logs}) a,
+      ({Habit habit, HabitEvaluation eval, Map<LocalDate, HabitLog> logs}) b,
+    ) {
+      if (a.eval.isCompletedToday != b.eval.isCompletedToday) {
+        return a.eval.isCompletedToday ? 1 : -1;
+      }
+      final riskCmp =
+          riskRank(a.eval.riskState).compareTo(riskRank(b.eval.riskState));
+      if (riskCmp != 0) return riskCmp;
+      final freqCmp = HabitEngine.compareByFrequency(a.habit, b.habit);
+      if (freqCmp != 0) return freqCmp;
+      final streakCmp = b.eval.currentStreak.compareTo(a.eval.currentStreak);
+      if (streakCmp != 0) return streakCmp;
+      final todCmp = HabitTimeOfDay.fromValue(a.habit.timeOfDay)
+          .index
+          .compareTo(HabitTimeOfDay.fromValue(b.habit.timeOfDay).index);
+      if (todCmp != 0) return todCmp;
+      return a.habit.name.compareTo(b.habit.name);
+    }
+
+    for (final h in habits) {
+      final logs = logsByHabit[h.id] ?? const <LocalDate, HabitLog>{};
+      final eval = HabitEngine.evaluate(
+        habit: h,
+        logsByDate: logs,
+        today: today,
+        defaultAtRiskHour: atRiskHour,
+      );
+      if (isWeeklyHabit(h, eval)) {
+        // Hide weekly habits on Today once completed today or weekly target met.
+        final targetMet = eval.weeklyTarget != null &&
+            !eval.isAntiWeeklyLimit &&
+            eval.doneThisWeek >= eval.weeklyTarget!;
+        if (!eval.isCompletedToday && !targetMet) {
+          weeklyHabitItems.add((habit: h, eval: eval, logs: logs));
+        }
+      } else if (eval.isDueToday || eval.isCompletedToday) {
+        dailyHabitItems.add((habit: h, eval: eval, logs: logs));
+      }
+    }
+
+    dailyHabitItems.sort(compareByImportance);
+    weeklyHabitItems.sort(compareByImportance);
+
+    final habitsDone =
+        dailyHabitItems.where((i) => i.eval.isCompletedToday).length;
+
+    // Tasks for Today & Overdue
+    final overdueTasks = allTasks
+        .where((t) => TaskViewPredicates.isOverdue(t, today))
+        .toList();
+    final dueTodayTasks = allTasks
+        .where((t) => TaskViewPredicates.isDueToday(t, today))
+        .toList();
+    final completedTodayTaskList = allTasks.where((t) {
+      if (t.deletedAt != null || t.completedAt == null) return false;
+      if (!TaskStatus.fromValue(t.status).isClosed) return false;
+      final completedDate = LocalDate.fromDateTime(
+        DateTime.fromMillisecondsSinceEpoch(t.completedAt!),
+      );
+      return completedDate == today;
+    }).toList()
+      ..sort(
+        (a, b) => (b.completedAt ?? 0).compareTo(a.completedAt ?? 0),
+      );
+    final completedTodayTasks = completedTodayTaskList.length;
+    final totalTodayTasks = dueTodayTasks.length + completedTodayTasks;
+
+    final timedTodayTasks = <Task>[];
+    final focusTodayTasks = <Task>[];
+    final regularTodayTasks = <Task>[];
+    for (final t in dueTodayTasks) {
+      final hasTime = t.scheduledTime != null && t.scheduledTime!.isNotEmpty;
+      if (t.isEvent || hasTime) {
+        timedTodayTasks.add(t);
+      } else if (t.isImportant ||
+          TaskUrgencyHelper.isEffectiveUrgent(
+            t,
+            today,
+            thresholdDays: autoUrgentDays,
+          )) {
+        focusTodayTasks.add(t);
+      } else {
+        regularTodayTasks.add(t);
+      }
+    }
+    timedTodayTasks.sort((a, b) {
+      final ta = a.scheduledTime ?? '99:99';
+      final tb = b.scheduledTime ?? '99:99';
+      final tCmp = ta.compareTo(tb);
+      if (tCmp != 0) return tCmp;
+      return a.sortOrder.compareTo(b.sortOrder);
+    });
+    focusTodayTasks.sort((a, b) {
+      final aBoth = a.isImportant &&
+          TaskUrgencyHelper.isEffectiveUrgent(
+            a,
+            today,
+            thresholdDays: autoUrgentDays,
+          );
+      final bBoth = b.isImportant &&
+          TaskUrgencyHelper.isEffectiveUrgent(
+            b,
+            today,
+            thresholdDays: autoUrgentDays,
+          );
+      if (aBoth != bBoth) return aBoth ? -1 : 1;
+      final da = a.deadline ?? '9999-12-31';
+      final db = b.deadline ?? '9999-12-31';
+      final dCmp = da.compareTo(db);
+      if (dCmp != 0) return dCmp;
+      return a.sortOrder.compareTo(b.sortOrder);
+    });
+    regularTodayTasks.sort((a, b) {
+      final aInProg = TaskStatus.fromValue(a.status) == TaskStatus.inProgress;
+      final bInProg = TaskStatus.fromValue(b.status) == TaskStatus.inProgress;
+      if (aInProg != bInProg) return aInProg ? -1 : 1;
+      return a.sortOrder.compareTo(b.sortOrder);
+    });
+
+    final taskRepo = ref.read(taskRepositoryProvider);
+
+    Widget buildTaskTile(Task t) {
+      final subs = subtasksByTask[t.id] ?? const <Subtask>[];
+      return TaskRow(
+        task: t,
+        project: t.projectId != null ? projectById[t.projectId] : null,
+        area: t.areaId != null ? areaById[t.areaId] : null,
+        tags: tagsByTask[t.id] ?? const <Tag>[],
+        subtaskDone: subs.where((s) => s.isDone).length,
+        subtaskTotal: subs.length,
+        autoUrgentDays: autoUrgentDays,
+        today: today,
+        selected: isDesktop && _selectedTodayTaskId == t.id,
+        onToggleComplete: () => taskRepo.toggleTaskCompletion(t, today: today),
+        onTap: () {
+          if (isDesktop) {
+            setState(() => _selectedTodayTaskId = t.id);
+          } else {
+            showTaskDetailBottomSheet(context, taskId: t.id);
+          }
+        },
+        onDelete: () async {
+          final confirmed = await showConfirmDeleteDialog(
+            context,
+            title: t.isEvent
+                ? 'Удалить событие «${t.title}»?'
+                : 'Удалить задачу «${t.title}»?',
+            message: 'Это действие нельзя отменить.',
+          );
+          if (!confirmed || !mounted) return;
+          if (_selectedTodayTaskId == t.id) {
+            setState(() => _selectedTodayTaskId = null);
+          }
+          await taskRepo.deleteTask(t.id);
+        },
+      );
+    }
+
+    IconData timeOfDayIcon(HabitTimeOfDay tod) => switch (tod) {
+          HabitTimeOfDay.morning => Icons.wb_sunny_outlined,
+          HabitTimeOfDay.afternoon => Icons.light_mode_outlined,
+          HabitTimeOfDay.evening => Icons.nights_stay_outlined,
+          HabitTimeOfDay.anytime => Icons.all_inclusive_rounded,
+        };
+
+    Widget buildHabitsSections({required bool compactPanel}) {
+      final totalDaily = dailyHabitItems.length;
+      final progress = totalDaily == 0 ? 0.0 : habitsDone / totalDaily;
+      final activeDaily =
+          dailyHabitItems.where((i) => !i.eval.isCompletedToday).toList();
+      final doneDaily =
+          dailyHabitItems.where((i) => i.eval.isCompletedToday).toList();
+
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          _CollapsibleSectionHeader(
+            title: 'Привычки на сегодня',
+            countLabel: '$habitsDone/$totalDaily',
+            accentColor: totalDaily > 0 && habitsDone == totalDaily
+                ? c.semanticSuccess
+                : null,
+            expanded: _habitsExpanded,
+            onToggle: () => setState(() => _habitsExpanded = !_habitsExpanded),
+          ),
+          if (_habitsExpanded) ...<Widget>[
+            if (totalDaily > 0) ...<Widget>[
+              const SizedBox(height: 8),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(3),
+                child: SizedBox(
+                  height: 4,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: <Widget>[
+                      ColoredBox(color: c.bgSurface3),
+                      FractionallySizedBox(
+                        alignment: Alignment.centerLeft,
+                        widthFactor: progress.clamp(0.0, 1.0),
+                        child: ColoredBox(
+                          color: habitsDone == totalDaily
+                              ? c.semanticSuccess
+                              : c.accentPrimary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+            const SizedBox(height: 10),
+            if (dailyHabitItems.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Text(
+                  'На сегодня регулярных привычек нет.',
+                  style: AppTypography.meta(c),
+                ),
+              )
+            else ...<Widget>[
+              for (final tod in HabitTimeOfDay.values)
+                Builder(
+                  builder: (_) {
+                    final group = activeDaily
+                        .where(
+                          (i) =>
+                              HabitTimeOfDay.fromValue(i.habit.timeOfDay) ==
+                              tod,
+                        )
+                        .toList();
+                    if (group.isEmpty) return const SizedBox.shrink();
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: <Widget>[
+                          _TodaySubgroupLabel(
+                            title: tod.label,
+                            count: group.length,
+                            icon: timeOfDayIcon(tod),
+                          ),
+                          for (var idx = 0; idx < group.length; idx++) ...<Widget>[
+                            if (idx > 0) const SizedBox(height: 6),
+                            _TodayHabitTile(
+                              habit: group[idx].habit,
+                              eval: group[idx].eval,
+                              todayLog: group[idx].logs[today],
+                              today: today,
+                              area: group[idx].habit.areaId != null
+                                  ? areaById[group[idx].habit.areaId]
+                                  : null,
+                              compactPanel: compactPanel,
+                              onTap: () =>
+                                  _tapHabitChip(group[idx].habit, today),
+                            ),
+                          ],
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              if (doneDaily.isNotEmpty) ...<Widget>[
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => setState(
+                    () => _completedHabitsExpanded = !_completedHabitsExpanded,
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(2, 2, 2, 6),
+                    child: Row(
+                      children: <Widget>[
+                        Icon(
+                          _completedHabitsExpanded
+                              ? Icons.keyboard_arrow_down_rounded
+                              : Icons.keyboard_arrow_right_rounded,
+                          size: 15,
+                          color: c.semanticSuccess,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          'ВЫПОЛНЕНО',
+                          style: AppTypography.meta(c).copyWith(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w600,
+                            letterSpacing: 0.5,
+                            color: c.semanticSuccess,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          '${doneDaily.length}',
+                          style: AppTypography.meta(c).copyWith(
+                            fontSize: 10.5,
+                            color: c.textMuted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                if (_completedHabitsExpanded)
+                  Opacity(
+                    opacity: 0.78,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: <Widget>[
+                        for (var idx = 0;
+                            idx < doneDaily.length;
+                            idx++) ...<Widget>[
+                          if (idx > 0) const SizedBox(height: 6),
+                          _TodayHabitTile(
+                            habit: doneDaily[idx].habit,
+                            eval: doneDaily[idx].eval,
+                            todayLog: doneDaily[idx].logs[today],
+                            today: today,
+                            area: doneDaily[idx].habit.areaId != null
+                                ? areaById[doneDaily[idx].habit.areaId]
+                                : null,
+                            compactPanel: compactPanel,
+                            onTap: () =>
+                                _tapHabitChip(doneDaily[idx].habit, today),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+              ],
+            ],
+          ],
+          if (weeklyHabitItems.isNotEmpty) ...<Widget>[
+            SizedBox(height: compactPanel ? 12 : 16),
+            Divider(color: c.borderSubtle, height: 1),
+            const SizedBox(height: 12),
+            Row(
+              children: <Widget>[
+                Text(
+                  'Недельные цели',
+                  style: AppTypography.meta(c).copyWith(
+                    color: c.textSecondary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  '${weeklyHabitItems.length}',
+                  style: AppTypography.meta(c),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                for (var idx = 0;
+                    idx < weeklyHabitItems.length;
+                    idx++) ...<Widget>[
+                  if (idx > 0) const SizedBox(height: 6),
+                  _TodayHabitTile(
+                    habit: weeklyHabitItems[idx].habit,
+                    eval: weeklyHabitItems[idx].eval,
+                    todayLog: weeklyHabitItems[idx].logs[today],
+                    today: today,
+                    area: weeklyHabitItems[idx].habit.areaId != null
+                        ? areaById[weeklyHabitItems[idx].habit.areaId]
+                        : null,
+                    compactPanel: compactPanel,
+                    onTap: () =>
+                        _tapHabitChip(weeklyHabitItems[idx].habit, today),
+                  ),
+                ],
+              ],
+            ),
+          ],
+        ],
+      );
+    }
+
+    Widget buildTasksSections() {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          if (overdueTasks.isNotEmpty) ...<Widget>[
+            _CollapsibleSectionHeader(
+              title: 'Просрочено',
+              countLabel: '${overdueTasks.length}',
+              accentColor: c.semanticDanger,
+              expanded: _overdueExpanded,
+              onToggle: () =>
+                  setState(() => _overdueExpanded = !_overdueExpanded),
+              trailing: AppButton(
+                label: 'Перенести всё на сегодня',
+                size: AppButtonSize.sm,
+                onPressed: () =>
+                    taskRepo.rescheduleOverdueToToday(overdueTasks, today),
+              ),
+            ),
+            if (_overdueExpanded) ...<Widget>[
+              const SizedBox(height: 6),
+              for (final t in overdueTasks) buildTaskTile(t),
+            ],
+            const SizedBox(height: 18),
+          ],
+          _CollapsibleSectionHeader(
+            title: 'Задачи на сегодня',
+            countLabel: '${dueTodayTasks.length}',
+            expanded: true,
+            onToggle: null,
+          ),
+          const SizedBox(height: 8),
+          if (dueTodayTasks.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 14),
+              child: Text(
+                overdueTasks.isEmpty &&
+                        dailyHabitItems.isEmpty &&
+                        weeklyHabitItems.isEmpty
+                    ? 'На сегодня задач и привычек нет. Добавьте задачу ниже.'
+                    : 'На сегодня активных задач больше нет.',
+                style: AppTypography.meta(c),
+              ),
+            )
+          else ...<Widget>[
+            if (timedTodayTasks.isNotEmpty) ...<Widget>[
+              _TodaySubgroupLabel(
+                title: 'События и по времени',
+                count: timedTodayTasks.length,
+                icon: Icons.schedule_rounded,
+                accentColor: c.accentPrimary,
+              ),
+              for (final t in timedTodayTasks) buildTaskTile(t),
+              if (focusTodayTasks.isNotEmpty || regularTodayTasks.isNotEmpty)
+                const SizedBox(height: 10),
+            ],
+            if (focusTodayTasks.isNotEmpty) ...<Widget>[
+              _TodaySubgroupLabel(
+                title: 'В фокусе',
+                count: focusTodayTasks.length,
+                icon: Icons.flag_rounded,
+                accentColor: c.semanticImportant,
+              ),
+              for (final t in focusTodayTasks) buildTaskTile(t),
+              if (regularTodayTasks.isNotEmpty) const SizedBox(height: 10),
+            ],
+            if (regularTodayTasks.isNotEmpty) ...<Widget>[
+              if (timedTodayTasks.isNotEmpty || focusTodayTasks.isNotEmpty)
+                _TodaySubgroupLabel(
+                  title: 'План на сегодня',
+                  count: regularTodayTasks.length,
+                  icon: Icons.checklist_rounded,
+                ),
+              for (final t in regularTodayTasks) buildTaskTile(t),
+            ],
+          ],
+          if (completedTodayTaskList.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 14),
+            _CollapsibleSectionHeader(
+              title: 'Выполнено сегодня',
+              countLabel: '${completedTodayTaskList.length}',
+              expanded: _completedTodayExpanded,
+              onToggle: () => setState(
+                () => _completedTodayExpanded = !_completedTodayExpanded,
+              ),
+            ),
+            if (_completedTodayExpanded) ...<Widget>[
+              const SizedBox(height: 6),
+              for (final t in completedTodayTaskList) buildTaskTile(t),
+            ],
+          ],
+        ],
+      );
+    }
+
+    final mainColumn = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        ScreenHeader(
+          title: today.formatFullRussian(),
+          subtitle:
+              'Привычки $habitsDone/${dailyHabitItems.length} · Задачи $completedTodayTasks/$totalTodayTasks',
+        ),
+        Expanded(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              if (constraints.maxWidth >= 760) {
+                return Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppSpacing.pagePaddingDesktop,
+                    AppSpacing.lg,
+                    AppSpacing.pagePaddingDesktop,
+                    AppSpacing.lg,
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      Expanded(
+                        flex: 11,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: c.bgSurface1,
+                            borderRadius: BorderRadius.circular(
+                              AppSpacing.radiusCard,
+                            ),
+                            border: Border.all(
+                              color: c.borderSubtle,
+                              width: 1,
+                            ),
+                          ),
+                          child: ListView(
+                            padding: const EdgeInsets.all(16),
+                            children: <Widget>[buildTasksSections()],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 16),
+                      Expanded(
+                        flex: 9,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: <Widget>[
+                            const TodayHealthStrip(),
+                            const SizedBox(height: 12),
+                            Expanded(
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  color: c.bgSurface1,
+                                  borderRadius: BorderRadius.circular(
+                                    AppSpacing.radiusCard,
+                                  ),
+                                  border: Border.all(
+                                    color: c.borderSubtle,
+                                    width: 1,
+                                  ),
+                                ),
+                                child: ListView(
+                                  padding: const EdgeInsets.all(16),
+                                  children: <Widget>[
+                                    buildHabitsSections(compactPanel: true),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              }
+              return ListView(
+                padding: EdgeInsets.symmetric(
+                  horizontal: AppSpacing.pagePadding(isDesktop),
+                  vertical: AppSpacing.lg,
+                ),
+                children: <Widget>[
+                  if (dailyHabitItems.isNotEmpty ||
+                      weeklyHabitItems.isNotEmpty) ...<Widget>[
+                    buildHabitsSections(compactPanel: false),
+                    const SizedBox(height: 16),
+                  ],
+                  const TodayHealthStrip(),
+                  const SizedBox(height: 16),
+                  buildTasksSections(),
+                ],
+              );
+            },
+          ),
+        ),
+        Container(
+          decoration: BoxDecoration(
+            color: c.bgCanvas,
+            border: Border(
+              top: BorderSide(color: c.borderSubtle, width: 1),
+            ),
+          ),
+          padding: EdgeInsets.fromLTRB(
+            AppSpacing.pagePadding(isDesktop),
+            AppSpacing.md,
+            AppSpacing.pagePadding(isDesktop),
+            isDesktop ? AppSpacing.lg : AppSpacing.md,
+          ),
+          child: SafeArea(
+            top: false,
+            child: QuickCaptureInput(
+              hintText:
+                  '+ Быстрая задача (завтра, до пт, !важно, #тег, @проект)',
+              submitLabel: 'Добавить',
+              submitVariant: AppButtonVariant.secondary,
+              defaultScheduledDate: today,
+            ),
+          ),
+        ),
+      ],
+    );
+
+    return ColoredBox(
+      color: c.bgCanvas,
+      child: SafeArea(
+        bottom: false,
+        child: Row(
+          children: <Widget>[
+            Expanded(child: mainColumn),
+            if (isDesktop &&
+                _selectedTodayTaskId != null &&
+                allTasks.any((t) => t.id == _selectedTodayTaskId))
+              SizedBox(
+                width: AppSpacing.detailPanelWidth,
+                child: TaskDetailPanel(
+                  taskId: _selectedTodayTaskId!,
+                  onClose: () => setState(() => _selectedTodayTaskId = null),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _TodaySubgroupLabel extends StatelessWidget {
+  final String title;
+  final int count;
+  final IconData icon;
+  final Color? accentColor;
+
+  const _TodaySubgroupLabel({
+    required this.title,
+    required this.count,
+    required this.icon,
+    this.accentColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final tint = accentColor ?? c.textMuted;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(2, 4, 2, 6),
+      child: Row(
+        children: <Widget>[
+          Icon(icon, size: 13, color: tint),
+          const SizedBox(width: 6),
+          Text(
+            title.toUpperCase(),
+            style: AppTypography.meta(c).copyWith(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 0.5,
+              color: accentColor ?? c.textSecondary,
+            ),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            '$count',
+            style: AppTypography.meta(c).copyWith(
+              fontSize: 10.5,
+              color: c.textMuted,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CollapsibleSectionHeader extends StatelessWidget {
+  final String title;
+  final String countLabel;
+  final bool expanded;
+  final VoidCallback? onToggle;
+  final Widget? trailing;
+  final Color? accentColor;
+
+  const _CollapsibleSectionHeader({
+    required this.title,
+    required this.countLabel,
+    required this.expanded,
+    required this.onToggle,
+    this.trailing,
+    this.accentColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Row(
+      children: <Widget>[
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onToggle,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              if (onToggle != null) ...<Widget>[
+                Icon(
+                  expanded
+                      ? Icons.keyboard_arrow_down_rounded
+                      : Icons.keyboard_arrow_right_rounded,
+                  size: 16,
+                  color: c.textMuted,
+                ),
+                const SizedBox(width: 4),
+              ],
+              Text(
+                title,
+                style: AppTypography.sectionTitle(c).copyWith(
+                  color: accentColor ?? c.textSecondary,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                countLabel,
+                style: AppTypography.meta(c).copyWith(color: c.textMuted),
+              ),
+            ],
+          ),
+        ),
+        const Spacer(),
+        ?trailing,
+      ],
+    );
+  }
+}
+
+class _TodayHabitTile extends StatefulWidget {
+  final Habit habit;
+  final HabitEvaluation eval;
+  final HabitLog? todayLog;
+  final LocalDate today;
+  final Area? area;
+  final bool compactPanel;
+  final VoidCallback onTap;
+
+  const _TodayHabitTile({
+    required this.habit,
+    required this.eval,
+    required this.todayLog,
+    required this.today,
+    required this.area,
+    required this.compactPanel,
+    required this.onTap,
+  });
+
+  @override
+  State<_TodayHabitTile> createState() => _TodayHabitTileState();
+}
+
+class _TodayHabitTileState extends State<_TodayHabitTile> {
+  bool _hovered = false;
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final habit = widget.habit;
+    final eval = widget.eval;
+    final todayLog = widget.todayLog;
+    final today = widget.today;
+    final area = widget.area;
+    final isDone = eval.isCompletedToday;
+    final isAtRisk = eval.riskState == HabitRiskState.atRisk;
+    final isWeekFailed = eval.riskState == HabitRiskState.weekFailed && !isDone;
+    final type = HabitType.fromValue(habit.habitType);
+    final habitColor = c.dotColor(habit.colorToken);
+
+    final Color border = _focused
+        ? c.accentPrimary
+        : (isDone
+            ? habitColor.withValues(alpha: 0.48)
+            : (isWeekFailed
+                ? c.semanticDanger.withValues(alpha: 0.55)
+                : (isAtRisk
+                    ? c.semanticWarning.withValues(alpha: 0.55)
+                    : (_hovered ? c.borderStrong : c.borderSubtle))));
+    final Color bg = isDone
+        ? habitColor.withValues(alpha: 0.08)
+        : (isWeekFailed
+            ? c.semanticDanger.withValues(alpha: 0.07)
+            : (isAtRisk
+                ? c.semanticWarning.withValues(alpha: 0.07)
+                : (_hovered
+                    ? c.bgSurface3
+                    : (widget.compactPanel ? c.bgSurface2 : c.bgSurface1))));
+
+    String fmt(double v) =>
+        v == v.roundToDouble() ? v.toInt().toString() : v.toStringAsFixed(1);
+
+    String? quantLabel;
+    String? quantStep;
+    double? quantFraction;
+    if (type == HabitType.quantitative) {
+      final val = (todayLog != null && todayLog.deletedAt == null)
+          ? todayLog.value
+          : 0.0;
+      final target =
+          (habit.targetValue ?? 1.0) <= 0 ? 1.0 : (habit.targetValue ?? 1.0);
+      final step = habit.stepValue ?? 1.0;
+      final unit =
+          habit.unit != null && habit.unit!.isNotEmpty ? ' ${habit.unit}' : '';
+      quantLabel = '${fmt(val)}/${fmt(target)}$unit';
+      if (!isDone) {
+        quantStep = '+${fmt(step)}';
+      }
+      quantFraction = (val / target).clamp(0.0, 1.0);
+    }
+
+    String? medLabel;
+    if (type == HabitType.medication) {
+      final medInfo = HabitEngine.medicationCourseInfo(habit, today);
+      if (medInfo != null) {
+        if (medInfo.notStarted) {
+          medLabel = 'с ${medInfo.start.formatShortRussian()}';
+        } else if (medInfo.totalDays != null) {
+          medLabel = 'День ${medInfo.dayIndex}/${medInfo.totalDays}';
+        } else {
+          medLabel = 'Бессрочно';
+        }
+      }
+    }
+
+    final reminderLabel =
+        (habit.reminderTime != null && habit.reminderTime!.isNotEmpty)
+            ? habit.reminderTime!
+            : null;
+    final hasMetaRow =
+        area != null || medLabel != null || reminderLabel != null;
+
+    final IconData leadingIcon;
+    final Color leadingColor;
+    if (isDone) {
+      leadingIcon = Icons.check_circle_rounded;
+      leadingColor = habitColor;
+    } else if (type == HabitType.medication) {
+      leadingIcon = Icons.medication_outlined;
+      leadingColor = isWeekFailed
+          ? c.semanticDanger
+          : (isAtRisk ? c.semanticWarning : habitColor);
+    } else if (type == HabitType.anti) {
+      leadingIcon = Icons.block_rounded;
+      leadingColor = isWeekFailed ? c.semanticDanger : c.textSecondary;
+    } else {
+      leadingIcon = Icons.radio_button_unchecked_rounded;
+      leadingColor = isWeekFailed
+          ? c.semanticDanger
+          : (isAtRisk ? c.semanticWarning : habitColor);
+    }
+
+    return Semantics(
+      button: true,
+      checked: isDone,
+      label: habit.name,
+      child: FocusableActionDetector(
+        mouseCursor: SystemMouseCursors.click,
+        onShowHoverHighlight: (v) {
+          if (_hovered != v) setState(() => _hovered = v);
+        },
+        onShowFocusHighlight: (v) {
+          if (_focused != v) setState(() => _focused = v);
+        },
+        shortcuts: const <ShortcutActivator, Intent>{
+          SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
+          SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
+        },
+        actions: <Type, Action<Intent>>{
+          ActivateIntent: CallbackAction<ActivateIntent>(
+            onInvoke: (_) {
+              widget.onTap();
+              return null;
+            },
+          ),
+        },
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: AppSpacing.anim(context),
+            curve: AppSpacing.animCurve,
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.md,
+              vertical: 10,
+            ),
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
+              border: Border.all(
+                color: border,
+                width: _focused ? 1.5 : 1,
+              ),
+            ),
+            child: Row(
+              children: <Widget>[
+                Icon(leadingIcon, size: 17, color: leadingColor),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        habit.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTypography.bodyDesktop(c).copyWith(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w500,
+                          color: isDone ? c.textSecondary : c.textPrimary,
+                          decoration: isDone ? TextDecoration.lineThrough : null,
+                        ),
+                      ),
+                      if (hasMetaRow) ...<Widget>[
+                        const SizedBox(height: 3),
+                        Row(
+                          children: <Widget>[
+                            if (area != null) ...<Widget>[
+                              ColorDot(token: area.colorToken, size: 5),
+                              const SizedBox(width: 4),
+                              Flexible(
+                                child: Text(
+                                  area.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: AppTypography.meta(c).copyWith(
+                                    fontSize: 11,
+                                    color: c.textMuted,
+                                  ),
+                                ),
+                              ),
+                            ],
+                            if (medLabel != null) ...<Widget>[
+                              if (area != null) const SizedBox(width: 8),
+                              Text(
+                                medLabel,
+                                style: AppTypography.meta(c).copyWith(
+                                  fontSize: 11,
+                                  color: habitColor,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ],
+                            if (reminderLabel != null) ...<Widget>[
+                              if (area != null || medLabel != null)
+                                const SizedBox(width: 8),
+                              Icon(
+                                Icons.notifications_none_rounded,
+                                size: 11,
+                                color: c.textMuted,
+                              ),
+                              const SizedBox(width: 2),
+                              Text(
+                                reminderLabel,
+                                style: AppTypography.meta(c).copyWith(
+                                  fontSize: 11,
+                                  color: c.textMuted,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ],
+                      if (quantFraction != null) ...<Widget>[
+                        const SizedBox(height: 5),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(2),
+                          child: SizedBox(
+                            height: 3,
+                            child: Stack(
+                              fit: StackFit.expand,
+                              children: <Widget>[
+                                ColoredBox(color: c.bgSurface3),
+                                FractionallySizedBox(
+                                  alignment: Alignment.centerLeft,
+                                  widthFactor: quantFraction,
+                                  child: ColoredBox(
+                                    color: isDone
+                                        ? c.semanticSuccess
+                                        : habitColor,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                if (quantLabel != null) ...<Widget>[
+                  Text(
+                    quantLabel,
+                    style: AppTypography.tabular(
+                      AppTypography.meta(c).copyWith(
+                        fontSize: 11.5,
+                        color: isDone ? c.semanticSuccess : c.textSecondary,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                  if (quantStep != null) ...<Widget>[
+                    const SizedBox(width: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: habitColor.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Text(
+                        quantStep,
+                        style: AppTypography.tabular(
+                          AppTypography.meta(c).copyWith(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: habitColor,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ] else if (eval.isAntiWeeklyLimit &&
+                    eval.weeklyTarget != null) ...<Widget>[
+                  Text(
+                    'можно ${eval.relapsesThisWeek}/${eval.weeklyTarget}',
+                    style: AppTypography.tabular(
+                      AppTypography.meta(c).copyWith(
+                        fontSize: 11,
+                        color: isWeekFailed
+                            ? c.semanticDanger
+                            : c.textSecondary,
+                      ),
+                    ),
+                  ),
+                ] else if (eval.weeklyTarget != null) ...<Widget>[
+                  if (eval.weeklyTarget! <= 7) ...<Widget>[
+                    for (var i = 0; i < eval.weeklyTarget!; i++) ...[
+                      Container(
+                        width: 6,
+                        height: 6,
+                        margin: const EdgeInsets.only(right: 3),
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: i < eval.doneThisWeek
+                              ? habitColor
+                              : c.bgSurface3,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(width: 4),
+                  ],
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: c.bgSurface3,
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: Text(
+                      '${eval.doneThisWeek}/${eval.weeklyTarget}',
+                      style: AppTypography.tabular(
+                        AppTypography.meta(c).copyWith(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: c.textSecondary,
+                        ),
+                      ),
+                    ),
+                  ),
+                ] else if (eval.currentStreak > 0) ...<Widget>[
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: c.bgSurface3,
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Icon(
+                          Icons.local_fire_department_rounded,
+                          size: 11,
+                          color: isDone ? c.semanticSuccess : c.textMuted,
+                        ),
+                        const SizedBox(width: 2),
+                        Text(
+                          '${eval.currentStreak}',
+                          style: AppTypography.tabular(
+                            AppTypography.meta(c).copyWith(
+                              fontSize: 11,
+                              color: c.textSecondary,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+                if ((isAtRisk || isWeekFailed) && !isDone) ...<Widget>[
+                  const SizedBox(width: 6),
+                  Icon(
+                    isWeekFailed
+                        ? Icons.error_outline_rounded
+                        : Icons.warning_amber_rounded,
+                    size: 14,
+                    color: isWeekFailed ? c.semanticDanger : c.semanticWarning,
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
