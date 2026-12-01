@@ -144,8 +144,12 @@ try {
             $Notes = "Organizer $tag"
         }
 
+        $prevPref = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
         & $gh release view $tag 2>$null | Out-Null
-        if ($LASTEXITCODE -eq 0) {
+        $releaseExists = ($LASTEXITCODE -eq 0)
+        $ErrorActionPreference = $prevPref
+        if ($releaseExists) {
             Write-Host "Uploading assets to existing release $tag..."
             & $gh release upload $tag @assets --clobber
         } else {
