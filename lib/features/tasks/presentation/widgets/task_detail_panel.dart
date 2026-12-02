@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -19,6 +20,36 @@ import '../tasks_providers.dart';
 import '../views/task_view_shared.dart';
 import 'project_area_dialogs.dart';
 
+/// Opens [TaskDetailPanel] in a full-screen Obsidian-style editorial view
+/// (Title -> Compact Properties -> Full-page Markdown editor).
+Future<void> openTaskDetailObsidian(
+  BuildContext context, {
+  required String taskId,
+}) {
+  final c = context.colors;
+  var popped = false;
+  return Navigator.of(context).push<void>(
+    MaterialPageRoute<void>(
+      builder: (ctx) => Scaffold(
+        backgroundColor: c.bgCanvas,
+        body: SafeArea(
+          child: TaskDetailPanel(
+            taskId: taskId,
+            fullPage: true,
+            onClose: () {
+              if (popped) return;
+              popped = true;
+              if (ctx.mounted && Navigator.of(ctx).canPop()) {
+                Navigator.of(ctx).pop();
+              }
+            },
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
 /// Opens [TaskDetailPanel] in a bottom sheet on narrow viewports (< 840px).
 Future<void> showTaskDetailBottomSheet(
   BuildContext context, {
@@ -29,7 +60,7 @@ Future<void> showTaskDetailBottomSheet(
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
-    backgroundColor: c.bgSurface1,
+    backgroundColor: c.isLight ? c.bgCanvas : c.bgSurface1,
     builder: (ctx) => DraggableScrollableSheet(
       expand: false,
       initialChildSize: 0.88,
@@ -51,17 +82,22 @@ Future<void> showTaskDetailBottomSheet(
 }
 
 /// Obsidian-style task & event inspector panel:
-/// Title -> Description -> Subtasks -> Compact Properties Table.
+/// Side-panel mode: Title -> Description -> Subtasks -> Properties.
+/// [fullPage] Obsidian mode: H1 Title -> Compact Properties -> Full-page Markdown.
 class TaskDetailPanel extends ConsumerStatefulWidget {
   final String taskId;
   final VoidCallback onClose;
   final ScrollController? scrollController;
+  final bool fullPage;
+  final VoidCallback? onExpand;
 
   const TaskDetailPanel({
     super.key,
     required this.taskId,
     required this.onClose,
     this.scrollController,
+    this.fullPage = false,
+    this.onExpand,
   });
 
   @override
@@ -71,10 +107,12 @@ class TaskDetailPanel extends ConsumerStatefulWidget {
 class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
   final _titleController = TextEditingController();
   final _descController = TextEditingController();
+  final _descFocusNode = FocusNode();
   final _subtaskController = TextEditingController();
   final _newTagController = TextEditingController();
   final _customReminderController = TextEditingController();
   bool _previewMarkdown = false;
+  bool _propertiesExpanded = true;
   bool _recurrenceExpanded = false;
   bool _remindersExpanded = false;
   bool _tagsExpanded = false;
@@ -101,6 +139,7 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
     _descSaveTimer?.cancel();
     _titleController.dispose();
     _descController.dispose();
+    _descFocusNode.dispose();
     _subtaskController.dispose();
     _newTagController.dispose();
     _customReminderController.dispose();
@@ -288,21 +327,49 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
         ? projectSections.where((s) => s.id == task.sectionId).firstOrNull
         : null;
 
+    final isDesktop =
+        MediaQuery.sizeOf(context).width >= AppSpacing.desktopBreakpoint;
+
     return Container(
       decoration: BoxDecoration(
-        color: c.bgSurface1,
-        border: Border(
-          left: BorderSide(color: c.borderSubtle, width: 1),
-        ),
+        color: widget.fullPage ? c.bgCanvas : c.bgSurface1,
+        border: widget.fullPage
+            ? null
+            : Border(
+                left: BorderSide(color: c.borderSubtle, width: 1),
+              ),
       ),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           // Compact Obsidian-style header
           Container(
             height: 44,
-            padding: const EdgeInsets.symmetric(horizontal: 14),
+            padding: EdgeInsets.symmetric(
+              horizontal: widget.fullPage ? (isDesktop ? 24 : 10) : 14,
+            ),
             child: Row(
               children: <Widget>[
+                if (widget.fullPage) ...<Widget>[
+                  IconButton(
+                    tooltip: isDesktop ? 'Свернуть панель' : 'Назад',
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(
+                      minWidth: 32,
+                      minHeight: 32,
+                    ),
+                    icon: Icon(
+                      isDesktop
+                          ? Icons.close_fullscreen_rounded
+                          : Icons.arrow_back_rounded,
+                      size: 17,
+                      color: c.textSecondary,
+                    ),
+                    onPressed: widget.onClose,
+                  ),
+                  const SizedBox(width: 4),
+                ],
                 if (task.isEvent)
                   Icon(Icons.event_rounded, size: 17, color: c.accentPrimary)
                 else
@@ -322,7 +389,7 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
                   )
                 else
                   PopupMenuButton<TaskStatus>(
-                    color: c.bgSurface3,
+                    color: c.cardSurface,
                     onSelected: (s) {
                       if (s == TaskStatus.done) {
                         repo.toggleTaskCompletion(task, today: today);
@@ -348,7 +415,7 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
                         vertical: 4,
                       ),
                       decoration: BoxDecoration(
-                        color: c.bgSurface2,
+                        color: c.isLight ? c.bgCanvas : c.bgSurface2,
                         borderRadius: BorderRadius.circular(6),
                         border: Border.all(color: c.borderSubtle),
                       ),
@@ -371,7 +438,7 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
                       ),
                     ),
                   ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 6),
                 // Switch Task <-> Event
                 GestureDetector(
                   behavior: HitTestBehavior.opaque,
@@ -392,8 +459,9 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
                     ),
                     decoration: BoxDecoration(
                       color: task.isEvent
-                          ? c.accentPrimary.withValues(alpha: 0.14)
-                          : c.bgSurface2,
+                          ? c.accentPrimary
+                              .withValues(alpha: c.isLight ? 0.10 : 0.14)
+                          : (c.isLight ? c.bgCanvas : c.bgSurface2),
                       borderRadius: BorderRadius.circular(6),
                       border: Border.all(
                         color: task.isEvent
@@ -411,299 +479,273 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
                   ),
                 ),
                 const Spacer(),
-                Tooltip(
-                  message: 'Удалить',
-                  child: IconButton(
+                if (!widget.fullPage && (isDesktop || widget.onExpand != null))
+                  IconButton(
+                    tooltip: 'Открыть во всё окно',
+                    style: IconButton.styleFrom(
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      minimumSize: const Size(28, 28),
+                      fixedSize: const Size(28, 28),
+                      padding: EdgeInsets.zero,
+                    ),
                     icon: Icon(
-                      Icons.delete_outline_rounded,
-                      size: 17,
+                      Icons.open_in_full_rounded,
+                      size: 15,
                       color: c.textSecondary,
                     ),
                     onPressed: () async {
-                      final confirmed = await showConfirmDeleteDialog(
-                        context,
-                        title: task.isEvent
-                            ? 'Удалить событие «${task.title}»?'
-                            : 'Удалить задачу «${task.title}»?',
-                        message: 'Это действие нельзя отменить.',
-                      );
-                      if (!confirmed || !mounted) return;
-                      _autoClosed = true;
-                      await repo.deleteTask(task.id);
-                      if (mounted) {
-                        widget.onClose();
+                      await _saveDescription(task);
+                      if (!mounted) return;
+                      if (widget.onExpand != null) {
+                        widget.onExpand!();
+                      } else {
+                        ref
+                            .read(fullWindowTaskIdProvider.notifier)
+                            .select(task.id);
                       }
                     },
                   ),
-                ),
                 IconButton(
-                  tooltip: 'Закрыть',
+                  tooltip: 'Удалить',
+                  style: IconButton.styleFrom(
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    minimumSize: const Size(28, 28),
+                    fixedSize: const Size(28, 28),
+                    padding: EdgeInsets.zero,
+                  ),
                   icon: Icon(
-                    Icons.close_rounded,
+                    Icons.delete_outline_rounded,
                     size: 17,
                     color: c.textSecondary,
                   ),
-                  onPressed: widget.onClose,
+                  onPressed: () async {
+                    final confirmed = await showConfirmDeleteDialog(
+                      context,
+                      title: task.isEvent
+                          ? 'Удалить событие «${task.title}»?'
+                          : 'Удалить задачу «${task.title}»?',
+                      message: 'Это действие нельзя отменить.',
+                    );
+                    if (!confirmed || !mounted) return;
+                    _autoClosed = true;
+                    await repo.deleteTask(task.id);
+                    if (mounted) {
+                      widget.onClose();
+                    }
+                  },
                 ),
+                if (!widget.fullPage)
+                  IconButton(
+                    tooltip: 'Закрыть',
+                    style: IconButton.styleFrom(
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      minimumSize: const Size(28, 28),
+                      fixedSize: const Size(28, 28),
+                      padding: EdgeInsets.zero,
+                    ),
+                    icon: Icon(
+                      Icons.close_rounded,
+                      size: 17,
+                      color: c.textSecondary,
+                    ),
+                    onPressed: widget.onClose,
+                  ),
               ],
             ),
           ),
           Divider(color: c.borderSubtle, height: 1),
           Expanded(
-            child: ListView(
-              controller: widget.scrollController,
-              padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
-              children: <Widget>[
-                // 1. Title
-                TextField(
+            child: Builder(
+              builder: (ctx) {
+                final titleField = TextField(
                   controller: _titleController,
                   maxLines: null,
                   style: TextStyle(
                     fontFamily: AppTypography.fontFamily,
-                    fontSize: 18,
-                    fontWeight: FontWeight.w500,
-                    letterSpacing: -0.3,
+                    fontSize: widget.fullPage ? (isDesktop ? 26 : 22) : 18,
+                    fontWeight:
+                        widget.fullPage ? FontWeight.w600 : FontWeight.w500,
+                    letterSpacing: widget.fullPage ? -0.5 : -0.3,
+                    height: widget.fullPage ? 1.25 : 1.3,
                     color: c.textPrimary,
                   ),
                   decoration: InputDecoration(
                     border: InputBorder.none,
                     isDense: true,
                     contentPadding: EdgeInsets.zero,
-                    hintText: task.isEvent ? 'Название события' : 'Название задачи',
+                    hintText:
+                        task.isEvent ? 'Название события' : 'Название задачи',
                     hintStyle: TextStyle(color: c.textMuted),
                   ),
                   onEditingComplete: () => _saveTitle(task),
                   onTapOutside: (_) => _saveTitle(task),
-                ),
-                const SizedBox(height: 10),
+                );
 
-                // 2. Description right below Title
-                Row(
-                  children: <Widget>[
-                    Text(
-                      'Описание',
-                      style: AppTypography.meta(c).copyWith(
-                        fontSize: 11.5,
-                        color: c.textMuted,
-                      ),
-                    ),
-                    const Spacer(),
-                    GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () async {
-                        if (!_previewMarkdown) {
-                          await _saveDescription(task);
-                        }
-                        if (mounted) {
-                          setState(() => _previewMarkdown = !_previewMarkdown);
-                        }
-                      },
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 2,
-                        ),
-                        child: Text(
-                          _previewMarkdown ? 'Редактор' : 'Markdown',
-                          style: AppTypography.meta(c).copyWith(
-                            fontSize: 11,
-                            color: c.accentPrimary,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 5),
-                if (_previewMarkdown)
-                  AppSurface(
-                    level: AppSurfaceLevel.surface2,
-                    padding: const EdgeInsets.all(10),
-                    child: _descController.text.trim().isEmpty
-                        ? Text('Нет описания', style: AppTypography.meta(c))
-                        : MarkdownBody(
-                            data: _descController.text,
-                            selectable: true,
-                            onTapLink: (_, href, _) {
-                              if (href == null) return;
-                              final uri = Uri.tryParse(href);
-                              if (uri != null) launchUrl(uri);
-                            },
-                            styleSheet: MarkdownStyleSheet(
-                              p: AppTypography.bodyDesktop(c),
-                              a: AppTypography.bodyDesktop(c).copyWith(
-                                color: c.accentPrimary,
-                                decoration: TextDecoration.underline,
-                              ),
-                              code: AppTypography.meta(c).copyWith(
-                                color: c.textPrimary,
-                                backgroundColor: c.bgSurface3,
+                final subtasksBlock = (!task.isEvent)
+                    ? <Widget>[
+                        Row(
+                          children: <Widget>[
+                            Text(
+                              'Подзадачи',
+                              style: AppTypography.meta(c).copyWith(
+                                fontSize: 11.5,
+                                color: c.textMuted,
                               ),
                             ),
-                          ),
-                  )
-                else
-                  AppInput(
-                    controller: _descController,
-                    maxLines: 3,
-                    hintText: 'Заметки, ссылки, контекст...',
-                    onChanged: (_) => _scheduleDescriptionSave(task),
-                  ),
-
-                // 3. Subtasks right below Description (for regular tasks)
-                if (!task.isEvent) ...<Widget>[
-                  const SizedBox(height: 12),
-                  Row(
-                    children: <Widget>[
-                      Text(
-                        'Подзадачи',
-                        style: AppTypography.meta(c).copyWith(
-                          fontSize: 11.5,
-                          color: c.textMuted,
-                        ),
-                      ),
-                      if (taskSubtasks.isNotEmpty) ...<Widget>[
-                        const SizedBox(width: 6),
-                        Text(
-                          '${taskSubtasks.where((s) => s.isDone).length}/${taskSubtasks.length}',
-                          style: AppTypography.meta(c).copyWith(
-                            fontSize: 11,
-                            color: c.textSecondary,
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                  const SizedBox(height: 5),
-                  if (taskSubtasks.isNotEmpty)
-                    ReorderableListView.builder(
-                      shrinkWrap: true,
-                      physics: const NeverScrollableScrollPhysics(),
-                      buildDefaultDragHandles: false,
-                      itemCount: taskSubtasks.length,
-                      onReorderItem: (oldIndex, newIndex) async {
-                        final list = List<Subtask>.from(taskSubtasks);
-                        if (oldIndex == newIndex ||
-                            oldIndex < 0 ||
-                            oldIndex >= list.length ||
-                            newIndex < 0 ||
-                            newIndex >= list.length) {
-                          return;
-                        }
-                        final moved = list.removeAt(oldIndex);
-                        list.insert(newIndex, moved);
-                        final prevKey =
-                            newIndex > 0 ? list[newIndex - 1].sortOrder : null;
-                        final nextKey = newIndex < list.length - 1
-                            ? list[newIndex + 1].sortOrder
-                            : null;
-                        final newKey = FractionalIndex.between(prevKey, nextKey);
-                        await repo.reorderSubtask(
-                          subtaskId: moved.id,
-                          newSortOrder: newKey,
-                        );
-                      },
-                      itemBuilder: (context, index) {
-                        final sub = taskSubtasks[index];
-                        return Padding(
-                          key: Key('subtask_${sub.id}'),
-                          padding: const EdgeInsets.only(bottom: 4),
-                          child: Row(
-                            children: <Widget>[
-                              ReorderableDragStartListener(
-                                index: index,
-                                child: MouseRegion(
-                                  cursor: SystemMouseCursors.grab,
-                                  child: Padding(
-                                    padding: const EdgeInsets.only(
-                                      right: 4,
-                                      top: 2,
-                                      bottom: 2,
-                                    ),
-                                    child: Icon(
-                                      Icons.drag_indicator_rounded,
-                                      size: 14,
-                                      color: c.textMuted,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              AppCheckbox(
-                                value: sub.isDone,
-                                size: 16,
-                                onChanged: (_) => repo.toggleSubtask(sub),
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  sub.title,
-                                  style: AppTypography.bodyDesktop(c).copyWith(
-                                    fontSize: 13.5,
-                                    color:
-                                        sub.isDone ? c.textMuted : c.textPrimary,
-                                    decoration: sub.isDone
-                                        ? TextDecoration.lineThrough
-                                        : null,
-                                  ),
-                                ),
-                              ),
-                              GestureDetector(
-                                onTap: () async {
-                                  final confirmed =
-                                      await showConfirmDeleteDialog(
-                                    context,
-                                    title: 'Удалить подзадачу «${sub.title}»?',
-                                    message: 'Это действие нельзя отменить.',
-                                  );
-                                  if (!confirmed) return;
-                                  await repo.deleteSubtask(sub.id);
-                                },
-                                child: Padding(
-                                  padding: const EdgeInsets.all(2),
-                                  child: Icon(
-                                    Icons.close_rounded,
-                                    size: 14,
-                                    color: c.textMuted,
-                                  ),
+                            if (taskSubtasks.isNotEmpty) ...<Widget>[
+                              const SizedBox(width: 6),
+                              Text(
+                                '${taskSubtasks.where((s) => s.isDone).length}/${taskSubtasks.length}',
+                                style: AppTypography.meta(c).copyWith(
+                                  fontSize: 11,
+                                  color: c.textSecondary,
                                 ),
                               ),
                             ],
+                          ],
+                        ),
+                        const SizedBox(height: 5),
+                        if (taskSubtasks.isNotEmpty)
+                          ReorderableListView.builder(
+                            shrinkWrap: true,
+                            physics: const NeverScrollableScrollPhysics(),
+                            buildDefaultDragHandles: false,
+                            itemCount: taskSubtasks.length,
+                            onReorderItem: (oldIndex, newIndex) async {
+                              final list = List<Subtask>.from(taskSubtasks);
+                              if (oldIndex == newIndex ||
+                                  oldIndex < 0 ||
+                                  oldIndex >= list.length ||
+                                  newIndex < 0 ||
+                                  newIndex >= list.length) {
+                                return;
+                              }
+                              final moved = list.removeAt(oldIndex);
+                              list.insert(newIndex, moved);
+                              final prevKey = newIndex > 0
+                                  ? list[newIndex - 1].sortOrder
+                                  : null;
+                              final nextKey = newIndex < list.length - 1
+                                  ? list[newIndex + 1].sortOrder
+                                  : null;
+                              final newKey =
+                                  FractionalIndex.between(prevKey, nextKey);
+                              await repo.reorderSubtask(
+                                subtaskId: moved.id,
+                                newSortOrder: newKey,
+                              );
+                            },
+                            itemBuilder: (context, index) {
+                              final sub = taskSubtasks[index];
+                              return Padding(
+                                key: Key('subtask_${sub.id}'),
+                                padding: const EdgeInsets.only(bottom: 4),
+                                child: Row(
+                                  children: <Widget>[
+                                    ReorderableDragStartListener(
+                                      index: index,
+                                      child: MouseRegion(
+                                        cursor: SystemMouseCursors.grab,
+                                        child: Padding(
+                                          padding: const EdgeInsets.only(
+                                            right: 4,
+                                            top: 2,
+                                            bottom: 2,
+                                          ),
+                                          child: Icon(
+                                            Icons.drag_indicator_rounded,
+                                            size: 14,
+                                            color: c.textMuted,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    AppCheckbox(
+                                      value: sub.isDone,
+                                      size: 16,
+                                      onChanged: (_) => repo.toggleSubtask(sub),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        sub.title,
+                                        style: AppTypography.bodyDesktop(c)
+                                            .copyWith(
+                                          fontSize: 13.5,
+                                          color: sub.isDone
+                                              ? c.textMuted
+                                              : c.textPrimary,
+                                          decoration: sub.isDone
+                                              ? TextDecoration.lineThrough
+                                              : null,
+                                        ),
+                                      ),
+                                    ),
+                                    GestureDetector(
+                                      onTap: () async {
+                                        final confirmed =
+                                            await showConfirmDeleteDialog(
+                                          context,
+                                          title:
+                                              'Удалить подзадачу «${sub.title}»?',
+                                          message:
+                                              'Это действие нельзя отменить.',
+                                        );
+                                        if (!confirmed) return;
+                                        await repo.deleteSubtask(sub.id);
+                                      },
+                                      child: Padding(
+                                        padding: const EdgeInsets.all(2),
+                                        child: Icon(
+                                          Icons.close_rounded,
+                                          size: 14,
+                                          color: c.textMuted,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            },
                           ),
-                        );
-                      },
-                    ),
-                  AppInput(
-                    controller: _subtaskController,
-                    compact: true,
-                    hintText: '+ Добавить подзадачу',
-                    onSubmitted: (value) async {
-                      final clean = value.trim();
-                      if (clean.isEmpty) return;
-                      _subtaskController.clear();
-                      await repo.addSubtask(taskId: task.id, title: clean);
-                    },
-                  ),
-                ],
+                        AppInput(
+                          controller: _subtaskController,
+                          compact: true,
+                          hintText: '+ Добавить подзадачу',
+                          onSubmitted: (value) async {
+                            final clean = value.trim();
+                            if (clean.isEmpty) return;
+                            _subtaskController.clear();
+                            await repo.addSubtask(taskId: task.id, title: clean);
+                          },
+                        ),
+                      ]
+                    : const <Widget>[];
 
-                const SizedBox(height: 14),
-                // 4. Obsidian-style Properties Card
-                Text(
-                  'Свойства',
-                  style: AppTypography.meta(c).copyWith(
-                    fontSize: 11.5,
-                    color: c.textMuted,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Container(
-                  decoration: BoxDecoration(
-                    color: c.bgSurface2,
-                    borderRadius: BorderRadius.circular(AppSpacing.radiusCard),
-                    border: Border.all(color: c.borderSubtle, width: 1),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: <Widget>[
+                final propertiesSummaryParts = <String>[
+                  if (scheduled != null)
+                    scheduled.formatRelativeRussian(relativeTo: today),
+                  if (!task.isEvent && deadline != null)
+                    'Дедлайн ${deadline.formatShortRussian()}',
+                  if (project != null) project.name,
+                  if (project == null && area != null) area.name,
+                  if (attachedTagIds.isNotEmpty) '#${attachedTagIds.length}',
+                ];
+
+                Widget buildPropertiesContainer(List<Widget> rows) => Container(
+                      decoration: BoxDecoration(
+                        color: c.bgSurface2,
+                        borderRadius:
+                            BorderRadius.circular(AppSpacing.radiusCard),
+                        border: Border.all(color: c.borderSubtle, width: 1),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: rows,
+                      ),
+                    );
+
+                final propertyRows = <Widget>[
                       if (!task.isEvent) ...<Widget>[
                         _PropertyRow(
                           icon: Icons.timer_outlined,
@@ -1395,7 +1437,7 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
                         icon: Icons.folder_outlined,
                         label: 'Проект',
                         child: PopupMenuButton<String>(
-                          color: c.bgSurface3,
+                          color: c.cardSurface,
                           onSelected: (val) {
                             if (val == 'none') {
                               repo.patchTask(task.id, const <String, Object?>{
@@ -1465,7 +1507,7 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
                           icon: Icons.view_stream_outlined,
                           label: 'Секция',
                           child: PopupMenuButton<String>(
-                            color: c.bgSurface3,
+                            color: c.cardSurface,
                             onSelected: (val) => repo.patchTask(
                               task.id,
                               <String, Object?>{
@@ -1506,7 +1548,7 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
                           icon: Icons.workspaces_outlined,
                           label: 'Сфера',
                           child: PopupMenuButton<String>(
-                            color: c.bgSurface3,
+                            color: c.cardSurface,
                             onSelected: (val) => repo.patchTask(
                               task.id,
                               <String, Object?>{
@@ -1566,7 +1608,7 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
                           icon: Icons.loop_rounded,
                           label: 'Привычка',
                           child: PopupMenuButton<String>(
-                            color: c.bgSurface3,
+                            color: c.cardSurface,
                             onSelected: (val) => repo.patchTask(
                               task.id,
                               <String, Object?>{
@@ -1744,10 +1786,291 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
                             ],
                           ),
                         ),
-                    ],
+                ];
+
+                final propertiesSection = buildPropertiesContainer(propertyRows);
+
+                Widget buildDescriptionHeader() => Row(
+                      children: <Widget>[
+                        Text(
+                          'Описание',
+                          style: AppTypography.meta(c).copyWith(
+                            fontSize: 11.5,
+                            color: c.textMuted,
+                          ),
+                        ),
+                        const Spacer(),
+                        GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () async {
+                            if (!_previewMarkdown) {
+                              await _saveDescription(task);
+                            }
+                            if (mounted) {
+                              setState(
+                                  () => _previewMarkdown = !_previewMarkdown);
+                            }
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
+                            child: Text(
+                              _previewMarkdown ? 'Редактор' : 'Markdown',
+                              style: AppTypography.meta(c).copyWith(
+                                fontSize: 11,
+                                color: c.accentPrimary,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    );
+
+                final markdownStyleSheet = MarkdownStyleSheet(
+                  p: AppTypography.bodyDesktop(c).copyWith(
+                    fontSize: widget.fullPage ? 15 : 13.5,
+                    height: widget.fullPage ? 1.6 : 1.45,
                   ),
-                ),
-              ],
+                  h1: TextStyle(
+                    fontFamily: AppTypography.fontFamily,
+                    fontSize: 22,
+                    fontWeight: FontWeight.w600,
+                    color: c.textPrimary,
+                    height: 1.3,
+                  ),
+                  h2: TextStyle(
+                    fontFamily: AppTypography.fontFamily,
+                    fontSize: 18,
+                    fontWeight: FontWeight.w600,
+                    color: c.textPrimary,
+                    height: 1.35,
+                  ),
+                  h3: TextStyle(
+                    fontFamily: AppTypography.fontFamily,
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w600,
+                    color: c.textPrimary,
+                  ),
+                  blockquoteDecoration: BoxDecoration(
+                    border: Border(
+                      left: BorderSide(color: c.accentPrimary, width: 2.5),
+                    ),
+                  ),
+                  blockquotePadding: const EdgeInsets.only(left: 12),
+                  a: AppTypography.bodyDesktop(c).copyWith(
+                    color: c.accentPrimary,
+                    decoration: TextDecoration.underline,
+                  ),
+                  code: AppTypography.meta(c).copyWith(
+                    color: c.textPrimary,
+                    backgroundColor: c.isLight ? c.bgSurface2 : c.bgSurface3,
+                  ),
+                );
+
+                if (widget.fullPage) {
+                  return LayoutBuilder(
+                    builder: (layoutCtx, viewport) {
+                      final hPad = isDesktop ? 36.0 : 18.0;
+                      return SingleChildScrollView(
+                        controller: widget.scrollController,
+                        padding: EdgeInsets.fromLTRB(hPad, 22, hPad, 32),
+                        child: Center(
+                          child: ConstrainedBox(
+                            constraints: BoxConstraints(
+                              maxWidth: 760,
+                              minHeight: math.max(0.0, viewport.maxHeight - 54),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: <Widget>[
+                                // 1. Seamless H1 Title
+                                titleField,
+                                const SizedBox(height: 16),
+
+                                // 2. Compact Obsidian Properties Block
+                                GestureDetector(
+                                  behavior: HitTestBehavior.opaque,
+                                  onTap: () => setState(
+                                    () => _propertiesExpanded =
+                                        !_propertiesExpanded,
+                                  ),
+                                  child: Padding(
+                                    padding:
+                                        const EdgeInsets.symmetric(vertical: 4),
+                                    child: Row(
+                                      children: <Widget>[
+                                        Icon(
+                                          _propertiesExpanded
+                                              ? Icons.keyboard_arrow_down_rounded
+                                              : Icons
+                                                  .keyboard_arrow_right_rounded,
+                                          size: 16,
+                                          color: c.textMuted,
+                                        ),
+                                        const SizedBox(width: 4),
+                                        Text(
+                                          'Свойства',
+                                          style: AppTypography.meta(c).copyWith(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w500,
+                                            color: c.textSecondary,
+                                          ),
+                                        ),
+                                        if (!_propertiesExpanded &&
+                                            propertiesSummaryParts
+                                                .isNotEmpty) ...<Widget>[
+                                          const SizedBox(width: 10),
+                                          Expanded(
+                                            child: Text(
+                                              propertiesSummaryParts
+                                                  .join(' · '),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: AppTypography.meta(c)
+                                                  .copyWith(
+                                                fontSize: 11.5,
+                                                color: c.textMuted,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                                if (_propertiesExpanded) ...<Widget>[
+                                  const SizedBox(height: 6),
+                                  propertiesSection,
+                                ],
+                                if (subtasksBlock.isNotEmpty) ...<Widget>[
+                                  const SizedBox(height: 14),
+                                  ...subtasksBlock,
+                                ],
+                                const SizedBox(height: 18),
+                                Divider(color: c.borderSubtle, height: 1),
+                                const SizedBox(height: 12),
+                                buildDescriptionHeader(),
+                                const SizedBox(height: 6),
+                                if (_previewMarkdown)
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 4),
+                                    child: _descController.text.trim().isEmpty
+                                        ? Text(
+                                            'Нет описания',
+                                            style: AppTypography.meta(c),
+                                          )
+                                        : MarkdownBody(
+                                            data: _descController.text,
+                                            selectable: true,
+                                            onTapLink: (_, href, _) {
+                                              if (href == null) return;
+                                              final uri = Uri.tryParse(href);
+                                              if (uri != null) launchUrl(uri);
+                                            },
+                                            styleSheet: markdownStyleSheet,
+                                          ),
+                                  )
+                                else
+                                  GestureDetector(
+                                    behavior: HitTestBehavior.translucent,
+                                    onTap: () => _descFocusNode.requestFocus(),
+                                    child: ConstrainedBox(
+                                      constraints: BoxConstraints(
+                                        minHeight: math.max(
+                                          240.0,
+                                          viewport.maxHeight * 0.45,
+                                        ),
+                                      ),
+                                      child: TextField(
+                                        controller: _descController,
+                                        focusNode: _descFocusNode,
+                                        maxLines: null,
+                                        minLines: 12,
+                                        style: TextStyle(
+                                          fontFamily: AppTypography.fontFamily,
+                                          fontSize: 15,
+                                          height: 1.6,
+                                          color: c.textPrimary,
+                                        ),
+                                        decoration: InputDecoration(
+                                          border: InputBorder.none,
+                                          isDense: true,
+                                          contentPadding: const EdgeInsets.only(
+                                            top: 4,
+                                            bottom: 48,
+                                          ),
+                                          hintText:
+                                              'Начните писать заметку в Markdown...',
+                                          hintStyle: TextStyle(
+                                            color: c.textMuted,
+                                          ),
+                                        ),
+                                        onChanged: (_) =>
+                                            _scheduleDescriptionSave(task),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  );
+                }
+
+                // Side-panel / bottom-sheet compact layout
+                return ListView(
+                  controller: widget.scrollController,
+                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
+                  children: <Widget>[
+                    titleField,
+                    const SizedBox(height: 10),
+                    buildDescriptionHeader(),
+                    const SizedBox(height: 5),
+                    if (_previewMarkdown)
+                      AppSurface(
+                        level: AppSurfaceLevel.surface2,
+                        padding: const EdgeInsets.all(10),
+                        child: _descController.text.trim().isEmpty
+                            ? Text('Нет описания', style: AppTypography.meta(c))
+                            : MarkdownBody(
+                                data: _descController.text,
+                                selectable: true,
+                                onTapLink: (_, href, _) {
+                                  if (href == null) return;
+                                  final uri = Uri.tryParse(href);
+                                  if (uri != null) launchUrl(uri);
+                                },
+                                styleSheet: markdownStyleSheet,
+                              ),
+                      )
+                    else
+                      AppInput(
+                        controller: _descController,
+                        maxLines: 3,
+                        hintText: 'Заметки, ссылки, контекст...',
+                        onChanged: (_) => _scheduleDescriptionSave(task),
+                      ),
+                    if (subtasksBlock.isNotEmpty) ...<Widget>[
+                      const SizedBox(height: 12),
+                      ...subtasksBlock,
+                    ],
+                    const SizedBox(height: 14),
+                    Text(
+                      'Свойства',
+                      style: AppTypography.meta(c).copyWith(
+                        fontSize: 11.5,
+                        color: c.textMuted,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    propertiesSection,
+                  ],
+                );
+              },
             ),
           ),
         ],
@@ -1948,7 +2271,9 @@ class _MiniChoiceChip extends StatelessWidget {
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
           decoration: BoxDecoration(
-            color: selected ? c.bgSurface3 : c.bgSurface1,
+            color: selected
+                ? (c.isLight ? c.activeFill : c.bgSurface3)
+                : (c.isLight ? c.bgCanvas : c.bgSurface1),
             borderRadius: BorderRadius.circular(6),
             border: Border.all(
               color: selected ? c.accentPrimary : c.borderSubtle,

@@ -58,6 +58,7 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
   late LocalDate _selectedDate;
   late bool _showUnscheduledPanel;
   bool _mobileUnscheduledExpanded = false;
+  double _dayZoom = 1.0;
   double _swipeDragDx = 0.0;
   int _lastStepDirection = 0;
 
@@ -332,13 +333,28 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
                   color: c.textPrimary,
                 ),
               ),
-              if (_span == _CalendarSpan.day)
+              if (_span == _CalendarSpan.day) ...<Widget>[
                 AppButton(
                   label: '+ Задача',
                   size: AppButtonSize.sm,
                   onPressed: () => _openCreateTaskForDate(_anchorDate),
-                )
-              else if (widget.isDesktop)
+                ),
+                _DayZoomControls(
+                  zoom: _dayZoom,
+                  height: widget.isDesktop ? 26.0 : 34.0,
+                  onZoomOut: _dayZoom > 1.0
+                      ? () => setState(
+                            () => _dayZoom = (_dayZoom - 0.25).clamp(1.0, 3.0),
+                          )
+                      : null,
+                  onReset: () => setState(() => _dayZoom = 1.0),
+                  onZoomIn: _dayZoom < 3.0
+                      ? () => setState(
+                            () => _dayZoom = (_dayZoom + 0.25).clamp(1.0, 3.0),
+                          )
+                      : null,
+                ),
+              ] else if (widget.isDesktop)
                 Tooltip(
                   message: _showUnscheduledPanel
                       ? 'Скрыть панель «Без даты» (${unscheduledTasks.length})'
@@ -357,12 +373,15 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
                       height: 26,
                       alignment: Alignment.center,
                       decoration: BoxDecoration(
-                        color:
-                            _showUnscheduledPanel ? c.bgSurface3 : c.bgSurface1,
+                        color: _showUnscheduledPanel
+                            ? (c.isLight ? c.activeFill : c.bgSurface3)
+                            : (c.isLight ? c.bgCanvas : c.bgSurface1),
                         borderRadius: BorderRadius.circular(6),
                         border: Border.all(
                           color: _showUnscheduledPanel
-                              ? c.borderStrong
+                              ? (c.isLight
+                                  ? c.accentPrimary.withValues(alpha: 0.38)
+                                  : c.borderStrong)
                               : c.borderSubtle,
                         ),
                       ),
@@ -516,30 +535,49 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
         ? '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}'
         : null;
 
-    return _wrapSwipeSurface(
-      visibleDates: <LocalDate>[day],
-      expand: true,
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final hPad = AppSpacing.pagePadding(widget.isDesktop);
-          final availWidth = math.max(200.0, constraints.maxWidth - hPad * 2);
-          final hourStep = widget.isDesktop ? 2 : 4;
+    final canSwipeDay = _span != _CalendarSpan.day || _dayZoom <= 1.01;
+    final dayContent = LayoutBuilder(
+      builder: (context, constraints) {
+        final hPad = AppSpacing.pagePadding(widget.isDesktop);
+        final availWidth = math.max(200.0, constraints.maxWidth - hPad * 2);
+        final canvasWidth = availWidth * _dayZoom;
+        final hourStep = _dayZoom >= 2.0
+            ? 1
+            : (widget.isDesktop ? 2 : 4);
+        final innerHeight = math.max(120.0, constraints.maxHeight - 24);
+        final titleStyle = AppTypography.bodyDesktop(c).copyWith(
+          fontSize: 13,
+          fontWeight: FontWeight.w500,
+          color: c.textPrimary,
+        );
+        final timeStyle = AppTypography.tabular(
+          AppTypography.meta(c).copyWith(
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            color: c.textPrimary,
+          ),
+        );
 
-          return Padding(
-            padding: EdgeInsets.fromLTRB(hPad, 10, hPad, 14),
+        final scrollableTimeline = HorizontalWheelScrollView(
+          physics: _dayZoom > 1.01
+              ? const ClampingScrollPhysics()
+              : const NeverScrollableScrollPhysics(),
+          child: SizedBox(
+            width: canvasWidth,
+            height: innerHeight,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
                 // 24h horizontal ruler
                 SizedBox(
                   height: 24,
-                  width: availWidth,
+                  width: canvasWidth,
                   child: Stack(
                     clipBehavior: Clip.none,
                     children: <Widget>[
                       for (var h = 0; h < 24; h += hourStep)
                         Positioned(
-                          left: (h / 24.0) * availWidth,
+                          left: (h / 24.0) * canvasWidth,
                           top: 2,
                           child: Text(
                             h.toString().padLeft(2, '0'),
@@ -553,8 +591,8 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
                         ),
                       if (nowFraction != null && nowLabel != null)
                         Positioned(
-                          left: (nowFraction * availWidth - 18)
-                              .clamp(0.0, math.max(0.0, availWidth - 36)),
+                          left: (nowFraction * canvasWidth - 18)
+                              .clamp(0.0, math.max(0.0, canvasWidth - 36)),
                           top: 1,
                           child: Container(
                             padding: const EdgeInsets.symmetric(
@@ -590,7 +628,7 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
                           children: <Widget>[
                             for (var h = 0; h < 24; h += hourStep)
                               Positioned(
-                                left: (h / 24.0) * availWidth,
+                                left: (h / 24.0) * canvasWidth,
                                 top: 0,
                                 bottom: 0,
                                 child: Container(
@@ -600,7 +638,7 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
                               ),
                             if (nowFraction != null)
                               Positioned(
-                                left: nowFraction * availWidth,
+                                left: nowFraction * canvasWidth,
                                 top: 0,
                                 bottom: 0,
                                 child: Container(
@@ -613,22 +651,25 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
                         ),
                       ),
                       if (items.isEmpty)
-                        Center(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: <Widget>[
-                              Text(
-                                'На этот день нет активных задач',
-                                style: AppTypography.meta(c),
-                              ),
-                              const SizedBox(height: 10),
-                              AppButton(
-                                label: '+ Добавить задачу',
-                                size: AppButtonSize.sm,
-                                variant: AppButtonVariant.secondary,
-                                onPressed: () => _openCreateTaskForDate(day),
-                              ),
-                            ],
+                        SizedBox(
+                          width: availWidth,
+                          child: Center(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                Text(
+                                  'На этот день нет активных задач',
+                                  style: AppTypography.meta(c),
+                                ),
+                                const SizedBox(height: 10),
+                                AppButton(
+                                  label: '+ Добавить задачу',
+                                  size: AppButtonSize.sm,
+                                  variant: AppButtonVariant.secondary,
+                                  onPressed: () => _openCreateTaskForDate(day),
+                                ),
+                              ],
+                            ),
                           ),
                         )
                       else
@@ -641,104 +682,193 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
                             final task = item.task;
                             final isTimed = item.startMinutes != null;
                             final double left;
-                            final double barWidth;
+                            final double? fixedWidth;
+                            final double maxAvailWidth;
+
                             if (isTimed) {
                               final rawLeft =
-                                  (item.startMinutes! / 1440.0) * availWidth;
-                              final minW = math.min(
-                                availWidth,
-                                widget.isDesktop ? 220.0 : 165.0,
-                              );
-                              barWidth = math
-                                  .max((60.0 / 1440.0) * availWidth, minW)
-                                  .clamp(minW, availWidth);
+                                  (item.startMinutes! / 1440.0) * canvasWidth;
+                              const minTimedW = 86.0;
                               left = rawLeft.clamp(
                                 0.0,
-                                math.max(0.0, availWidth - barWidth),
+                                math.max(0.0, canvasWidth - minTimedW),
                               );
+                              final remaining =
+                                  math.max(minTimedW, canvasWidth - left);
+                              maxAvailWidth = math.min(canvasWidth, remaining);
+                              if (task.isEvent) {
+                                fixedWidth = null;
+                              } else {
+                                final preferred = math.max(
+                                  (60.0 / 1440.0) * canvasWidth,
+                                  widget.isDesktop ? 220.0 : 165.0,
+                                );
+                                fixedWidth = math.min(maxAvailWidth, preferred);
+                              }
                             } else {
                               left = 0.0;
-                              barWidth = availWidth;
+                              maxAvailWidth = canvasWidth;
+                              fixedWidth = task.isEvent ? null : canvasWidth;
                             }
 
                             final Color tint = item.isDeadlineStyle
                                 ? c.semanticDanger
                                 : c.accentPrimary;
+                            final timeText =
+                                isTimed ? task.scheduledTime : null;
+
+                            // Check if time + title fit cleanly on one line; if not,
+                            // render time on line 1 and wrap the title below.
+                            var stackTitleBelow = false;
+                            if (timeText != null && fixedWidth != null) {
+                              final textBudget = math.max(
+                                40.0,
+                                fixedWidth -
+                                    20 -
+                                    20 -
+                                    (item.hasDeadlineToday &&
+                                            !item.isDeadlineStyle
+                                        ? 19
+                                        : 0),
+                              );
+                              final painter = TextPainter(
+                                text: TextSpan(
+                                  text: '$timeText  ${task.title}',
+                                  style: titleStyle,
+                                ),
+                                textDirection: Directionality.of(ctx),
+                                maxLines: 1,
+                              )..layout();
+                              if (painter.width > textBudget) {
+                                stackTitleBelow = true;
+                              }
+                            }
+
+                            final barDecoration = BoxDecoration(
+                              color: tint.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(7),
+                              border: Border.all(
+                                color: tint.withValues(alpha: 0.55),
+                                width: 1,
+                              ),
+                            );
+
+                            final leadingIcon = Icon(
+                              item.isDeadlineStyle
+                                  ? Icons.flag_rounded
+                                  : (task.isEvent
+                                      ? Icons.event_rounded
+                                      : Icons.radio_button_unchecked_rounded),
+                              size: 13,
+                              color: tint,
+                            );
+
+                            final Widget innerContent;
+                            if (stackTitleBelow && timeText != null) {
+                              innerContent = Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: <Widget>[
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: <Widget>[
+                                      leadingIcon,
+                                      const SizedBox(width: 6),
+                                      Expanded(
+                                        child: Text(
+                                          timeText,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: timeStyle,
+                                        ),
+                                      ),
+                                      if (item.hasDeadlineToday &&
+                                          !item.isDeadlineStyle) ...<Widget>[
+                                        const SizedBox(width: 4),
+                                        Icon(
+                                          Icons.flag_rounded,
+                                          size: 13,
+                                          color: c.semanticDanger,
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    task.title,
+                                    softWrap: true,
+                                    style: titleStyle,
+                                  ),
+                                ],
+                              );
+                            } else {
+                              innerContent = Row(
+                                mainAxisSize: task.isEvent
+                                    ? MainAxisSize.min
+                                    : MainAxisSize.max,
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: <Widget>[
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 2),
+                                    child: leadingIcon,
+                                  ),
+                                  const SizedBox(width: 7),
+                                  Flexible(
+                                    fit: task.isEvent
+                                        ? FlexFit.loose
+                                        : FlexFit.tight,
+                                    child: Text(
+                                      timeText != null
+                                          ? '$timeText  ${task.title}'
+                                          : task.title,
+                                      softWrap: true,
+                                      style: titleStyle,
+                                    ),
+                                  ),
+                                  if (item.hasDeadlineToday &&
+                                      !item.isDeadlineStyle) ...<Widget>[
+                                    const SizedBox(width: 6),
+                                    Padding(
+                                      padding: const EdgeInsets.only(top: 2),
+                                      child: Icon(
+                                        Icons.flag_rounded,
+                                        size: 13,
+                                        color: c.semanticDanger,
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              );
+                            }
+
+                            final barCard = GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: () => widget.onOpenTask(task.id),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 8,
+                                ),
+                                decoration: barDecoration,
+                                child: innerContent,
+                              ),
+                            );
 
                             return Align(
                               alignment: Alignment.centerLeft,
                               child: Padding(
                                 padding: EdgeInsets.only(left: left),
-                                child: SizedBox(
-                                  width: barWidth,
-                                  child: GestureDetector(
-                                    behavior: HitTestBehavior.opaque,
-                                    onTap: () => widget.onOpenTask(task.id),
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 10,
-                                        vertical: 8,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: tint.withValues(alpha: 0.14),
-                                        borderRadius: BorderRadius.circular(7),
-                                        border: Border.all(
-                                          color: tint.withValues(alpha: 0.55),
-                                          width: 1,
+                                child: fixedWidth != null
+                                    ? SizedBox(
+                                        width: fixedWidth,
+                                        child: barCard,
+                                      )
+                                    : ConstrainedBox(
+                                        constraints: BoxConstraints(
+                                          maxWidth: maxAvailWidth,
                                         ),
+                                        child: barCard,
                                       ),
-                                      child: Row(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: <Widget>[
-                                          Padding(
-                                            padding:
-                                                const EdgeInsets.only(top: 2),
-                                            child: Icon(
-                                              item.isDeadlineStyle
-                                                  ? Icons.flag_rounded
-                                                  : (task.isEvent
-                                                      ? Icons.event_rounded
-                                                      : Icons
-                                                          .radio_button_unchecked_rounded),
-                                              size: 13,
-                                              color: tint,
-                                            ),
-                                          ),
-                                          const SizedBox(width: 7),
-                                          Expanded(
-                                            child: Text(
-                                              isTimed &&
-                                                      task.scheduledTime != null
-                                                  ? '${task.scheduledTime!}  ${task.title}'
-                                                  : task.title,
-                                              softWrap: true,
-                                              style: AppTypography.bodyDesktop(c)
-                                                  .copyWith(
-                                                fontSize: 13,
-                                                fontWeight: FontWeight.w500,
-                                                color: c.textPrimary,
-                                              ),
-                                            ),
-                                          ),
-                                          if (item.hasDeadlineToday &&
-                                              !item.isDeadlineStyle) ...<Widget>[
-                                            const SizedBox(width: 6),
-                                            Padding(
-                                              padding:
-                                                  const EdgeInsets.only(top: 2),
-                                              child: Icon(
-                                                Icons.flag_rounded,
-                                                size: 13,
-                                                color: c.semanticDanger,
-                                              ),
-                                            ),
-                                          ],
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                ),
                               ),
                             );
                           },
@@ -748,9 +878,23 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
                 ),
               ],
             ),
-          );
-        },
-      ),
+          ),
+        );
+
+        return Padding(
+          padding: EdgeInsets.fromLTRB(hPad, 10, hPad, 14),
+          child: scrollableTimeline,
+        );
+      },
+    );
+
+    if (!canSwipeDay) {
+      return dayContent;
+    }
+    return _wrapSwipeSurface(
+      visibleDates: <LocalDate>[day],
+      expand: true,
+      child: dayContent,
     );
   }
 
@@ -1906,6 +2050,107 @@ class _CompactDateStepper extends StatelessWidget {
                 Icons.chevron_right_rounded,
                 size: height > 30 ? 17 : 15,
                 color: c.textSecondary,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DayZoomControls extends StatelessWidget {
+  final double zoom;
+  final double height;
+  final VoidCallback? onZoomOut;
+  final VoidCallback onReset;
+  final VoidCallback? onZoomIn;
+
+  const _DayZoomControls({
+    required this.zoom,
+    required this.height,
+    required this.onZoomOut,
+    required this.onReset,
+    required this.onZoomIn,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final innerHeight = height - 2;
+    final horizontalPad = height > 30 ? 8.0 : 6.0;
+    return Container(
+      height: height,
+      decoration: BoxDecoration(
+        color: c.isLight ? c.bgCanvas : c.bgSurface1,
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: c.borderSubtle, width: 1),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Tooltip(
+            message: 'Уменьшить масштаб',
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: onZoomOut,
+              child: Container(
+                height: innerHeight,
+                padding: EdgeInsets.symmetric(horizontal: horizontalPad),
+                alignment: Alignment.center,
+                child: Icon(
+                  Icons.remove_rounded,
+                  size: height > 30 ? 16 : 14,
+                  color: onZoomOut != null ? c.textSecondary : c.textMuted,
+                ),
+              ),
+            ),
+          ),
+          Container(
+            width: 1,
+            height: innerHeight * 0.58,
+            color: c.borderSubtle,
+          ),
+          Tooltip(
+            message: 'Сбросить масштаб (100%)',
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: onReset,
+              child: Container(
+                height: innerHeight,
+                padding: EdgeInsets.symmetric(horizontal: height > 30 ? 9 : 7),
+                alignment: Alignment.center,
+                child: Text(
+                  '${(zoom * 100).round()}%',
+                  style: AppTypography.tabular(
+                    AppTypography.meta(c).copyWith(
+                      fontSize: height > 30 ? 12 : 11.5,
+                      color: zoom > 1.0 ? c.accentPrimary : c.textPrimary,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Container(
+            width: 1,
+            height: innerHeight * 0.58,
+            color: c.borderSubtle,
+          ),
+          Tooltip(
+            message: 'Увеличить масштаб',
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: onZoomIn,
+              child: Container(
+                height: innerHeight,
+                padding: EdgeInsets.symmetric(horizontal: horizontalPad),
+                alignment: Alignment.center,
+                child: Icon(
+                  Icons.add_rounded,
+                  size: height > 30 ? 16 : 14,
+                  color: onZoomIn != null ? c.textSecondary : c.textMuted,
+                ),
               ),
             ),
           ),

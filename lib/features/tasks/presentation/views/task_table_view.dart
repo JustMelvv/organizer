@@ -767,8 +767,8 @@ class _TaskTableRowState extends ConsumerState<_TaskTableRow> {
         padding: EdgeInsets.symmetric(horizontal: widths.hPad),
         decoration: BoxDecoration(
           color: widget.selected
-              ? c.bgSurface2
-              : (_hovered ? c.bgSurface1 : c.bgCanvas),
+              ? c.activeFill
+              : (_hovered ? (c.isLight ? c.bgSurface1 : c.bgSurface1) : c.bgCanvas),
           border: Border(bottom: BorderSide(color: c.borderSubtle, width: 1)),
         ),
         child: Row(
@@ -1234,7 +1234,9 @@ class _CompactToolbarIconButton extends StatelessWidget {
           width: size,
           height: size,
           decoration: BoxDecoration(
-            color: active ? c.bgSurface3 : c.bgSurface1,
+            color: active
+                ? (c.isLight ? c.activeFill : c.bgSurface3)
+                : (c.isLight ? c.bgCanvas : c.bgSurface1),
             borderRadius: BorderRadius.circular(8),
             border: Border.all(
               color: active ? c.accentPrimary : c.borderSubtle,
@@ -1290,7 +1292,9 @@ class _GroupingSortMenu extends StatelessWidget {
           width: size,
           height: size,
           decoration: BoxDecoration(
-            color: active ? c.bgSurface3 : c.bgSurface1,
+            color: active
+                ? (c.isLight ? c.activeFill : c.bgSurface3)
+                : (c.isLight ? c.bgCanvas : c.bgSurface1),
             borderRadius: BorderRadius.circular(8),
             border: Border.all(
               color: active ? c.accentPrimary : c.borderSubtle,
@@ -2037,7 +2041,9 @@ class _SavedFilterChip extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
         decoration: BoxDecoration(
-          color: selected ? c.bgSurface3 : c.bgSurface1,
+          color: selected
+              ? (c.isLight ? c.activeFill : c.bgSurface3)
+              : (c.isLight ? c.bgCanvas : c.bgSurface1),
           borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
           border: Border.all(
             color: selected ? c.accentPrimary : c.borderSubtle,

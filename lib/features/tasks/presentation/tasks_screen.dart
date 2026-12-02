@@ -57,7 +57,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
     if (isDesktop) {
       ref.read(selectedTaskIdProvider.notifier).select(taskId);
     } else {
-      showTaskDetailBottomSheet(context, taskId: taskId);
+      openTaskDetailObsidian(context, taskId: taskId);
     }
   }
 

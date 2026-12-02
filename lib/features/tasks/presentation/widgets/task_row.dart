@@ -67,10 +67,10 @@ class _TaskRowState extends State<TaskRow> {
     final contextLabel = widget.project?.name ?? widget.area?.name;
 
     final bg = widget.selected
-        ? c.bgSurface2
+        ? (c.isLight ? c.activeFill : c.bgSurface2)
         : (_hovered ? c.bgSurface1 : c.bgCanvas);
     final border = widget.selected
-        ? c.borderStrong
+        ? (c.isLight ? c.accentPrimary.withValues(alpha: 0.35) : c.borderStrong)
         : (_hovered ? c.borderSubtle : c.borderSubtle.withValues(alpha: 0));
 
     return MouseRegion(

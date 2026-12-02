@@ -24,9 +24,11 @@ import 'package:personal_os/features/habits/presentation/habits_screen.dart';
 import 'package:personal_os/features/habits/presentation/widgets/habit_matrix_row.dart';
 import 'package:personal_os/features/health/domain/health_analytics.dart';
 import 'package:personal_os/features/tasks/data/task_repository.dart';
+import 'package:personal_os/features/tasks/presentation/tasks_providers.dart';
 import 'package:personal_os/features/tasks/presentation/tasks_screen.dart';
 import 'package:personal_os/features/tasks/presentation/views/task_calendar_view.dart';
 import 'package:personal_os/features/tasks/presentation/views/task_kanban_view.dart';
+import 'package:personal_os/features/tasks/presentation/widgets/task_detail_panel.dart';
 import 'package:personal_os/features/tasks/presentation/widgets/task_editor_dialog.dart';
 import 'package:personal_os/features/today/today_screen.dart';
 
@@ -160,11 +162,12 @@ void main() {
     final iconFinder = find.byIcon(Icons.warning_amber_rounded);
     expect(iconFinder, findsOneWidget);
 
-    // Warning icon must sit to the right of the habit title AND aligned vertically with the row center
+    // Warning icon must sit to the left of the 7 day check cells, between info and squares
     final titleBox = tester.getRect(find.text('Чтение'));
     final iconBox = tester.getRect(iconFinder);
     final rowBox = tester.getRect(find.byType(HabitMatrixRow));
-    expect(iconBox.center.dx, greaterThan(titleBox.right + 200));
+    expect(iconBox.left, greaterThan(titleBox.right));
+    expect(iconBox.right, lessThan(rowBox.right - 220));
     expect((iconBox.center.dy - rowBox.center.dy).abs(), lessThan(8.0));
   });
 
@@ -365,8 +368,12 @@ void main() {
       deletedAt: null,
     );
 
-    await tester.binding.setSurfaceSize(const Size(1280, 800));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
 
     await tester.pumpWidget(
       ProviderScope(
@@ -401,17 +408,26 @@ void main() {
     expect(find.text(today.formatFullRussian()), findsOneWidget);
     expect(find.textContaining('Длинное название задачи'), findsOneWidget);
 
-    // Switch to Day mode -> full-width timeline with no "Весь день" text, no zoom buttons, full title shown
+    // Switch to Day mode -> zoom controls shown, no "Весь день", stacked time/title when narrow
     await tester.tap(find.text('День'));
     await tester.pumpAndSettle();
     expect(find.text('Весь день'), findsNothing);
-    expect(find.text('100%'), findsNothing);
+    expect(find.text('100%'), findsOneWidget);
+    expect(find.text('11:00'), findsOneWidget);
     expect(
       find.text(
-        '11:00  Длинное название задачи на календарной линии которое должно переноситься полностью без обрезки',
+        'Длинное название задачи на календарной линии которое должно переноситься полностью без обрезки',
       ),
       findsOneWidget,
     );
+
+    // Zoom in & reset works cleanly
+    await tester.tap(find.byIcon(Icons.add_rounded));
+    await tester.pumpAndSettle();
+    expect(find.text('125%'), findsOneWidget);
+    await tester.tap(find.text('125%'));
+    await tester.pumpAndSettle();
+    expect(find.text('100%'), findsOneWidget);
 
     // Clicking "+ Задача" in Calendar opens TaskEditorDialog prefilled
     await tester.tap(find.text('+ Задача'));
@@ -435,8 +451,12 @@ void main() {
       await repo.createProject(name: 'Альфа');
     });
 
-    await tester.binding.setSurfaceSize(const Size(1280, 800));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
 
     try {
       await tester.pumpWidget(
@@ -758,8 +778,12 @@ void main() {
       expect(remainingGoals, isEmpty);
     });
 
-    await tester.binding.setSurfaceSize(const Size(1280, 800));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
 
     try {
       await tester.pumpWidget(
@@ -794,6 +818,106 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Корзина пуста'), findsOneWidget);
+    } finally {
+      await _unmountAndClose(tester, db);
+      await tester.runAsync(() async {
+        await sync.dispose();
+        if (await tempDir.exists()) await tempDir.delete(recursive: true);
+      });
+    }
+  });
+
+  testWidgets(
+      'Calendar Day events size to content and mobile opens task in Obsidian full-page view',
+      (tester) async {
+    late AppDatabase db;
+    late Directory tempDir;
+    late SyncCoordinator sync;
+    final today = LocalDate.today();
+
+    await tester.runAsync(() async {
+      db = AppDatabase(NativeDatabase.memory());
+      tempDir = await Directory.systemTemp.createTemp('obsidian_view_test_');
+      sync = SyncCoordinator(db: db, spoolDirProvider: () async => tempDir);
+      final repo = TaskRepository(db: db, sync: sync);
+      await repo.createTask(
+        title: 'Стендап',
+        isEvent: true,
+        scheduledDate: today,
+        scheduledTime: '09:00',
+      );
+      await repo.createTask(
+        title: 'Глубокая заметка',
+        descriptionMd: '# Раздел\nСодержимое в Markdown',
+      );
+    });
+
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    try {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            databaseProvider.overrideWithValue(db),
+            syncCoordinatorProvider.overrideWithValue(sync),
+          ],
+          child: MaterialApp(
+            theme: buildAppTheme(brightness: Brightness.light),
+            home: const Scaffold(body: TasksScreen()),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 120)),
+      );
+      await tester.pump();
+
+      // Verify Day calendar shrink-wraps events to content width (< 260px on 1280px wide screen)
+      await tester.tap(find.text('Календарь'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('День'));
+      await tester.pumpAndSettle();
+      final eventText = find.text('09:00  Стендап');
+      expect(eventText, findsOneWidget);
+      expect(tester.getRect(eventText).width, lessThan(200));
+
+      // Switch back to List (defaults to Входящие), open task -> expand icon sets fullWindowTaskIdProvider
+      await tester.tap(find.text('Список'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Глубокая заметка'));
+      await tester.pumpAndSettle();
+      expect(find.byType(TaskDetailPanel), findsOneWidget);
+      final expandIcon = find.byIcon(Icons.open_in_full_rounded);
+      expect(expandIcon, findsOneWidget);
+      await tester.tap(expandIcon);
+      await tester.pump();
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(TasksScreen)),
+      );
+      expect(container.read(fullWindowTaskIdProvider), isNotNull);
+
+      // Mobile default: tapping a task opens full-page Obsidian view (not bottom sheet)
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Глубокая заметка'));
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.arrow_back_rounded), findsOneWidget);
+      final obsidianPanel =
+          tester.widget<TaskDetailPanel>(find.byType(TaskDetailPanel));
+      expect(obsidianPanel.fullPage, isTrue);
+      // Obsidian order: Title above Свойства above Markdown editor
+      final titleRect = tester.getRect(find.text('Глубокая заметка'));
+      final propsRect = tester.getRect(find.text('Свойства'));
+      final descRect = tester.getRect(find.text('# Раздел\nСодержимое в Markdown'));
+      expect(titleRect.bottom, lessThanOrEqualTo(propsRect.top));
+      expect(propsRect.bottom, lessThanOrEqualTo(descRect.top));
     } finally {
       await _unmountAndClose(tester, db);
       await tester.runAsync(() async {

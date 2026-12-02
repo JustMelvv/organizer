@@ -227,8 +227,10 @@ class _CompactTaskCardState extends State<CompactTaskCard> {
           padding: const EdgeInsets.all(11),
           decoration: BoxDecoration(
             color: widget.selected
-                ? c.bgSurface3
-                : (_hovered ? c.bgSurface3.withValues(alpha: 0.72) : c.bgSurface2),
+                ? c.activeFill
+                : (_hovered
+                    ? (c.isLight ? c.bgSurface1 : c.bgSurface3.withValues(alpha: 0.72))
+                    : c.cardSurface),
             borderRadius: BorderRadius.circular(AppSpacing.radiusCard),
             border: Border.all(
               color: widget.selected

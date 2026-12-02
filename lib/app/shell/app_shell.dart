@@ -11,6 +11,7 @@ import '../../features/goals/presentation/goals_providers.dart';
 import '../../features/habits/presentation/habits_providers.dart';
 import '../../features/health/presentation/health_providers.dart';
 import '../../features/tasks/presentation/tasks_providers.dart';
+import '../../features/tasks/presentation/widgets/task_detail_panel.dart';
 import '../../platform/updates/update_providers.dart';
 import '../../platform/windows/windows_desktop_service.dart';
 import '../state/ui_prefs_provider.dart';
@@ -85,6 +86,9 @@ class _AppShellState extends ConsumerState<AppShell> {
   }
 
   void _selectBranch(int index) {
+    if (ref.read(fullWindowTaskIdProvider) != null) {
+      ref.read(fullWindowTaskIdProvider.notifier).select(null);
+    }
     if (index != DesktopSidebar.settingsBranchIndex &&
         index != DesktopSidebar.archiveBranchIndex) {
       _lastMainBranch = index;
@@ -137,6 +141,11 @@ class _AppShellState extends ConsumerState<AppShell> {
     }
     if (ctrlOrMeta && event.logicalKey == LogicalKeyboardKey.keyN) {
       _openQuickCapture();
+      return KeyEventResult.handled;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.escape &&
+        ref.read(fullWindowTaskIdProvider) != null) {
+      ref.read(fullWindowTaskIdProvider.notifier).select(null);
       return KeyEventResult.handled;
     }
 
@@ -211,6 +220,7 @@ class _AppShellState extends ConsumerState<AppShell> {
     final isDesktop = width >= AppSpacing.desktopBreakpoint;
     final currentIndex = widget.navigationShell.currentIndex;
     final updateState = ref.watch(updateControllerProvider);
+    final fullWindowTaskId = ref.watch(fullWindowTaskIdProvider);
 
     if (currentIndex != DesktopSidebar.settingsBranchIndex &&
         currentIndex != DesktopSidebar.archiveBranchIndex) {
@@ -228,7 +238,16 @@ class _AppShellState extends ConsumerState<AppShell> {
             onDismiss: () =>
                 ref.read(updateControllerProvider.notifier).dismissBanner(),
           ),
-        Expanded(child: widget.navigationShell),
+        Expanded(
+          child: isDesktop && fullWindowTaskId != null
+              ? TaskDetailPanel(
+                  taskId: fullWindowTaskId,
+                  fullPage: true,
+                  onClose: () =>
+                      ref.read(fullWindowTaskIdProvider.notifier).select(null),
+                )
+              : widget.navigationShell,
+        ),
       ],
     );
 

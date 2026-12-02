@@ -774,17 +774,17 @@ class _NewTaskActionButtonState extends State<_NewTaskActionButton> {
               decoration: BoxDecoration(
                 color: _hovered
                     ? Color.alphaBlend(
-                        c.accentPrimary.withValues(alpha: 0.12),
-                        c.bgSurface3,
+                        c.accentPrimary.withValues(alpha: c.isLight ? 0.06 : 0.12),
+                        c.isLight ? c.bgCanvas : c.bgSurface3,
                       )
-                    : c.bgSurface2,
+                    : (c.isLight ? c.bgCanvas : c.bgSurface2),
                 borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
                 border: Border.all(
                   color: _focused
                       ? c.accentPrimary
                       : (_hovered
-                          ? c.accentPrimary.withValues(alpha: 0.55)
-                          : c.borderStrong),
+                          ? c.accentPrimary.withValues(alpha: c.isLight ? 0.42 : 0.55)
+                          : (c.isLight ? c.borderStrong : c.borderStrong)),
                   width: _focused ? 1.5 : 1,
                 ),
               ),
@@ -881,7 +881,7 @@ class _CollapseIconButtonState extends State<_CollapseIconButton> {
               width: 28,
               height: 28,
               decoration: BoxDecoration(
-                color: _hovered ? c.bgSurface3 : c.bgSurface3.withValues(alpha: 0),
+                color: _hovered ? c.hoverFill : c.bgSurface3.withValues(alpha: 0),
                 borderRadius: BorderRadius.circular(6),
                 border: _focused
                     ? Border.all(color: c.accentPrimary, width: 1.5)
@@ -959,8 +959,10 @@ class _SearchTriggerButtonState extends State<_SearchTriggerButton> {
               ),
               decoration: BoxDecoration(
                 color: _hovered
-                    ? c.bgSurface2
-                    : c.bgCanvas.withValues(alpha: 0.45),
+                    ? (c.isLight ? c.bgSurface2 : c.bgSurface2)
+                    : (c.isLight
+                        ? c.bgCanvas
+                        : c.bgCanvas.withValues(alpha: 0.45)),
                 borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
                 border: Border.all(
                   color: _focused
@@ -1047,14 +1049,13 @@ class _SidebarNavItemState extends State<_SidebarNavItem> {
     final c = context.colors;
 
     final Color bg = widget.selected
-        ? Color.alphaBlend(
-            c.accentPrimary.withValues(alpha: 0.12),
-            c.bgSurface2,
-          )
-        : (_hovered ? c.bgSurface2 : c.bgSurface2.withValues(alpha: 0));
+        ? c.activeFill
+        : (_hovered
+            ? (c.isLight ? c.hoverFill : c.bgSurface2)
+            : c.bgSurface2.withValues(alpha: 0));
 
     final Color fg = widget.selected
-        ? c.textPrimary
+        ? (c.isLight ? c.accentPrimary : c.textPrimary)
         : (_hovered ? c.textPrimary : c.textSecondary);
 
     final item = AnimatedContainer(
@@ -1069,7 +1070,7 @@ class _SidebarNavItemState extends State<_SidebarNavItem> {
           color: _focused
               ? c.accentPrimary
               : (widget.selected
-                  ? c.accentPrimary.withValues(alpha: 0.35)
+                  ? c.accentPrimary.withValues(alpha: c.isLight ? 0.22 : 0.35)
                   : c.accentPrimary.withValues(alpha: 0)),
           width: _focused ? 1.5 : 1,
         ),
@@ -1206,16 +1207,20 @@ class _SidebarSubItemState extends State<_SidebarSubItem> {
             color: widget.highlightDrop
                 ? c.accentPrimary.withValues(alpha: 0.14)
                 : (widget.selected
-                    ? c.bgSurface2
+                    ? c.activeFill
                     : (_hovered
-                        ? c.bgSurface2.withValues(alpha: 0.65)
+                        ? (c.isLight
+                            ? c.hoverFill
+                            : c.bgSurface2.withValues(alpha: 0.65))
                         : c.bgSurface2.withValues(alpha: 0))),
             borderRadius: BorderRadius.circular(8),
             border: Border.all(
               color: widget.highlightDrop
                   ? c.accentPrimary
                   : (widget.selected
-                      ? c.borderSubtle
+                      ? (c.isLight
+                          ? c.accentPrimary.withValues(alpha: 0.22)
+                          : c.borderSubtle)
                       : c.borderSubtle.withValues(alpha: 0)),
               width: 1,
             ),

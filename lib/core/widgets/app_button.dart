@@ -45,7 +45,12 @@ class _AppButtonState extends State<AppButton> {
     final (Color bg, Color fg, Color border) = switch (widget.variant) {
       AppButtonVariant.primary => (
           _hovered && enabled
-              ? c.accentPrimary.withValues(alpha: 0.9)
+              ? (c.isLight
+                  ? Color.alphaBlend(
+                      const Color(0xFF000000).withValues(alpha: 0.08),
+                      c.accentPrimary,
+                    )
+                  : c.accentPrimary.withValues(alpha: 0.9))
               : c.accentPrimary,
           c.accentForeground,
           _focused && enabled
@@ -53,16 +58,20 @@ class _AppButtonState extends State<AppButton> {
               : c.accentPrimary.withValues(alpha: 0),
         ),
       AppButtonVariant.secondary => (
-          _hovered && enabled ? c.bgSurface3 : c.bgSurface2,
+          _hovered && enabled
+              ? (c.isLight ? c.bgSurface2 : c.bgSurface3)
+              : (c.isLight ? c.bgCanvas : c.bgSurface2),
           c.textPrimary,
           _focused && enabled
               ? c.accentPrimary
-              : (_hovered && enabled ? c.borderStrong : c.borderSubtle),
+              : (_hovered && enabled
+                  ? c.borderStrong
+                  : (c.isLight ? c.borderStrong : c.borderSubtle)),
         ),
       AppButtonVariant.ghost => (
           _hovered && enabled
-              ? c.bgSurface3
-              : c.bgSurface3.withValues(alpha: 0),
+              ? c.hoverFill
+              : c.hoverFill.withValues(alpha: 0),
           _hovered && enabled ? c.textPrimary : c.textSecondary,
           _focused && enabled
               ? c.accentPrimary
@@ -70,8 +79,8 @@ class _AppButtonState extends State<AppButton> {
         ),
       AppButtonVariant.danger => (
           _hovered && enabled
-              ? c.semanticDanger.withValues(alpha: 0.16)
-              : c.semanticDanger.withValues(alpha: 0.10),
+              ? c.semanticDanger.withValues(alpha: c.isLight ? 0.12 : 0.16)
+              : c.semanticDanger.withValues(alpha: c.isLight ? 0.07 : 0.10),
           c.semanticDanger,
           _focused && enabled
               ? c.semanticDanger

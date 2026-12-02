@@ -218,7 +218,7 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
                   if (isDesktop) {
                     setState(() => _selectedTaskId = t.id);
                   } else {
-                    showTaskDetailBottomSheet(context, taskId: t.id);
+                    openTaskDetailObsidian(context, taskId: t.id);
                   }
                 },
                 onRestoreTask: (t) => taskRepo.patchTask(

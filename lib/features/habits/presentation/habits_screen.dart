@@ -852,7 +852,6 @@ class _MatrixWeekHeaderRow extends StatelessWidget {
               ],
             ],
           ),
-          if (!isCompact) const SizedBox(width: 30),
         ],
       ),
     );

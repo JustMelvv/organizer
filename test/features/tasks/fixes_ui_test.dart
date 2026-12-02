@@ -364,8 +364,8 @@ void main() {
       ),
     );
     final decoBefore = containerBefore.decoration! as BoxDecoration;
-    // Resting color must share bgSurface3 RGB (alpha 0) rather than pure black 0x00000000
-    expect(decoBefore.color, lightColors.bgSurface3.withValues(alpha: 0));
+    // Resting color must share hoverFill RGB (alpha 0) rather than pure black 0x00000000
+    expect(decoBefore.color, lightColors.hoverFill.withValues(alpha: 0));
     expect(decoBefore.color!.toARGB32(), isNot(0x00000000));
 
     final gesture = await tester.createGesture(kind: PointerDeviceKind.mouse);
@@ -381,7 +381,7 @@ void main() {
       ),
     );
     final decoHovered = containerHovered.decoration! as BoxDecoration;
-    expect(decoHovered.color, lightColors.bgSurface3);
+    expect(decoHovered.color, lightColors.hoverFill);
   });
 
   test(

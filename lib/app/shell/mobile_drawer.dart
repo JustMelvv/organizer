@@ -745,7 +745,7 @@ class _DrawerActionButton extends StatelessWidget {
         height: 38,
         padding: const EdgeInsets.symmetric(horizontal: 10),
         decoration: BoxDecoration(
-          color: c.bgSurface2,
+          color: c.cardSurface,
           borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
           border: Border.all(color: c.borderSubtle, width: 1),
         ),

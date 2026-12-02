@@ -57,13 +57,15 @@ ThemeData buildAppTheme({
     scaffoldBackgroundColor: colors.bgCanvas,
     canvasColor: colors.bgCanvas,
     splashFactory: NoSplash.splashFactory,
-    highlightColor: colors.bgSurface3.withValues(alpha: 0.4),
-    hoverColor: colors.bgSurface3,
-    focusColor: colors.accentPrimary.withValues(alpha: 0.24),
+    highlightColor: isLight
+        ? colors.hoverFill
+        : colors.bgSurface3.withValues(alpha: 0.4),
+    hoverColor: isLight ? colors.hoverFill : colors.bgSurface3,
+    focusColor: colors.accentPrimary.withValues(alpha: isLight ? 0.14 : 0.24),
     dividerColor: colors.borderSubtle,
     textSelectionTheme: TextSelectionThemeData(
       cursorColor: colors.accentPrimary,
-      selectionColor: colors.accentPrimary.withValues(alpha: 0.28),
+      selectionColor: colors.accentPrimary.withValues(alpha: isLight ? 0.18 : 0.28),
       selectionHandleColor: colors.accentPrimary,
     ),
     textTheme: textTheme,
@@ -74,7 +76,7 @@ ThemeData buildAppTheme({
       space: 1,
     ),
     cardTheme: CardThemeData(
-      color: colors.bgSurface2,
+      color: isLight ? colors.bgCanvas : colors.bgSurface2,
       elevation: 0,
       surfaceTintColor: Colors.transparent,
       margin: EdgeInsets.zero,
@@ -84,7 +86,7 @@ ThemeData buildAppTheme({
       ),
     ),
     dialogTheme: DialogThemeData(
-      backgroundColor: colors.bgSurface2,
+      backgroundColor: isLight ? colors.bgCanvas : colors.bgSurface2,
       elevation: 0,
       surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(
@@ -93,7 +95,7 @@ ThemeData buildAppTheme({
       ),
     ),
     bottomSheetTheme: BottomSheetThemeData(
-      backgroundColor: colors.bgSurface1,
+      backgroundColor: isLight ? colors.bgCanvas : colors.bgSurface1,
       elevation: 0,
       surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(
@@ -110,7 +112,7 @@ ThemeData buildAppTheme({
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.zero),
     ),
     snackBarTheme: SnackBarThemeData(
-      backgroundColor: colors.bgSurface2,
+      backgroundColor: isLight ? colors.bgCanvas : colors.bgSurface2,
       contentTextStyle: AppTypography.bodyDesktop(colors),
       elevation: 0,
       behavior: SnackBarBehavior.floating,
@@ -121,7 +123,7 @@ ThemeData buildAppTheme({
     ),
     tooltipTheme: TooltipThemeData(
       decoration: BoxDecoration(
-        color: colors.bgSurface3,
+        color: isLight ? colors.bgCanvas : colors.bgSurface3,
         borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
         border: Border.all(color: colors.borderStrong, width: 1),
       ),
@@ -141,10 +143,12 @@ ThemeData buildAppTheme({
       style: ButtonStyle(
         splashFactory: NoSplash.splashFactory,
         overlayColor: WidgetStateProperty.resolveWith((states) {
-          if (states.contains(WidgetState.pressed)) return colors.bgSurface3;
+          if (states.contains(WidgetState.pressed)) return colors.pressedFill;
           if (states.contains(WidgetState.hovered) ||
               states.contains(WidgetState.focused)) {
-            return colors.bgSurface3.withValues(alpha: 0.65);
+            return isLight
+                ? colors.hoverFill
+                : colors.bgSurface3.withValues(alpha: 0.65);
           }
           return colors.bgSurface3.withValues(alpha: 0);
         }),
@@ -155,10 +159,12 @@ ThemeData buildAppTheme({
         splashFactory: NoSplash.splashFactory,
         foregroundColor: WidgetStateProperty.all(colors.textPrimary),
         overlayColor: WidgetStateProperty.resolveWith((states) {
-          if (states.contains(WidgetState.pressed)) return colors.bgSurface3;
+          if (states.contains(WidgetState.pressed)) return colors.pressedFill;
           if (states.contains(WidgetState.hovered) ||
               states.contains(WidgetState.focused)) {
-            return colors.bgSurface3.withValues(alpha: 0.65);
+            return isLight
+                ? colors.hoverFill
+                : colors.bgSurface3.withValues(alpha: 0.65);
           }
           return colors.bgSurface3.withValues(alpha: 0);
         }),
@@ -169,10 +175,12 @@ ThemeData buildAppTheme({
         splashFactory: NoSplash.splashFactory,
         foregroundColor: WidgetStateProperty.all(colors.textPrimary),
         overlayColor: WidgetStateProperty.resolveWith((states) {
-          if (states.contains(WidgetState.pressed)) return colors.bgSurface3;
+          if (states.contains(WidgetState.pressed)) return colors.pressedFill;
           if (states.contains(WidgetState.hovered) ||
               states.contains(WidgetState.focused)) {
-            return colors.bgSurface3.withValues(alpha: 0.65);
+            return isLight
+                ? colors.hoverFill
+                : colors.bgSurface3.withValues(alpha: 0.65);
           }
           return colors.bgSurface3.withValues(alpha: 0);
         }),
@@ -182,17 +190,19 @@ ThemeData buildAppTheme({
       style: ButtonStyle(
         splashFactory: NoSplash.splashFactory,
         overlayColor: WidgetStateProperty.resolveWith((states) {
-          if (states.contains(WidgetState.pressed)) return colors.bgSurface3;
+          if (states.contains(WidgetState.pressed)) return colors.pressedFill;
           if (states.contains(WidgetState.hovered) ||
               states.contains(WidgetState.focused)) {
-            return colors.bgSurface3.withValues(alpha: 0.65);
+            return isLight
+                ? colors.hoverFill
+                : colors.bgSurface3.withValues(alpha: 0.65);
           }
           return colors.bgSurface3.withValues(alpha: 0);
         }),
       ),
     ),
     popupMenuTheme: PopupMenuThemeData(
-      color: colors.bgSurface3,
+      color: isLight ? colors.bgCanvas : colors.bgSurface3,
       surfaceTintColor: Colors.transparent,
       elevation: 0,
       shape: RoundedRectangleBorder(

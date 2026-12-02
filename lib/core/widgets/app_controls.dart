@@ -49,7 +49,9 @@ class _AppIconButtonState extends State<AppIconButton> {
     final glyphSize = widget.iconSize ?? (isMobile ? 20.0 : 17.0);
 
     final bg = widget.backgroundColor ??
-        (_hovered && enabled ? c.bgSurface3 : c.bgSurface2);
+        (_hovered && enabled
+            ? (c.isLight ? c.bgSurface2 : c.bgSurface3)
+            : (c.isLight ? c.bgCanvas : c.bgSurface2));
     final border = _focused && enabled
         ? c.accentPrimary
         : (widget.borderColor ??
@@ -155,12 +157,17 @@ class _AppChoiceChipState extends State<AppChoiceChip> {
         : (isMobile ? AppSpacing.controlHeightSmMobile : AppSpacing.controlHeightSm);
 
     final bg = widget.selected
-        ? c.bgSurface3
-        : (_hovered && enabled ? c.bgSurface2 : c.bgSurface1);
+        ? (c.isLight ? c.activeFill : c.bgSurface3)
+        : (_hovered && enabled
+            ? c.bgSurface2
+            : (c.isLight ? c.bgCanvas : c.bgSurface1));
     final border = _focused && enabled
         ? c.accentPrimary
         : (widget.selected
-            ? (widget.activeBorderColor ?? c.borderStrong)
+            ? (widget.activeBorderColor ??
+                (c.isLight
+                    ? c.accentPrimary.withValues(alpha: 0.35)
+                    : c.borderStrong))
             : (_hovered && enabled ? c.borderStrong : c.borderSubtle));
     final resolvedDot = widget.dotColor ??
         (widget.dotToken != null ? c.dotColor(widget.dotToken) : null);
@@ -505,7 +512,7 @@ class AppFilterMenuButton<T> extends StatelessWidget {
       label: tooltip ?? label,
       child: PopupMenuButton<int>(
         tooltip: tooltip ?? label,
-        color: c.bgSurface2,
+        color: c.cardSurface,
         onSelected: (index) {
           if (index >= 0 && index < items.length) {
             onSelected(items[index].value);
@@ -548,10 +555,16 @@ class AppFilterMenuButton<T> extends StatelessWidget {
           height: height,
           padding: EdgeInsets.symmetric(horizontal: isMobile ? 8 : 10),
           decoration: BoxDecoration(
-            color: active ? c.bgSurface2 : c.bgSurface1,
+            color: active
+                ? (c.isLight ? c.activeFill : c.bgSurface2)
+                : (c.isLight ? c.bgCanvas : c.bgSurface1),
             borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
             border: Border.all(
-              color: active ? c.borderStrong : c.borderSubtle,
+              color: active
+                  ? (c.isLight
+                      ? c.accentPrimary.withValues(alpha: 0.35)
+                      : c.borderStrong)
+                  : c.borderSubtle,
               width: 1,
             ),
           ),

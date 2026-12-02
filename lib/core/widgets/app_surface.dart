@@ -43,12 +43,12 @@ class _AppSurfaceState extends State<AppSurface> {
 
   Color _resolveBackground(AppColors c) {
     if (_hovered && widget.onTap != null) {
-      return widget.hoverColor ?? c.bgSurface3;
+      return widget.hoverColor ?? (c.isLight ? c.bgSurface2 : c.bgSurface3);
     }
     return switch (widget.level) {
       AppSurfaceLevel.canvas => c.bgCanvas,
       AppSurfaceLevel.surface1 => c.bgSurface1,
-      AppSurfaceLevel.surface2 => c.bgSurface2,
+      AppSurfaceLevel.surface2 => c.isLight ? c.bgCanvas : c.bgSurface2,
       AppSurfaceLevel.surface3 => c.bgSurface3,
     };
   }

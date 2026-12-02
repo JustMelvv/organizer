@@ -295,7 +295,7 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
           if (isDesktop) {
             setState(() => _selectedTodayTaskId = t.id);
           } else {
-            showTaskDetailBottomSheet(context, taskId: t.id);
+            openTaskDetailObsidian(context, taskId: t.id);
           }
         },
         onDelete: () async {

@@ -139,6 +139,12 @@ final selectedTaskIdProvider =
   SelectedTaskIdNotifier.new,
 );
 
+/// Task currently expanded into the Obsidian-style full-window view on desktop.
+final fullWindowTaskIdProvider =
+    NotifierProvider<SelectedTaskIdNotifier, String?>(
+  SelectedTaskIdNotifier.new,
+);
+
 /// Incremented whenever the user navigates into the Tasks module so date-based
 /// views (Calendar, Timeline) default back to Today.
 class TasksDateResetTickNotifier extends Notifier<int> {

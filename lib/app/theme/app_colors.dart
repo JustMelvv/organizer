@@ -79,6 +79,22 @@ class AppColors extends ThemeExtension<AppColors> {
 
   bool get isLight => brightness == Brightness.light;
 
+  /// Subtle hover wash tuned for daylight vs pure-black canvases.
+  Color get hoverFill =>
+      isLight ? const Color(0xFF0F172A).withValues(alpha: 0.045) : bgSurface3;
+
+  /// Pressed feedback wash tuned for daylight vs dark surfaces.
+  Color get pressedFill =>
+      isLight ? const Color(0xFF0F172A).withValues(alpha: 0.08) : bgSurface3;
+
+  /// Tinted active nav/filter surface (light accent wash on daylight canvas).
+  Color get activeFill => isLight
+      ? Color.alphaBlend(accentPrimary.withValues(alpha: 0.09), bgCanvas)
+      : Color.alphaBlend(accentPrimary.withValues(alpha: 0.14), bgSurface2);
+
+  /// Elevated card/menu surface (pure crisp white in daylight, graphite in dark).
+  Color get cardSurface => isLight ? bgCanvas : bgSurface2;
+
   const AppColors({
     required this.brightness,
     required this.bgCanvas,
@@ -105,18 +121,18 @@ class AppColors extends ThemeExtension<AppColors> {
     Brightness brightness = Brightness.dark,
   }) {
     if (brightness == Brightness.light) {
-      const heatmapBase = Color(0xFFECEFF4);
+      const heatmapBase = Color(0xFFF1F3F8);
       final Color effectiveAccent;
       if (accent == AccentPreset.monochrome) {
         effectiveAccent = const Color(0xFF181A20);
       } else {
-        // Ensure light-mode accent achieves >= 4.5:1 contrast with white or
-        // canvas surfaces so primary buttons, icons, and links stay legible.
+        // Darken light-mode accents cleanly so primary controls, links, and
+        // active tints feel crisp on white and pass >= 4.5:1 (lum <= 0.135).
         Color candidate = accent.color;
-        if (candidate.computeLuminance() > 0.175) {
-          for (var t = 0.08; t <= 0.72; t += 0.06) {
-            final darkened = Color.lerp(candidate, const Color(0xFF0B0E14), t)!;
-            if (darkened.computeLuminance() <= 0.175) {
+        if (candidate.computeLuminance() > 0.135) {
+          for (var t = 0.04; t <= 0.80; t += 0.04) {
+            final darkened = Color.lerp(candidate, const Color(0xFF090D16), t)!;
+            if (darkened.computeLuminance() <= 0.135) {
               candidate = darkened;
               break;
             }
@@ -131,27 +147,27 @@ class AppColors extends ThemeExtension<AppColors> {
       return AppColors(
         brightness: Brightness.light,
         bgCanvas: const Color(0xFFFFFFFF),
-        bgSurface1: const Color(0xFFFBFBFD),
-        bgSurface2: const Color(0xFFF5F7FB),
-        bgSurface3: const Color(0xFFEEF1F7),
-        borderSubtle: const Color(0xFFE5E8F0),
-        borderStrong: const Color(0xFFCBD2E1),
-        textPrimary: const Color(0xFF12141A),
-        textSecondary: const Color(0xFF474E5D),
-        // >= 4.6:1 contrast even on bgSurface2 (#EDF0F5) and >= 5.8:1 on white
-        textMuted: const Color(0xFF5E6577),
+        bgSurface1: const Color(0xFFFCFCFE),
+        bgSurface2: const Color(0xFFF7F8FC),
+        bgSurface3: const Color(0xFFF1F3F8),
+        borderSubtle: const Color(0xFFE7EAF1),
+        borderStrong: const Color(0xFFD1D7E3),
+        textPrimary: const Color(0xFF111318),
+        textSecondary: const Color(0xFF424957),
+        // >= 5.5:1 contrast even on bgSurface3 (#F1F3F8) and >= 6.1:1 on white
+        textMuted: const Color(0xFF5A6273),
         accentPrimary: effectiveAccent,
         accentForeground: accentFg,
-        semanticSuccess: const Color(0xFF0F7B4E),
-        semanticWarning: const Color(0xFF9A5B04),
-        semanticDanger: const Color(0xFFC52E2E),
-        semanticImportant: const Color(0xFF9A5B04),
-        heatmapEmptyBorder: const Color(0xFFD6DBE8),
+        semanticSuccess: const Color(0xFF0E774B),
+        semanticWarning: const Color(0xFF965604),
+        semanticDanger: const Color(0xFFC22727),
+        semanticImportant: const Color(0xFF965604),
+        heatmapEmptyBorder: const Color(0xFFDADFE9),
         heatmapLevels: <Color>[
           heatmapBase,
-          Color.lerp(heatmapBase, effectiveAccent, 0.28)!,
-          Color.lerp(heatmapBase, effectiveAccent, 0.52)!,
-          Color.lerp(heatmapBase, effectiveAccent, 0.76)!,
+          Color.lerp(heatmapBase, effectiveAccent, 0.26)!,
+          Color.lerp(heatmapBase, effectiveAccent, 0.50)!,
+          Color.lerp(heatmapBase, effectiveAccent, 0.75)!,
           effectiveAccent,
         ],
       );

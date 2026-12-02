@@ -427,7 +427,23 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
                       ),
                     ),
                   ),
-                  const SizedBox(width: 10),
+                  const SizedBox(width: 8),
+                  SizedBox(
+                    width: 24,
+                    child: showWarningIcon
+                        ? Center(
+                            child: Tooltip(
+                              message: 'Под угрозой',
+                              child: Icon(
+                                Icons.warning_amber_rounded,
+                                size: 20,
+                                color: c.semanticWarning,
+                              ),
+                            ),
+                          )
+                        : null,
+                  ),
+                  const SizedBox(width: 6),
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: <Widget>[
@@ -446,22 +462,6 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
                         ),
                       ],
                     ],
-                  ),
-                  const SizedBox(width: 6),
-                  SizedBox(
-                    width: 24,
-                    child: showWarningIcon
-                        ? Center(
-                            child: Tooltip(
-                              message: 'Под угрозой',
-                              child: Icon(
-                                Icons.warning_amber_rounded,
-                                size: 20,
-                                color: c.semanticWarning,
-                              ),
-                            ),
-                          )
-                        : null,
                   ),
                 ],
               ),

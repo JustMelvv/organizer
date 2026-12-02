@@ -252,7 +252,7 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog> {
             } else {
               WidgetsBinding.instance.addPostFrameCallback((_) {
                 if (context.mounted) {
-                  showTaskDetailBottomSheet(context, taskId: t.id);
+                  openTaskDetailObsidian(context, taskId: t.id);
                 }
               });
             }
