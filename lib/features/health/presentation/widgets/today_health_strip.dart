@@ -257,8 +257,8 @@ class _TodayHealthStripState extends ConsumerState<TodayHealthStrip> {
                           padding: const EdgeInsets.symmetric(horizontal: 10),
                           decoration: BoxDecoration(
                             color: activeLog?.workoutFlag == true
-                                ? c.semanticSuccess.withValues(alpha: 0.14)
-                                : c.bgSurface2,
+                                ? c.semanticSuccess.withValues(alpha: c.isLight ? 0.10 : 0.14)
+                                : c.controlSurface,
                             borderRadius: BorderRadius.circular(
                               AppSpacing.radiusControl,
                             ),
@@ -311,8 +311,8 @@ class _TodayHealthStripState extends ConsumerState<TodayHealthStrip> {
                           padding: const EdgeInsets.symmetric(horizontal: 10),
                           decoration: BoxDecoration(
                             color: hasNote
-                                ? c.accentPrimary.withValues(alpha: 0.12)
-                                : c.bgSurface2,
+                                ? c.selectedSurface
+                                : c.controlSurface,
                             borderRadius: BorderRadius.circular(
                               AppSpacing.radiusControl,
                             ),

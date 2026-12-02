@@ -123,7 +123,7 @@ class MobileDrawer extends ConsumerWidget {
                       height: 44,
                       padding: const EdgeInsets.symmetric(horizontal: 12),
                       decoration: BoxDecoration(
-                        color: c.bgSurface2,
+                        color: c.controlSurface,
                         borderRadius: BorderRadius.circular(
                           AppSpacing.radiusControl,
                         ),
@@ -165,7 +165,7 @@ class MobileDrawer extends ConsumerWidget {
                       height: 42,
                       padding: const EdgeInsets.symmetric(horizontal: 12),
                       decoration: BoxDecoration(
-                        color: c.bgSurface2,
+                        color: c.controlSurface,
                         borderRadius: BorderRadius.circular(
                           AppSpacing.radiusControl,
                         ),
@@ -506,8 +506,8 @@ class MobileDrawer extends ConsumerWidget {
                         padding: const EdgeInsets.symmetric(horizontal: 12),
                         decoration: BoxDecoration(
                           color: isSyncing
-                              ? c.accentPrimary.withValues(alpha: 0.14)
-                              : c.bgSurface2,
+                              ? c.selectedSurface
+                              : c.controlSurface,
                           borderRadius: BorderRadius.circular(
                             AppSpacing.radiusControl,
                           ),

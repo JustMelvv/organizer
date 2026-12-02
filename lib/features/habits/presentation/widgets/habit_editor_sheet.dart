@@ -715,7 +715,7 @@ class _HabitEditorDialogState extends ConsumerState<HabitEditorDialog> {
                                     vertical: 6,
                                   ),
                                   decoration: BoxDecoration(
-                                    color: c.bgSurface3,
+                                    color: c.selectedSurface,
                                     borderRadius: BorderRadius.circular(
                                       AppSpacing.radiusControl,
                                     ),
@@ -908,8 +908,8 @@ class _HabitEditorDialogState extends ConsumerState<HabitEditorDialog> {
                                           color: (_reminderWeekdaysMask &
                                                       (1 << d)) !=
                                                   0
-                                              ? c.bgSurface3
-                                              : c.bgSurface2,
+                                              ? c.selectedSurface
+                                              : c.controlSurface,
                                           borderRadius:
                                               BorderRadius.circular(8),
                                           border: Border.all(
@@ -1009,7 +1009,7 @@ class _ChoiceChip extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
         decoration: BoxDecoration(
-          color: selected ? c.bgSurface3 : c.bgSurface2,
+          color: selected ? c.selectedSurface : c.controlSurface,
           borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
           border: Border.all(
             color: selected ? c.accentPrimary : c.borderSubtle,

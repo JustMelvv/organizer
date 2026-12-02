@@ -157,10 +157,10 @@ class _AppChoiceChipState extends State<AppChoiceChip> {
         : (isMobile ? AppSpacing.controlHeightSmMobile : AppSpacing.controlHeightSm);
 
     final bg = widget.selected
-        ? (c.isLight ? c.activeFill : c.bgSurface3)
+        ? c.selectedSurface
         : (_hovered && enabled
-            ? c.bgSurface2
-            : (c.isLight ? c.bgCanvas : c.bgSurface1));
+            ? (c.isLight ? c.hoverFill : c.bgSurface2)
+            : c.controlSurface);
     final border = _focused && enabled
         ? c.accentPrimary
         : (widget.selected
@@ -423,7 +423,7 @@ class AppMetricCard extends StatelessWidget {
     return Container(
       padding: padding,
       decoration: BoxDecoration(
-        color: c.bgSurface2,
+        color: c.cardSurface,
         borderRadius: BorderRadius.circular(AppSpacing.radiusCard),
         border: Border.all(color: c.borderSubtle, width: 1),
       ),
@@ -595,6 +595,58 @@ class AppFilterMenuButton<T> extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Fires [onTap] immediately with zero double-tap timeout lag, while still
+/// triggering [onDoubleTap] when a second tap arrives within 360ms.
+class InstantDoubleTapDetector extends StatefulWidget {
+  final VoidCallback onTap;
+  final VoidCallback? onDoubleTap;
+  final HitTestBehavior behavior;
+  final Widget child;
+
+  const InstantDoubleTapDetector({
+    super.key,
+    required this.onTap,
+    this.onDoubleTap,
+    this.behavior = HitTestBehavior.opaque,
+    required this.child,
+  });
+
+  @override
+  State<InstantDoubleTapDetector> createState() =>
+      _InstantDoubleTapDetectorState();
+}
+
+class _InstantDoubleTapDetectorState extends State<InstantDoubleTapDetector> {
+  DateTime? _lastTapAt;
+
+  void _handleTap() {
+    final onDouble = widget.onDoubleTap;
+    if (onDouble == null) {
+      widget.onTap();
+      return;
+    }
+    final now = DateTime.now();
+    final prev = _lastTapAt;
+    if (prev != null &&
+        now.difference(prev) <= const Duration(milliseconds: 360)) {
+      _lastTapAt = null;
+      onDouble();
+      return;
+    }
+    _lastTapAt = now;
+    widget.onTap();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: widget.behavior,
+      onTap: _handleTap,
+      child: widget.child,
     );
   }
 }

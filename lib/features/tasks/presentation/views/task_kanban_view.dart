@@ -53,6 +53,7 @@ class TaskKanbanView extends ConsumerStatefulWidget {
   final String? selectedTaskId;
   final bool isDesktop;
   final ValueChanged<String> onOpenTask;
+  final ValueChanged<String>? onOpenTaskFullScreen;
 
   const TaskKanbanView({
     super.key,
@@ -69,6 +70,7 @@ class TaskKanbanView extends ConsumerStatefulWidget {
     required this.selectedTaskId,
     required this.isDesktop,
     required this.onOpenTask,
+    this.onOpenTaskFullScreen,
   });
 
   /// Compares two tasks by their nearest date (`scheduledDate` or `deadline`),
@@ -390,6 +392,7 @@ class _TaskKanbanViewState extends ConsumerState<TaskKanbanView> {
                         },
                         onSubmitInlineAdd: () => _submitInlineAdd(col),
                         onOpenTask: widget.onOpenTask,
+                        onOpenTaskFullScreen: widget.onOpenTaskFullScreen,
                         onToggleComplete: (task) => ref
                             .read(taskRepositoryProvider)
                             .toggleTaskCompletion(task, today: widget.today),
@@ -443,6 +446,7 @@ class _KanbanColumnWidget extends StatelessWidget {
   final VoidCallback onCancelInlineAdd;
   final VoidCallback onSubmitInlineAdd;
   final ValueChanged<String> onOpenTask;
+  final ValueChanged<String>? onOpenTaskFullScreen;
   final ValueChanged<Task> onToggleComplete;
   final ValueChanged<double>? onPanBoard;
   final ValueChanged<DragUpdateDetails>? onTaskDragUpdate;
@@ -466,6 +470,7 @@ class _KanbanColumnWidget extends StatelessWidget {
     required this.onCancelInlineAdd,
     required this.onSubmitInlineAdd,
     required this.onOpenTask,
+    this.onOpenTaskFullScreen,
     required this.onToggleComplete,
     this.onPanBoard,
     this.onTaskDragUpdate,
@@ -589,6 +594,9 @@ class _KanbanColumnWidget extends StatelessWidget {
                             autoUrgentDays: autoUrgentDays,
                             selected: isDesktop && selectedTaskId == task.id,
                             onTap: () => onOpenTask(task.id),
+                            onDoubleTap: onOpenTaskFullScreen != null
+                                ? () => onOpenTaskFullScreen!(task.id)
+                                : null,
                             onToggleComplete: () => onToggleComplete(task),
                           ),
                         ),

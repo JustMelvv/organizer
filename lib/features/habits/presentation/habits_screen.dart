@@ -207,7 +207,7 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
     final weekMenuButton = mode != HabitScreenMode.tracker
         ? null
         : PopupMenuButton<String>(
-            color: c.bgSurface2,
+            color: c.cardSurface,
             tooltip: 'Выбор недели ($weekRangeLabel)',
             onSelected: (action) async {
               final notifier = ref.read(selectedWeekStartProvider.notifier);
@@ -285,7 +285,7 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
                     ? AppSpacing.controlHeightSm
                     : AppSpacing.controlHeightSmMobile,
                 decoration: BoxDecoration(
-                  color: !isCurrentWeek ? c.bgSurface2 : c.bgSurface1,
+                  color: !isCurrentWeek ? c.selectedSurface : c.controlSurface,
                   borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
                   border: Border.all(
                     color: !isCurrentWeek ? c.accentPrimary : c.borderSubtle,

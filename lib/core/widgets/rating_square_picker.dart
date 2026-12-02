@@ -115,9 +115,13 @@ class _SquareCellState extends State<_SquareCell> {
 
     final double fillAlpha = isExact
         ? (c.isLight ? 0.92 : 0.88)
-        : (0.16 + 0.12 * widget.number).clamp(0.16, 0.72);
-    final Color bg =
-        isLit ? widget.accent.withValues(alpha: fillAlpha) : c.bgSurface1;
+        : (0.14 + 0.10 * widget.number).clamp(0.14, 0.56);
+    final Color bg = isLit
+        ? Color.alphaBlend(
+            widget.accent.withValues(alpha: fillAlpha),
+            c.isLight ? c.bgCanvas : c.bgSurface1,
+          )
+        : c.controlSurface;
     final Color border = _focused
         ? c.accentPrimary
         : (isLit
@@ -125,7 +129,9 @@ class _SquareCellState extends State<_SquareCell> {
             : c.borderSubtle);
     final Color textColor = isExact
         ? c.accentForeground
-        : (isLit ? (c.isLight ? c.textPrimary : Colors.white) : c.textSecondary);
+        : (isLit
+            ? (bg.computeLuminance() < 0.36 ? Colors.white : c.textPrimary)
+            : c.textSecondary);
 
     return Semantics(
       button: true,

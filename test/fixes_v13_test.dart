@@ -902,6 +902,19 @@ void main() {
       );
       expect(container.read(fullWindowTaskIdProvider), isNotNull);
 
+      // Double-click on task row opens full-window Obsidian mode immediately
+      container.read(fullWindowTaskIdProvider.notifier).select(null);
+      await tester.pump();
+      final listTitle = find.descendant(
+        of: find.byType(TasksScreen),
+        matching: find.text('Глубокая заметка'),
+      ).first;
+      await tester.tap(listTitle);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tap(listTitle);
+      await tester.pump();
+      expect(container.read(fullWindowTaskIdProvider), isNotNull);
+
       // Mobile default: tapping a task opens full-page Obsidian view (not bottom sheet)
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1.0;
@@ -918,6 +931,15 @@ void main() {
       final descRect = tester.getRect(find.text('# Раздел\nСодержимое в Markdown'));
       expect(titleRect.bottom, lessThanOrEqualTo(propsRect.top));
       expect(propsRect.bottom, lessThanOrEqualTo(descRect.top));
+
+      // Resize Obsidian fullPage view wide (1280x800): multiple properties sit in one row
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1.0;
+      await tester.pumpAndSettle();
+      final deadlineRect = tester.getRect(find.text('Дедлайн'));
+      final planRect = tester.getRect(find.text('План'));
+      expect((deadlineRect.center.dy - planRect.center.dy).abs(), lessThan(8.0));
+      expect(planRect.left, greaterThan(deadlineRect.right));
     } finally {
       await _unmountAndClose(tester, db);
       await tester.runAsync(() async {

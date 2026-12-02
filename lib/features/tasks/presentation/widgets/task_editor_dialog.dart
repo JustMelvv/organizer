@@ -673,7 +673,7 @@ class _TaskDialogPill extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
         decoration: BoxDecoration(
-          color: selected ? c.bgSurface3 : c.bgSurface2,
+          color: selected ? c.selectedSurface : c.controlSurface,
           borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
           border: Border.all(
             color: selected ? tint : c.borderSubtle,

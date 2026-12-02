@@ -152,7 +152,7 @@ class _WindowCaptionBtnState extends State<_WindowCaptionBtn> {
   Widget build(BuildContext context) {
     final c = context.colors;
     final bg = _hovered
-        ? (widget.isClose ? const Color(0xFFC42B1C) : c.bgSurface3)
+        ? (widget.isClose ? const Color(0xFFC42B1C) : c.hoverFill)
         : Colors.transparent;
     final fg = _hovered
         ? (widget.isClose ? Colors.white : c.textPrimary)

@@ -33,6 +33,7 @@ class TaskTableView extends ConsumerStatefulWidget {
   final String? selectedTaskId;
   final bool isDesktop;
   final ValueChanged<String> onOpenTask;
+  final ValueChanged<String>? onOpenTaskFullScreen;
 
   const TaskTableView({
     super.key,
@@ -49,6 +50,7 @@ class TaskTableView extends ConsumerStatefulWidget {
     required this.selectedTaskId,
     required this.isDesktop,
     required this.onOpenTask,
+    this.onOpenTaskFullScreen,
   });
 
   @override
@@ -488,6 +490,14 @@ class _TaskTableViewState extends ConsumerState<TaskTableView> {
                                                         task.id,
                                                 onOpenTask: () =>
                                                     widget.onOpenTask(task.id),
+                                                onOpenTaskFullScreen: widget
+                                                            .onOpenTaskFullScreen !=
+                                                        null
+                                                    ? () => widget
+                                                        .onOpenTaskFullScreen!(
+                                                        task.id,
+                                                      )
+                                                    : null,
                                               ),
                                           ],
                                         ],
@@ -556,6 +566,13 @@ class _TaskTableViewState extends ConsumerState<TaskTableView> {
                                     today: widget.today,
                                     autoUrgentDays: widget.autoUrgentDays,
                                     onOpenTask: () => widget.onOpenTask(task.id),
+                                    onOpenTaskFullScreen:
+                                        widget.onOpenTaskFullScreen != null
+                                            ? () =>
+                                                widget.onOpenTaskFullScreen!(
+                                                  task.id,
+                                                )
+                                            : null,
                                   ),
                               ],
                             ],
@@ -709,6 +726,7 @@ class _TaskTableRow extends ConsumerStatefulWidget {
   final int autoUrgentDays;
   final bool selected;
   final VoidCallback onOpenTask;
+  final VoidCallback? onOpenTaskFullScreen;
 
   const _TaskTableRow({
     required this.task,
@@ -724,6 +742,7 @@ class _TaskTableRow extends ConsumerStatefulWidget {
     required this.autoUrgentDays,
     required this.selected,
     required this.onOpenTask,
+    this.onOpenTaskFullScreen,
   });
 
   @override
@@ -855,9 +874,10 @@ class _TaskTableRowState extends ConsumerState<_TaskTableRow> {
           // Title -> opens inspector
           SizedBox(
             width: widths.title,
-            child: GestureDetector(
+            child: InstantDoubleTapDetector(
               behavior: HitTestBehavior.opaque,
               onTap: widget.onOpenTask,
+              onDoubleTap: widget.onOpenTaskFullScreen,
               child: Padding(
                 padding: const EdgeInsets.only(right: 10),
                 child: Row(
@@ -1655,6 +1675,7 @@ class _MobileTaskTableRow extends ConsumerWidget {
   final LocalDate today;
   final int autoUrgentDays;
   final VoidCallback onOpenTask;
+  final VoidCallback? onOpenTaskFullScreen;
 
   const _MobileTaskTableRow({
     required this.task,
@@ -1668,6 +1689,7 @@ class _MobileTaskTableRow extends ConsumerWidget {
     required this.today,
     required this.autoUrgentDays,
     required this.onOpenTask,
+    this.onOpenTaskFullScreen,
   });
 
   @override
@@ -1762,9 +1784,10 @@ class _MobileTaskTableRow extends ConsumerWidget {
                 ),
               const SizedBox(width: 8),
               Expanded(
-                child: GestureDetector(
+                child: InstantDoubleTapDetector(
                   behavior: HitTestBehavior.opaque,
                   onTap: onOpenTask,
+                  onDoubleTap: onOpenTaskFullScreen,
                   child: Row(
                     children: <Widget>[
                       Expanded(

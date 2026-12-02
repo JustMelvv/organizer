@@ -33,6 +33,7 @@ class TaskCalendarView extends ConsumerStatefulWidget {
   final String? selectedTaskId;
   final bool isDesktop;
   final ValueChanged<String> onOpenTask;
+  final ValueChanged<String>? onOpenTaskFullScreen;
 
   const TaskCalendarView({
     super.key,
@@ -46,6 +47,7 @@ class TaskCalendarView extends ConsumerStatefulWidget {
     required this.selectedTaskId,
     required this.isDesktop,
     required this.onOpenTask,
+    this.onOpenTaskFullScreen,
   });
 
   @override
@@ -422,6 +424,7 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
                           projectById: widget.projectById,
                           areaById: widget.areaById,
                           onOpenTask: widget.onOpenTask,
+                          onOpenTaskFullScreen: widget.onOpenTaskFullScreen,
                           onClearDateAccept: (t) => _scheduleTask(t, null),
                         ),
                     ],
@@ -450,6 +453,7 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
                           projectById: widget.projectById,
                           areaById: widget.areaById,
                           onOpenTask: widget.onOpenTask,
+                          onOpenTaskFullScreen: widget.onOpenTaskFullScreen,
                           onClearDateAccept: (t) => _scheduleTask(t, null),
                         ),
                     ],
@@ -841,9 +845,12 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
                               );
                             }
 
-                            final barCard = GestureDetector(
+                            final barCard = InstantDoubleTapDetector(
                               behavior: HitTestBehavior.opaque,
                               onTap: () => widget.onOpenTask(task.id),
+                              onDoubleTap: widget.onOpenTaskFullScreen != null
+                                  ? () => widget.onOpenTaskFullScreen!(task.id)
+                                  : null,
                               child: Container(
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 10,
@@ -1064,6 +1071,8 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
                                   _openCreateTaskForDate(clicked);
                                 },
                                 onOpenTask: widget.onOpenTask,
+                                onOpenTaskFullScreen:
+                                    widget.onOpenTaskFullScreen,
                                 onDropTask: (t) =>
                                     _scheduleTask(t, dates[w * 7 + d]),
                               ),
@@ -1244,8 +1253,11 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
               child: Row(
                 children: <Widget>[
                   Expanded(
-                    child: GestureDetector(
+                    child: InstantDoubleTapDetector(
                       onTap: () => widget.onOpenTask(t.id),
+                      onDoubleTap: widget.onOpenTaskFullScreen != null
+                          ? () => widget.onOpenTaskFullScreen!(t.id)
+                          : null,
                       child: Text(
                         t.title,
                         maxLines: 1,
@@ -1285,6 +1297,9 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
           onToggleComplete: () =>
               repo.toggleTaskCompletion(t, today: widget.today),
           onTap: () => widget.onOpenTask(t.id),
+          onDoubleTap: widget.onOpenTaskFullScreen != null
+              ? () => widget.onOpenTaskFullScreen!(t.id)
+              : null,
         ),
         if (!widget.isDesktop)
           Padding(
@@ -1393,7 +1408,7 @@ class _WeekStripDayTile extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
         constraints: const BoxConstraints(minHeight: 68),
         decoration: BoxDecoration(
-          color: selected ? c.bgSurface3 : c.bgSurface1,
+          color: selected ? c.selectedSurface : c.controlSurface,
           borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
           border: Border.all(
             color: selected
@@ -1491,6 +1506,7 @@ class _DesktopDayCell extends StatelessWidget {
   final Map<String, Project> projectById;
   final VoidCallback onSelectDay;
   final ValueChanged<String> onOpenTask;
+  final ValueChanged<String>? onOpenTaskFullScreen;
   final ValueChanged<Task> onDropTask;
 
   const _DesktopDayCell({
@@ -1503,6 +1519,7 @@ class _DesktopDayCell extends StatelessWidget {
     required this.projectById,
     required this.onSelectDay,
     required this.onOpenTask,
+    this.onOpenTaskFullScreen,
     required this.onDropTask,
   });
 
@@ -1527,8 +1544,10 @@ class _DesktopDayCell extends StatelessWidget {
             padding: const EdgeInsets.all(6),
             decoration: BoxDecoration(
               color: targeted
-                  ? c.accentPrimary.withValues(alpha: 0.12)
-                  : (inFocusedMonth ? c.bgSurface2 : c.bgSurface1),
+                  ? c.selectedSurface
+                  : (inFocusedMonth
+                      ? c.cardSurface
+                      : (c.isLight ? c.bgSurface2 : c.bgSurface1)),
               borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
               border: Border.all(
                 color: targeted
@@ -1581,6 +1600,9 @@ class _DesktopDayCell extends StatelessWidget {
                           hasDeadlineToday:
                               LocalDate.tryParse(t.deadline) == date,
                           onTap: () => onOpenTask(t.id),
+                          onDoubleTap: onOpenTaskFullScreen != null
+                              ? () => onOpenTaskFullScreen!(t.id)
+                              : null,
                         ),
                       for (final t in separateDeadlines)
                         _CalendarTaskChip(
@@ -1591,6 +1613,9 @@ class _DesktopDayCell extends StatelessWidget {
                           isDeadlineOnly: true,
                           hasDeadlineToday: true,
                           onTap: () => onOpenTask(t.id),
+                          onDoubleTap: onOpenTaskFullScreen != null
+                              ? () => onOpenTaskFullScreen!(t.id)
+                              : null,
                         ),
                     ],
                   ),
@@ -1610,6 +1635,7 @@ class _CalendarTaskChip extends StatelessWidget {
   final bool isDeadlineOnly;
   final bool hasDeadlineToday;
   final VoidCallback onTap;
+  final VoidCallback? onDoubleTap;
 
   const _CalendarTaskChip({
     required this.task,
@@ -1617,6 +1643,7 @@ class _CalendarTaskChip extends StatelessWidget {
     required this.isDeadlineOnly,
     required this.hasDeadlineToday,
     required this.onTap,
+    this.onDoubleTap,
   });
 
   @override
@@ -1637,12 +1664,13 @@ class _CalendarTaskChip extends StatelessWidget {
       bgColor = c.semanticDanger.withValues(alpha: 0.10);
       borderColor = c.semanticDanger.withValues(alpha: 0.45);
     } else {
-      bgColor = c.bgSurface3;
+      bgColor = c.subtleBadgeSurface;
       borderColor = c.borderSubtle;
     }
 
-    final chip = GestureDetector(
+    final chip = InstantDoubleTapDetector(
       onTap: onTap,
+      onDoubleTap: onDoubleTap,
       child: Container(
         margin: const EdgeInsets.only(bottom: 3),
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
@@ -1696,6 +1724,7 @@ class _UnscheduledDesktopSidebar extends StatelessWidget {
   final Map<String, Project> projectById;
   final Map<String, Area> areaById;
   final ValueChanged<String> onOpenTask;
+  final ValueChanged<String>? onOpenTaskFullScreen;
   final ValueChanged<Task> onClearDateAccept;
 
   const _UnscheduledDesktopSidebar({
@@ -1703,6 +1732,7 @@ class _UnscheduledDesktopSidebar extends StatelessWidget {
     required this.projectById,
     required this.areaById,
     required this.onOpenTask,
+    this.onOpenTaskFullScreen,
     required this.onClearDateAccept,
   });
 
@@ -1775,15 +1805,18 @@ class _UnscheduledDesktopSidebar extends StatelessWidget {
                           return TaskDraggableWrapper(
                             task: t,
                             feedbackWidth: 210,
-                            child: GestureDetector(
+                            child: InstantDoubleTapDetector(
                               onTap: () => onOpenTask(t.id),
+                              onDoubleTap: onOpenTaskFullScreen != null
+                                  ? () => onOpenTaskFullScreen!(t.id)
+                                  : null,
                               child: Container(
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 10,
                                   vertical: 8,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: c.bgSurface2,
+                                  color: c.cardSurface,
                                   borderRadius: BorderRadius.circular(
                                     AppSpacing.radiusControl,
                                   ),
@@ -1855,7 +1888,7 @@ class _MobileDayTile extends StatelessWidget {
         height: 46,
         margin: const EdgeInsets.all(2),
         decoration: BoxDecoration(
-          color: selected ? c.bgSurface3 : c.bgSurface2,
+          color: selected ? c.selectedSurface : c.controlSurface,
           borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
           border: Border.all(
             color: selected

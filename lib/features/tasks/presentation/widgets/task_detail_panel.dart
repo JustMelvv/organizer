@@ -732,9 +732,14 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
                   if (attachedTagIds.isNotEmpty) '#${attachedTagIds.length}',
                 ];
 
-                Widget buildPropertiesContainer(List<Widget> rows) => Container(
+                Widget buildPropertiesContainer(
+                  List<Widget> rows, {
+                  int columns = 1,
+                }) {
+                  if (columns <= 1) {
+                    return Container(
                       decoration: BoxDecoration(
-                        color: c.bgSurface2,
+                        color: c.cardSurface,
                         borderRadius:
                             BorderRadius.circular(AppSpacing.radiusCard),
                         border: Border.all(color: c.borderSubtle, width: 1),
@@ -744,6 +749,72 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
                         children: rows,
                       ),
                     );
+                  }
+
+                  final items = <({Widget row, List<Widget> extras})>[];
+                  for (final w in rows) {
+                    if (w is Divider) continue;
+                    if (w is _PropertyRow) {
+                      items.add((row: w, extras: <Widget>[]));
+                    } else if (items.isNotEmpty) {
+                      items.last.extras.add(w);
+                    }
+                  }
+
+                  final gridRows = <Widget>[];
+                  for (var i = 0; i < items.length; i += columns) {
+                    if (gridRows.isNotEmpty) {
+                      gridRows.add(Divider(color: c.borderSubtle, height: 1));
+                    }
+                    final end = math.min(i + columns, items.length);
+                    final chunk = items.sublist(i, end);
+                    final chunkExtras = <Widget>[
+                      for (final entry in chunk) ...entry.extras,
+                    ];
+
+                    gridRows.add(
+                      IntrinsicHeight(
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: <Widget>[
+                            for (var j = 0; j < columns; j++) ...<Widget>[
+                              if (j > 0)
+                                VerticalDivider(
+                                  width: 1,
+                                  thickness: 1,
+                                  color: c.borderSubtle,
+                                ),
+                              Expanded(
+                                child: j < chunk.length
+                                    ? Align(
+                                        alignment: Alignment.centerLeft,
+                                        child: chunk[j].row,
+                                      )
+                                    : const SizedBox.shrink(),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    );
+                    for (final extra in chunkExtras) {
+                      gridRows.add(extra);
+                    }
+                  }
+
+                  return Container(
+                    decoration: BoxDecoration(
+                      color: c.cardSurface,
+                      borderRadius:
+                          BorderRadius.circular(AppSpacing.radiusCard),
+                      border: Border.all(color: c.borderSubtle, width: 1),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: gridRows,
+                    ),
+                  );
+                }
 
                 final propertyRows = <Widget>[
                       if (!task.isEvent) ...<Widget>[
@@ -911,7 +982,9 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
                         Container(
                           padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
                           decoration: BoxDecoration(
-                            color: c.bgSurface1.withValues(alpha: 0.65),
+                            color: c.isLight
+                                ? c.bgSurface2
+                                : c.bgSurface1.withValues(alpha: 0.65),
                             border: Border(
                               top: BorderSide(color: c.borderSubtle, width: 1),
                             ),
@@ -1160,7 +1233,9 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
                         Container(
                           padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
                           decoration: BoxDecoration(
-                            color: c.bgSurface1.withValues(alpha: 0.65),
+                            color: c.isLight
+                                ? c.bgSurface2
+                                : c.bgSurface1.withValues(alpha: 0.65),
                             border: Border(
                               top: BorderSide(color: c.borderSubtle, width: 1),
                             ),
@@ -1735,7 +1810,9 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
                         Container(
                           padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
                           decoration: BoxDecoration(
-                            color: c.bgSurface1.withValues(alpha: 0.65),
+                            color: c.isLight
+                                ? c.bgSurface2
+                                : c.bgSurface1.withValues(alpha: 0.65),
                             border: Border(
                               top: BorderSide(color: c.borderSubtle, width: 1),
                             ),
@@ -1872,14 +1949,29 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
                 if (widget.fullPage) {
                   return LayoutBuilder(
                     builder: (layoutCtx, viewport) {
-                      final hPad = isDesktop ? 36.0 : 18.0;
+                      final hPad = viewport.maxWidth >= 900
+                          ? 40.0
+                          : (viewport.maxWidth >= 600 ? 24.0 : 16.0);
+                      final maxContentWidth = math.min(
+                        math.max(240.0, viewport.maxWidth - hPad * 2),
+                        1140.0,
+                      );
+                      final propColumns = maxContentWidth >= 980
+                          ? 3
+                          : (maxContentWidth >= 660 ? 2 : 1);
+                      final responsivePropertiesSection =
+                          buildPropertiesContainer(
+                        propertyRows,
+                        columns: propColumns,
+                      );
+
                       return SingleChildScrollView(
                         controller: widget.scrollController,
                         padding: EdgeInsets.fromLTRB(hPad, 22, hPad, 32),
                         child: Center(
                           child: ConstrainedBox(
                             constraints: BoxConstraints(
-                              maxWidth: 760,
+                              maxWidth: maxContentWidth,
                               minHeight: math.max(0.0, viewport.maxHeight - 54),
                             ),
                             child: Column(
@@ -1942,7 +2034,7 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
                                 ),
                                 if (_propertiesExpanded) ...<Widget>[
                                   const SizedBox(height: 6),
-                                  propertiesSection,
+                                  responsivePropertiesSection,
                                 ],
                                 if (subtasksBlock.isNotEmpty) ...<Widget>[
                                   const SizedBox(height: 14),

@@ -69,10 +69,10 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
                 : (_hovered ? c.borderStrong : c.borderSubtle)));
 
     final Color bgColor = widget.selected
-        ? c.bgSurface2
+        ? c.selectedSurface
         : ((isAtRisk && !isAntiLimitAtRisk)
             ? c.semanticWarning.withValues(alpha: 0.05)
-            : (_hovered ? c.bgSurface2 : c.bgSurface1));
+            : (_hovered ? c.hoverFill : c.cardSurface));
 
     final hasArea = widget.area != null;
     final habitColor =
@@ -551,8 +551,8 @@ class _MedicationDoseChipsRow extends StatelessWidget {
                   ),
                   decoration: BoxDecoration(
                     color: taken
-                        ? accentColor.withValues(alpha: 0.18)
-                        : c.bgSurface2,
+                        ? accentColor.withValues(alpha: c.isLight ? 0.12 : 0.18)
+                        : c.controlSurface,
                     borderRadius: BorderRadius.circular(6),
                     border: Border.all(
                       color: taken
@@ -655,10 +655,10 @@ class _MatrixDayCell extends StatelessWidget {
 
     Color bg = isScheduledWeekday
         ? Color.alphaBlend(
-            habitColor.withValues(alpha: c.isLight ? 0.13 : 0.11),
-            c.bgSurface2,
+            habitColor.withValues(alpha: c.isLight ? 0.10 : 0.11),
+            c.subtleBadgeSurface,
           )
-        : c.bgSurface2;
+        : c.subtleBadgeSurface;
     Color border = isToday
         ? c.borderStrong
         : (isScheduledWeekday

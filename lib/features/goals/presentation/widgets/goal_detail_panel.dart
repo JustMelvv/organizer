@@ -558,7 +558,9 @@ class _GoalDetailPanelState extends ConsumerState<GoalDetailPanel> {
                             vertical: 6,
                           ),
                           decoration: BoxDecoration(
-                            color: status == st ? c.bgSurface3 : c.bgSurface2,
+                            color: status == st
+                                ? c.selectedSurface
+                                : c.controlSurface,
                             borderRadius: BorderRadius.circular(
                               AppSpacing.radiusControl,
                             ),
@@ -985,7 +987,9 @@ class _LinkWeightDialogState extends State<_LinkWeightDialog> {
                           vertical: 6,
                         ),
                         decoration: BoxDecoration(
-                          color: _weight == p ? c.bgSurface3 : c.bgSurface2,
+                          color: _weight == p
+                              ? c.selectedSurface
+                              : c.controlSurface,
                           borderRadius:
                               BorderRadius.circular(AppSpacing.radiusControl),
                           border: Border.all(
@@ -1153,7 +1157,9 @@ class _LinkEntityDialogState extends ConsumerState<_LinkEntityDialog> {
                           padding: const EdgeInsets.symmetric(vertical: 7),
                           alignment: Alignment.center,
                           decoration: BoxDecoration(
-                            color: _tab == entry.$1 ? c.bgSurface3 : c.bgSurface2,
+                            color: _tab == entry.$1
+                                ? c.selectedSurface
+                                : c.controlSurface,
                             borderRadius: BorderRadius.circular(6),
                             border: Border.all(
                               color: _tab == entry.$1
@@ -1320,7 +1326,7 @@ class _AreaLinkFilterPill extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
         decoration: BoxDecoration(
-          color: selected ? c.bgSurface3 : c.bgSurface2,
+          color: selected ? c.selectedSurface : c.controlSurface,
           borderRadius: BorderRadius.circular(8),
           border: Border.all(
             color: selected ? c.accentPrimary : c.borderSubtle,

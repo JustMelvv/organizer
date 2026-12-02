@@ -221,6 +221,14 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
                     openTaskDetailObsidian(context, taskId: t.id);
                   }
                 },
+                onOpenTaskFullScreen: isDesktop
+                    ? (t) {
+                        setState(() => _selectedTaskId = t.id);
+                        ref
+                            .read(fullWindowTaskIdProvider.notifier)
+                            .select(t.id);
+                      }
+                    : null,
                 onRestoreTask: (t) => taskRepo.patchTask(
                   t.id,
                   const <String, Object?>{
@@ -355,6 +363,7 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
     required Map<String, Project> projectById,
     required Map<String, Area> areaById,
     required ValueChanged<Task> onOpenTask,
+    ValueChanged<Task>? onOpenTaskFullScreen,
     required ValueChanged<Task> onRestoreTask,
     required ValueChanged<Task> onDeleteTask,
   }) {
@@ -450,7 +459,7 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
                             horizontal: isDesktop ? 28 : 16,
                           ),
                           decoration: BoxDecoration(
-                            color: isSelected ? c.bgSurface2 : c.bgCanvas,
+                            color: isSelected ? c.selectedSurface : c.bgCanvas,
                             border: Border(
                               bottom: BorderSide(
                                 color: c.borderSubtle,
@@ -462,9 +471,12 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
                             children: <Widget>[
                               Expanded(
                                 flex: 4,
-                                child: GestureDetector(
+                                child: InstantDoubleTapDetector(
                                   behavior: HitTestBehavior.opaque,
                                   onTap: () => onOpenTask(t),
+                                  onDoubleTap: onOpenTaskFullScreen != null
+                                      ? () => onOpenTaskFullScreen(t)
+                                      : null,
                                   child: Row(
                                     children: <Widget>[
                                       Icon(

@@ -21,6 +21,7 @@ class TaskRow extends StatefulWidget {
   final bool selected;
   final VoidCallback onToggleComplete;
   final VoidCallback onTap;
+  final VoidCallback? onDoubleTap;
   final VoidCallback? onDelete;
 
   const TaskRow({
@@ -29,6 +30,7 @@ class TaskRow extends StatefulWidget {
     required this.today,
     required this.onToggleComplete,
     required this.onTap,
+    this.onDoubleTap,
     this.project,
     this.area,
     this.tags = const <Tag>[],
@@ -77,9 +79,10 @@ class _TaskRowState extends State<TaskRow> {
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
+      child: InstantDoubleTapDetector(
         behavior: HitTestBehavior.opaque,
         onTap: widget.onTap,
+        onDoubleTap: widget.onDoubleTap,
         child: AnimatedContainer(
           duration: AppSpacing.anim(context),
           curve: AppSpacing.animCurve,

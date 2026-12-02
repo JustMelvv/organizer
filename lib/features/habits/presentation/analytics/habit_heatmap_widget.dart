@@ -143,7 +143,7 @@ class _HabitHeatmapWidgetState extends State<HabitHeatmapWidget> {
                     padding:
                         const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
                     decoration: BoxDecoration(
-                      color: _months == m ? c.bgSurface3 : Colors.transparent,
+                      color: _months == m ? c.selectedSurface : Colors.transparent,
                       borderRadius: BorderRadius.circular(5),
                       border: Border.all(
                         color:

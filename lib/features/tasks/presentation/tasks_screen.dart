@@ -61,6 +61,15 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
     }
   }
 
+  void _openTaskFullScreen(String taskId, bool isDesktop) {
+    if (isDesktop) {
+      ref.read(selectedTaskIdProvider.notifier).select(taskId);
+      ref.read(fullWindowTaskIdProvider.notifier).select(taskId);
+    } else {
+      openTaskDetailObsidian(context, taskId: taskId);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
@@ -178,6 +187,8 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
         selected: isDesktop && selectedTaskId == t.id,
         onToggleComplete: () => repo.toggleTaskCompletion(t, today: today),
         onTap: () => _openTask(t.id, isDesktop),
+        onDoubleTap:
+            isDesktop ? () => _openTaskFullScreen(t.id, isDesktop) : null,
         onDelete: () async {
           final confirmed = await showConfirmDeleteDialog(
             context,
@@ -533,7 +544,9 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                     : AppSpacing.controlHeightSmMobile,
                 padding: const EdgeInsets.symmetric(horizontal: 10),
                 decoration: BoxDecoration(
-                  color: hasActiveFilterHighlight ? c.bgSurface2 : c.bgSurface1,
+                  color: hasActiveFilterHighlight
+                      ? c.selectedSurface
+                      : c.controlSurface,
                   borderRadius:
                       BorderRadius.circular(AppSpacing.radiusControl),
                   border: Border.all(
@@ -820,6 +833,9 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                 selectedTaskId: selectedTaskId,
                 isDesktop: isDesktop,
                 onOpenTask: (id) => _openTask(id, isDesktop),
+                onOpenTaskFullScreen: isDesktop
+                    ? (id) => _openTaskFullScreen(id, isDesktop)
+                    : null,
               ),
             TaskViewMode.calendar => TaskCalendarView(
                 tasks: globalOrOrgTasks,
@@ -832,6 +848,9 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                 selectedTaskId: selectedTaskId,
                 isDesktop: isDesktop,
                 onOpenTask: (id) => _openTask(id, isDesktop),
+                onOpenTaskFullScreen: isDesktop
+                    ? (id) => _openTaskFullScreen(id, isDesktop)
+                    : null,
               ),
             TaskViewMode.table => TaskTableView(
                 allTasks: allTasks,
@@ -847,6 +866,9 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                 selectedTaskId: selectedTaskId,
                 isDesktop: isDesktop,
                 onOpenTask: (id) => _openTask(id, isDesktop),
+                onOpenTaskFullScreen: isDesktop
+                    ? (id) => _openTaskFullScreen(id, isDesktop)
+                    : null,
               ),
           },
         ),
@@ -1577,7 +1599,9 @@ class _ScopeReorderDialog extends ConsumerWidget {
                           padding: const EdgeInsets.symmetric(horizontal: 10),
                           margin: const EdgeInsets.only(bottom: 4),
                           decoration: BoxDecoration(
-                            color: selected ? c.bgSurface3 : c.bgSurface2,
+                            color: selected
+                                ? c.selectedSurface
+                                : c.controlSurface,
                             borderRadius:
                                 BorderRadius.circular(AppSpacing.radiusControl),
                             border: Border.all(

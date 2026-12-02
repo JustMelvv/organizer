@@ -411,7 +411,7 @@ class _WeekDaySelectorCell extends StatelessWidget {
         duration: AppSpacing.anim(context),
         padding: const EdgeInsets.symmetric(vertical: 8),
         decoration: BoxDecoration(
-          color: isSelected ? c.bgSurface3 : c.bgSurface1,
+          color: isSelected ? c.selectedSurface : c.controlSurface,
           borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
           border: Border.all(
             color: isSelected ? c.accentPrimary : c.borderSubtle,

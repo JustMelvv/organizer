@@ -172,6 +172,7 @@ class CompactTaskCard extends StatefulWidget {
   final int autoUrgentDays;
   final bool selected;
   final VoidCallback onTap;
+  final VoidCallback? onDoubleTap;
   final VoidCallback onToggleComplete;
   final Widget? trailingAction;
 
@@ -181,6 +182,7 @@ class CompactTaskCard extends StatefulWidget {
     required this.today,
     required this.autoUrgentDays,
     required this.onTap,
+    this.onDoubleTap,
     required this.onToggleComplete,
     this.project,
     this.area,
@@ -218,9 +220,10 @@ class _CompactTaskCardState extends State<CompactTaskCard> {
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
+      child: InstantDoubleTapDetector(
         behavior: HitTestBehavior.opaque,
         onTap: widget.onTap,
+        onDoubleTap: widget.onDoubleTap,
         child: AnimatedContainer(
           duration: AppSpacing.anim(context),
           curve: AppSpacing.animCurve,

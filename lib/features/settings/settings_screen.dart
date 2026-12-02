@@ -1857,9 +1857,7 @@ class _ThemeModeTile extends StatelessWidget {
         height: 44,
         padding: const EdgeInsets.symmetric(horizontal: 12),
         decoration: BoxDecoration(
-          color: selected
-              ? c.accentPrimary.withValues(alpha: 0.14)
-              : c.bgSurface2,
+          color: selected ? c.selectedSurface : c.controlSurface,
           borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
           border: Border.all(
             color: selected ? c.accentPrimary : c.borderSubtle,
@@ -1929,8 +1927,16 @@ class _AccentPresetChipState extends State<_AccentPresetChip> {
           padding: const EdgeInsets.symmetric(horizontal: 12),
           decoration: BoxDecoration(
             color: widget.selected
-                ? swatchColor.withValues(alpha: 0.14)
-                : (_hovered ? c.bgSurface3 : c.bgSurface2),
+                ? (c.isLight
+                    ? Color.alphaBlend(
+                        (widget.preset == AccentPreset.monochrome
+                                ? const Color(0xFF64748B)
+                                : swatchColor)
+                            .withValues(alpha: 0.09),
+                        c.bgCanvas,
+                      )
+                    : swatchColor.withValues(alpha: 0.14))
+                : (_hovered ? c.hoverFill : c.controlSurface),
             borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
             border: Border.all(
               color: widget.selected

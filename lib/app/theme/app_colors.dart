@@ -81,19 +81,36 @@ class AppColors extends ThemeExtension<AppColors> {
 
   /// Subtle hover wash tuned for daylight vs pure-black canvases.
   Color get hoverFill =>
-      isLight ? const Color(0xFF0F172A).withValues(alpha: 0.045) : bgSurface3;
+      isLight ? const Color(0xFFF6F8FB) : bgSurface3;
 
   /// Pressed feedback wash tuned for daylight vs dark surfaces.
   Color get pressedFill =>
-      isLight ? const Color(0xFF0F172A).withValues(alpha: 0.08) : bgSurface3;
+      isLight ? const Color(0xFFEDF0F6) : bgSurface3;
 
-  /// Tinted active nav/filter surface (light accent wash on daylight canvas).
-  Color get activeFill => isLight
-      ? Color.alphaBlend(accentPrimary.withValues(alpha: 0.09), bgCanvas)
-      : Color.alphaBlend(accentPrimary.withValues(alpha: 0.14), bgSurface2);
+  /// Tinted active nav/filter surface (bright soft pastel on daylight canvas).
+  Color get activeFill {
+    if (!isLight) {
+      return Color.alphaBlend(accentPrimary.withValues(alpha: 0.14), bgSurface2);
+    }
+    final isMono = (accentPrimary.r - accentPrimary.g).abs() < 0.04 &&
+        (accentPrimary.g - accentPrimary.b).abs() < 0.04;
+    if (isMono) {
+      return const Color(0xFFF3F5F8);
+    }
+    return Color.alphaBlend(accentPrimary.withValues(alpha: 0.085), bgCanvas);
+  }
 
   /// Elevated card/menu surface (pure crisp white in daylight, graphite in dark).
   Color get cardSurface => isLight ? bgCanvas : bgSurface2;
+
+  /// Default surface for buttons, chips, and inputs.
+  Color get controlSurface => isLight ? bgCanvas : bgSurface2;
+
+  /// Selected surface for pills, segmented controls, and active tabs.
+  Color get selectedSurface => isLight ? activeFill : bgSurface3;
+
+  /// Light surface for compact counters, tags, and subtle badges.
+  Color get subtleBadgeSurface => isLight ? bgSurface2 : bgSurface3;
 
   const AppColors({
     required this.brightness,
@@ -121,18 +138,18 @@ class AppColors extends ThemeExtension<AppColors> {
     Brightness brightness = Brightness.dark,
   }) {
     if (brightness == Brightness.light) {
-      const heatmapBase = Color(0xFFF1F3F8);
+      const heatmapBase = Color(0xFFF3F5F9);
       final Color effectiveAccent;
       if (accent == AccentPreset.monochrome) {
         effectiveAccent = const Color(0xFF181A20);
       } else {
-        // Darken light-mode accents cleanly so primary controls, links, and
-        // active tints feel crisp on white and pass >= 4.5:1 (lum <= 0.135).
+        // Darken light-mode accents only as far as needed to stay vibrant
+        // while keeping >= 4.5:1 contrast with white (lum <= 0.170).
         Color candidate = accent.color;
-        if (candidate.computeLuminance() > 0.135) {
+        if (candidate.computeLuminance() > 0.170) {
           for (var t = 0.04; t <= 0.80; t += 0.04) {
-            final darkened = Color.lerp(candidate, const Color(0xFF090D16), t)!;
-            if (darkened.computeLuminance() <= 0.135) {
+            final darkened = Color.lerp(candidate, const Color(0xFF0B0E18), t)!;
+            if (darkened.computeLuminance() <= 0.170) {
               candidate = darkened;
               break;
             }
@@ -147,14 +164,14 @@ class AppColors extends ThemeExtension<AppColors> {
       return AppColors(
         brightness: Brightness.light,
         bgCanvas: const Color(0xFFFFFFFF),
-        bgSurface1: const Color(0xFFFCFCFE),
-        bgSurface2: const Color(0xFFF7F8FC),
-        bgSurface3: const Color(0xFFF1F3F8),
-        borderSubtle: const Color(0xFFE7EAF1),
-        borderStrong: const Color(0xFFD1D7E3),
+        bgSurface1: const Color(0xFFFFFFFF),
+        bgSurface2: const Color(0xFFFAFBFD),
+        bgSurface3: const Color(0xFFF3F5F9),
+        borderSubtle: const Color(0xFFE7EAF2),
+        borderStrong: const Color(0xFFD0D6E2),
         textPrimary: const Color(0xFF111318),
         textSecondary: const Color(0xFF424957),
-        // >= 5.5:1 contrast even on bgSurface3 (#F1F3F8) and >= 6.1:1 on white
+        // >= 5.6:1 contrast even on bgSurface3 (#F3F5F9) and >= 6.1:1 on white
         textMuted: const Color(0xFF5A6273),
         accentPrimary: effectiveAccent,
         accentForeground: accentFg,
@@ -162,7 +179,7 @@ class AppColors extends ThemeExtension<AppColors> {
         semanticWarning: const Color(0xFF965604),
         semanticDanger: const Color(0xFFC22727),
         semanticImportant: const Color(0xFF965604),
-        heatmapEmptyBorder: const Color(0xFFDADFE9),
+        heatmapEmptyBorder: const Color(0xFFDCE1EC),
         heatmapLevels: <Color>[
           heatmapBase,
           Color.lerp(heatmapBase, effectiveAccent, 0.26)!,

@@ -232,7 +232,7 @@ class _AppInputState extends State<AppInput> {
       height: isSingleLine ? singleLineHeight : null,
       alignment: isSingleLine ? Alignment.center : null,
       decoration: BoxDecoration(
-        color: c.bgSurface2,
+        color: c.controlSurface,
         borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
         border: Border.all(
           color: hasError

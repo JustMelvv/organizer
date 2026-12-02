@@ -317,7 +317,7 @@ class _QuickCaptureInputState extends ConsumerState<QuickCaptureInput> {
                                         vertical: 4,
                                       ),
                                       decoration: BoxDecoration(
-                                        color: c.bgSurface3,
+                                        color: c.controlSurface,
                                         borderRadius: BorderRadius.circular(6),
                                         border: Border.all(
                                           color: c.borderStrong,

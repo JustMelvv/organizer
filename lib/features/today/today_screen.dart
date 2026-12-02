@@ -298,6 +298,12 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
             openTaskDetailObsidian(context, taskId: t.id);
           }
         },
+        onDoubleTap: isDesktop
+            ? () {
+                setState(() => _selectedTodayTaskId = t.id);
+                ref.read(fullWindowTaskIdProvider.notifier).select(t.id);
+              }
+            : null,
         onDelete: () async {
           final confirmed = await showConfirmDeleteDialog(
             context,
@@ -1020,8 +1026,8 @@ class _TodayHabitTileState extends State<_TodayHabitTile> {
             : ((isAtRisk && !isAntiLimitAtRisk)
                 ? c.semanticWarning.withValues(alpha: 0.07)
                 : (_hovered
-                    ? c.bgSurface3
-                    : (widget.compactPanel ? c.bgSurface2 : c.bgSurface1))));
+                    ? c.hoverFill
+                    : (widget.compactPanel ? c.cardSurface : c.cardSurface))));
 
     String fmt(double v) =>
         v == v.roundToDouble() ? v.toInt().toString() : v.toStringAsFixed(1);
@@ -1261,8 +1267,10 @@ class _TodayHabitTileState extends State<_TodayHabitTile> {
                                       ),
                                       decoration: BoxDecoration(
                                         color: taken
-                                            ? habitColor.withValues(alpha: 0.16)
-                                            : c.bgSurface3,
+                                            ? habitColor.withValues(
+                                                alpha: c.isLight ? 0.10 : 0.16,
+                                              )
+                                            : c.controlSurface,
                                         borderRadius: BorderRadius.circular(5),
                                         border: Border.all(
                                           color: taken
@@ -1380,7 +1388,7 @@ class _TodayHabitTileState extends State<_TodayHabitTile> {
                       vertical: 2,
                     ),
                     decoration: BoxDecoration(
-                      color: c.bgSurface3,
+                      color: c.subtleBadgeSurface,
                       borderRadius: BorderRadius.circular(4),
                     ),
                     child: Text(
@@ -1401,7 +1409,7 @@ class _TodayHabitTileState extends State<_TodayHabitTile> {
                       vertical: 2,
                     ),
                     decoration: BoxDecoration(
-                      color: c.bgSurface3,
+                      color: c.subtleBadgeSurface,
                       borderRadius: BorderRadius.circular(4),
                     ),
                     child: Row(
