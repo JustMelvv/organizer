@@ -1047,11 +1047,9 @@ class _TaskTableRowState extends ConsumerState<_TaskTableRow> {
               date: deadline,
               today: today,
               emptyText: '—',
-              highlightColor: deadline != null &&
-                      deadline <= today &&
-                      !status.isClosed
-                  ? c.semanticDanger
-                  : (autoUrgent ? c.semanticWarning : null),
+              leadingIcon: Icons.flag_rounded,
+              highlightColor:
+                  deadline != null && !status.isClosed ? c.semanticDanger : null,
               onSelectDate: (d) => repo.patchTask(task.id, <String, Object?>{
                 'deadline': d?.toIsoString(),
                 'suppressAutoUrgent': false,
@@ -1118,6 +1116,7 @@ class _InlineDateCell extends StatelessWidget {
   final LocalDate? date;
   final LocalDate today;
   final String emptyText;
+  final IconData? leadingIcon;
   final Color? highlightColor;
   final ValueChanged<LocalDate?> onSelectDate;
 
@@ -1126,6 +1125,7 @@ class _InlineDateCell extends StatelessWidget {
     required this.today,
     required this.emptyText,
     required this.onSelectDate,
+    this.leadingIcon,
     this.highlightColor,
   });
 
@@ -1175,13 +1175,29 @@ class _InlineDateCell extends StatelessWidget {
             child: Text('Очистить', style: AppTypography.bodyDesktop(c)),
           ),
       ],
-      child: Text(
-        date?.formatRelativeRussian(relativeTo: today) ?? emptyText,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: AppTypography.meta(c).copyWith(
-          color: highlightColor ?? (date == null ? c.textMuted : c.textSecondary),
-        ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          if (leadingIcon != null && date != null) ...<Widget>[
+            Icon(
+              leadingIcon,
+              size: 12,
+              color: highlightColor ?? c.textSecondary,
+            ),
+            const SizedBox(width: 4),
+          ],
+          Flexible(
+            child: Text(
+              date?.formatRelativeRussian(relativeTo: today) ?? emptyText,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: AppTypography.meta(c).copyWith(
+                color: highlightColor ??
+                    (date == null ? c.textMuted : c.textSecondary),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1931,12 +1947,11 @@ class _MobileTaskTableRow extends ConsumerWidget {
                 _InlineDateCell(
                   date: deadline,
                   today: today,
-                  emptyText: 'Срок',
-                  highlightColor: deadline != null &&
-                          deadline <= today &&
-                          !status.isClosed
+                  emptyText: 'Дедлайн',
+                  leadingIcon: Icons.flag_rounded,
+                  highlightColor: deadline != null && !status.isClosed
                       ? c.semanticDanger
-                      : (autoUrgent ? c.semanticWarning : null),
+                      : null,
                   onSelectDate: (d) => repo.patchTask(task.id, <String, Object?>{
                     'deadline': d?.toIsoString(),
                     'suppressAutoUrgent': false,

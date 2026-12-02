@@ -129,7 +129,7 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog> {
           parsed.scheduledDate!.formatRelativeRussian(relativeTo: today),
         if (parsed.scheduledTime != null) parsed.scheduledTime!,
         if (parsed.deadline != null)
-          'до ${parsed.deadline!.formatRelativeRussian(relativeTo: today)}',
+          '⚑ ${parsed.deadline!.formatRelativeRussian(relativeTo: today)}',
         if (parsed.isImportant) 'Важно',
         if (parsed.isUrgent) 'Срочно',
         if (parsed.projectName != null) '@${parsed.projectName}',
@@ -324,6 +324,9 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog> {
           end: bounds.end,
           today: today,
         );
+        final goalArea = g.areaId != null
+            ? areas.where((a) => a.id == g.areaId).firstOrNull
+            : null;
         entries.add(
           _PaletteEntry(
             group: 'ЦЕЛИ',
@@ -331,7 +334,9 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog> {
             subtitle:
                 '$rangeLabel · ${GoalStatus.fromValue(g.status).label}',
             icon: Icons.flag_outlined,
-            iconColor: c.dotColor(g.colorToken),
+            iconColor: goalArea != null
+                ? c.dotColor(goalArea.colorToken)
+                : c.textSecondary,
             onActivate: () async {
               ref
                   .read(goalScreenModeProvider.notifier)

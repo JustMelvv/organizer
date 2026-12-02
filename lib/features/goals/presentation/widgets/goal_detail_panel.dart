@@ -210,7 +210,8 @@ class _GoalDetailPanelState extends ConsumerState<GoalDetailPanel> {
     final habitById = <String, Habit>{for (final h in habits) h.id: h};
     final taskById = <String, Task>{for (final t in tasks) t.id: t};
 
-    final goalColor = c.dotColor(goal.colorToken);
+    final hasArea = area != null;
+    final goalColor = hasArea ? c.dotColor(area.colorToken) : c.accentPrimary;
     final status = GoalStatus.fromValue(goal.status);
     final mode = GoalProgressMode.fromValue(goal.progressMode);
     final repo = ref.read(goalRepositoryProvider);
@@ -247,8 +248,10 @@ class _GoalDetailPanelState extends ConsumerState<GoalDetailPanel> {
             ),
             child: Row(
               children: <Widget>[
-                ColorDot(color: goalColor, size: 9),
-                const SizedBox(width: 8),
+                if (hasArea) ...<Widget>[
+                  ColorDot(color: goalColor, size: 9),
+                  const SizedBox(width: 8),
+                ],
                 Expanded(
                   child: Text(
                     rangeLabel,
@@ -308,7 +311,10 @@ class _GoalDetailPanelState extends ConsumerState<GoalDetailPanel> {
                     ),
                     if (summary.targetDate != null)
                       _MetaPill(
-                        label: 'До ${summary.targetDate!.formatShortRussian()}',
+                        label: summary.targetDate!.formatShortRussian(),
+                        leadingIcon: Icons.flag_rounded,
+                        iconColor: c.semanticDanger,
+                        textColor: c.semanticDanger,
                       ),
                     if (remainingLabel.isNotEmpty &&
                         summary.targetDate != null)
@@ -691,11 +697,15 @@ class _MetaPill extends StatelessWidget {
   final String label;
   final Color? dotColor;
   final Color? textColor;
+  final IconData? leadingIcon;
+  final Color? iconColor;
 
   const _MetaPill({
     required this.label,
     this.dotColor,
     this.textColor,
+    this.leadingIcon,
+    this.iconColor,
   });
 
   @override
@@ -711,6 +721,10 @@ class _MetaPill extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
+          if (leadingIcon != null) ...<Widget>[
+            Icon(leadingIcon, size: 12, color: iconColor ?? textColor ?? c.textSecondary),
+            const SizedBox(width: 5),
+          ],
           if (dotColor != null) ...<Widget>[
             ColorDot(color: dotColor, size: 6),
             const SizedBox(width: 5),

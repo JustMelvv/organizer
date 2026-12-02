@@ -33,6 +33,13 @@ class HabitRepository {
         .watch();
   }
 
+  Stream<List<Habit>> watchDeletedHabits() {
+    return (db.select(db.habits)
+          ..where((h) => h.deletedAt.isNotNull())
+          ..orderBy([(h) => OrderingTerm.desc(h.deletedAt)]))
+        .watch();
+  }
+
   Stream<List<HabitLog>> watchAllHabitLogs() {
     return (db.select(db.habitLogs)..where((l) => l.deletedAt.isNull()))
         .watch();
@@ -203,6 +210,13 @@ class HabitRepository {
     ]);
   }
 
+  Future<void> restoreDeletedHabit(String habitId) {
+    return updateHabit(habitId, const <String, Object?>{
+      'deletedAt': null,
+      'isArchived': false,
+    });
+  }
+
   /// Toggles a `binary` (or single/multi-dose `medication`) habit log for [date].
   Future<void> toggleBinaryDay(Habit habit, LocalDate date) async {
     final logId = '${habit.id}:${date.toIsoString()}';
@@ -210,17 +224,17 @@ class HabitRepository {
           ..where((l) => l.id.equals(logId)))
         .getSingleOrNull();
 
-    final doses = HabitEngine.medicationTimes(habit);
+    final doseCount = HabitEngine.medicationDoseCount(habit);
     if (HabitType.fromValue(habit.habitType) == HabitType.medication &&
-        doses.length > 1) {
-      final fullMask = (1 << doses.length) - 1;
+        doseCount > 1) {
+      final fullMask = (1 << doseCount) - 1;
       final currentMask = HabitEngine.medicationDoseMask(habit, existing);
       if ((currentMask & fullMask) == fullMask) {
         await clearDayLog(habit.id, date);
         return;
       }
       var nextMask = currentMask;
-      for (var i = 0; i < doses.length; i++) {
+      for (var i = 0; i < doseCount; i++) {
         if ((nextMask & (1 << i)) == 0) {
           nextMask |= (1 << i);
           break;
@@ -261,8 +275,8 @@ class HabitRepository {
     LocalDate date,
     int doseIndex,
   ) async {
-    final doses = HabitEngine.medicationTimes(habit);
-    if (doses.length <= 1) {
+    final doseCount = HabitEngine.medicationDoseCount(habit);
+    if (doseCount <= 1) {
       await toggleBinaryDay(habit, date);
       return;
     }
@@ -270,7 +284,7 @@ class HabitRepository {
     final existing = await (db.select(db.habitLogs)
           ..where((l) => l.id.equals(logId)))
         .getSingleOrNull();
-    final fullMask = (1 << doses.length) - 1;
+    final fullMask = (1 << doseCount) - 1;
     final currentMask = HabitEngine.medicationDoseMask(habit, existing);
     final nextMask = currentMask ^ (1 << doseIndex);
     if (nextMask == 0) {

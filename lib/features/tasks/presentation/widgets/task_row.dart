@@ -233,19 +233,13 @@ class _TaskRowState extends State<TaskRow> {
                             ),
                           if (deadline != null)
                             _DateChip(
-                              icon: Icons.timer_outlined,
-                              label:
-                                  'до ${deadline.formatRelativeRussian(relativeTo: widget.today)}',
-                              color: !widget.task.isEvent &&
-                                      !isClosed &&
-                                      (deadline < widget.today ||
-                                          isOverdueNow)
+                              icon: Icons.flag_rounded,
+                              label: deadline.formatRelativeRussian(
+                                relativeTo: widget.today,
+                              ),
+                              color: !isClosed
                                   ? c.semanticDanger
-                                  : (deadline == widget.today && !isClosed
-                                      ? c.semanticDanger
-                                      : (autoUrgent
-                                          ? c.semanticWarning
-                                          : c.textSecondary)),
+                                  : c.textSecondary,
                             ),
                           if (widget.subtaskTotal > 0)
                             Row(

@@ -116,6 +116,8 @@ class _ReviewsViewState extends ConsumerState<ReviewsView> {
     );
 
     final tasks = ref.watch(allTasksProvider).asData?.value ?? const <Task>[];
+    final areas = ref.watch(areasProvider).asData?.value ?? const <Area>[];
+    final areaById = <String, Area>{for (final a in areas) a.id: a};
     final projects =
         ref.watch(projectsProvider).asData?.value ?? const <Project>[];
     final habits = ref.watch(habitsProvider).asData?.value ?? const <Habit>[];
@@ -309,7 +311,11 @@ class _ReviewsViewState extends ConsumerState<ReviewsView> {
                         habitLogsByHabit: habitLogs,
                         today: reviewEvalDate,
                       );
-                      final goalColor = c.dotColor(goal.colorToken);
+                      final area =
+                          goal.areaId != null ? areaById[goal.areaId] : null;
+                      final goalColor = area != null
+                          ? c.dotColor(area.colorToken)
+                          : c.accentPrimary;
                       final range = GoalPeriodHelper.formatGoalRangeRussian(
                         start: summary.startDate,
                         end: summary.targetDate,
@@ -345,8 +351,10 @@ class _ReviewsViewState extends ConsumerState<ReviewsView> {
                             children: <Widget>[
                               Row(
                                 children: <Widget>[
-                                  ColorDot(color: goalColor, size: 7),
-                                  const SizedBox(width: 8),
+                                  if (area != null) ...<Widget>[
+                                    ColorDot(color: goalColor, size: 7),
+                                    const SizedBox(width: 8),
+                                  ],
                                   Expanded(
                                     child: Text(
                                       goal.title,

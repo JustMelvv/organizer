@@ -292,7 +292,8 @@ class _GoalCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final goalColor = c.dotColor(goal.colorToken);
+    final hasArea = area != null;
+    final goalColor = hasArea ? c.dotColor(area!.colorToken) : c.accentPrimary;
     final status = GoalStatus.fromValue(goal.status);
 
     final rangeText = GoalPeriodHelper.formatGoalRangeRussian(
@@ -324,8 +325,10 @@ class _GoalCard extends StatelessWidget {
         children: <Widget>[
           Row(
             children: <Widget>[
-              ColorDot(color: goalColor, size: 8),
-              const SizedBox(width: 9),
+              if (hasArea) ...<Widget>[
+                ColorDot(color: goalColor, size: 8),
+                const SizedBox(width: 9),
+              ],
               Expanded(
                 child: Text(
                   goal.title,

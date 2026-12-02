@@ -131,11 +131,11 @@ class AppColors extends ThemeExtension<AppColors> {
       return AppColors(
         brightness: Brightness.light,
         bgCanvas: const Color(0xFFFFFFFF),
-        bgSurface1: const Color(0xFFF6F7FA),
-        bgSurface2: const Color(0xFFEDF0F5),
-        bgSurface3: const Color(0xFFE2E6EE),
-        borderSubtle: const Color(0xFFDDE1EC),
-        borderStrong: const Color(0xFFBFC6D6),
+        bgSurface1: const Color(0xFFFBFBFD),
+        bgSurface2: const Color(0xFFF5F7FB),
+        bgSurface3: const Color(0xFFEEF1F7),
+        borderSubtle: const Color(0xFFE5E8F0),
+        borderStrong: const Color(0xFFCBD2E1),
         textPrimary: const Color(0xFF12141A),
         textSecondary: const Color(0xFF474E5D),
         // >= 4.6:1 contrast even on bgSurface2 (#EDF0F5) and >= 5.8:1 on white

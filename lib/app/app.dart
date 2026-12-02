@@ -77,6 +77,18 @@ class _PersonalOsAppState extends ConsumerState<PersonalOsApp>
           .archiveExpiredMedications()
           .catchError((_) => 0),
     );
+    unawaited(
+      ref
+          .read(trashServiceProvider)
+          .purgeExpiredTrash()
+          .catchError((_) => 0),
+    );
+    unawaited(
+      ref
+          .read(localBackupServiceProvider)
+          .runDailyBackupIfNeeded()
+          .catchError((_) => false),
+    );
 
     if (PlatformInfo.isWindows) {
       try {
@@ -158,6 +170,18 @@ class _PersonalOsAppState extends ConsumerState<PersonalOsApp>
               .read(habitRepositoryProvider)
               .archiveExpiredMedications()
               .catchError((_) => 0),
+        );
+        unawaited(
+          ref
+              .read(trashServiceProvider)
+              .purgeExpiredTrash()
+              .catchError((_) => 0),
+        );
+        unawaited(
+          ref
+              .read(localBackupServiceProvider)
+              .runDailyBackupIfNeeded()
+              .catchError((_) => false),
         );
       } catch (_) {}
       if (PlatformInfo.isAndroid &&

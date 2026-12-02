@@ -35,6 +35,10 @@ final allTasksProvider = StreamProvider<List<Task>>((ref) {
   return ref.watch(taskRepositoryProvider).watchAllTasks();
 });
 
+final deletedTasksProvider = StreamProvider<List<Task>>((ref) {
+  return ref.watch(taskRepositoryProvider).watchDeletedTasks();
+});
+
 final allSubtasksProvider = StreamProvider<List<Subtask>>((ref) {
   return ref.watch(taskRepositoryProvider).watchAllSubtasks();
 });
@@ -47,12 +51,11 @@ final savedFiltersProvider = StreamProvider<List<SavedFilter>>((ref) {
   return ref.watch(taskRepositoryProvider).watchSavedFilters();
 });
 
-/// Five presentation modes of the Tasks workspace (PLAN.md §7.3).
+/// Four presentation modes of the Tasks workspace.
 enum TaskViewMode {
   list('Список'),
   kanban('Канбан'),
   calendar('Календарь'),
-  timeline('Таймлайн'),
   table('Таблица');
 
   final String label;

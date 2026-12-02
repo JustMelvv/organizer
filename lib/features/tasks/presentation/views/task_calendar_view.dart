@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -7,19 +9,19 @@ import '../../../../app/theme/app_colors.dart';
 import '../../../../app/theme/app_spacing.dart';
 import '../../../../app/theme/app_typography.dart';
 import '../../../../core/date/local_date.dart';
-import '../../../../core/parser/russian_quick_capture_parser.dart';
 import '../../../../core/widgets/widgets.dart';
 import '../../../../data/db/app_database.dart';
 import '../../../../platform/platform_info.dart';
 import '../../domain/task_models.dart';
 import '../tasks_providers.dart';
+import '../widgets/task_editor_dialog.dart';
 import '../widgets/task_row.dart';
 import 'task_view_shared.dart';
 
-enum _CalendarSpan { month, week }
+enum _CalendarSpan { month, week, day }
 
-/// Monday-first Calendar view (Month / Week) with deadline markers,
-/// desktop drag-and-drop scheduling, and an unscheduled tasks panel ("Без даты").
+/// Monday-first Calendar view (`Месяц` / `Неделя` / `День`) showing active
+/// tasks only, with Month grid, Week dot strip + day list, and full-width Day timeline.
 class TaskCalendarView extends ConsumerStatefulWidget {
   final List<Task> tasks;
   final Map<String, Area> areaById;
@@ -63,234 +65,21 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
   void initState() {
     super.initState();
     final prefs = ref.read(uiPrefsProvider);
-    _span = prefs.calendarSpan == 'week'
-        ? _CalendarSpan.week
-        : _CalendarSpan.month;
+    _span = switch (prefs.calendarSpan) {
+      'week' => _CalendarSpan.week,
+      'day' => _CalendarSpan.day,
+      _ => _CalendarSpan.month,
+    };
     _showUnscheduledPanel = prefs.calendarShowUnscheduled;
     _anchorDate = widget.today;
     _selectedDate = widget.today;
   }
 
-  Future<void> _showCalendarDayCreateDialog(LocalDate date) async {
-    final titleController = TextEditingController();
-    bool isEvent = false;
-    bool isImportant = false;
-    bool isUrgent = false;
-    String? scheduledTime;
-    bool saving = false;
-
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) {
-          final c = ctx.colors;
-          Future<void> submit() async {
-            final raw = titleController.text.trim();
-            if (raw.isEmpty || saving) return;
-            setModalState(() => saving = true);
-            final parsed =
-                RussianQuickCaptureParser.parse(raw, relativeTo: date);
-            final effectiveTitle =
-                parsed.cleanTitle.isEmpty ? raw : parsed.cleanTitle;
-            final effectiveEvent = isEvent || parsed.isEvent;
-            final effectiveTime = scheduledTime ?? parsed.scheduledTime;
-            await ref.read(taskRepositoryProvider).createTask(
-                  title: effectiveTitle,
-                  deadline: effectiveEvent ? null : date,
-                  scheduledDate: effectiveEvent ? date : parsed.scheduledDate,
-                  scheduledTime: effectiveTime,
-                  isEvent: effectiveEvent,
-                  isImportant: isImportant || parsed.isImportant,
-                  isUrgent: isUrgent || parsed.isUrgent,
-                );
-            if (ctx.mounted) {
-              Navigator.of(ctx).pop();
-            }
-          }
-
-          return Dialog(
-            backgroundColor: c.bgSurface2,
-            insetPadding:
-                const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(AppSpacing.radiusCard),
-              side: BorderSide(color: c.borderStrong, width: 1),
-            ),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 420),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
-                    child: Row(
-                      children: <Widget>[
-                        Expanded(
-                          child: Text(
-                            date.formatFullRussian(),
-                            style: AppTypography.sectionTitle(c).copyWith(
-                              color: c.textPrimary,
-                              fontSize: 15,
-                            ),
-                          ),
-                        ),
-                        IconButton(
-                          onPressed: () => Navigator.of(ctx).pop(),
-                          icon: Icon(
-                            Icons.close_rounded,
-                            size: 18,
-                            color: c.textMuted,
-                          ),
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(
-                            minWidth: 28,
-                            minHeight: 28,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Flexible(
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: <Widget>[
-                          Row(
-                            children: <Widget>[
-                              ViewTogglePill(
-                                label: 'Задача (дедлайн)',
-                                selected: !isEvent,
-                                compact: true,
-                                onTap: () =>
-                                    setModalState(() => isEvent = false),
-                              ),
-                              const SizedBox(width: 6),
-                              ViewTogglePill(
-                                label: 'Событие',
-                                selected: isEvent,
-                                compact: true,
-                                onTap: () =>
-                                    setModalState(() => isEvent = true),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 10),
-                          AppInput(
-                            controller: titleController,
-                            autofocus: true,
-                            hintText: isEvent
-                                ? 'Название события (напр. Созвон в 15)...'
-                                : 'Название задачи (дедлайн на этот день)...',
-                            onSubmitted: (_) => submit(),
-                          ),
-                          const SizedBox(height: 10),
-                          Wrap(
-                            spacing: 5,
-                            runSpacing: 5,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            children: <Widget>[
-                              ViewTogglePill(
-                                label: scheduledTime ?? 'Время...',
-                                selected: scheduledTime != null,
-                                compact: true,
-                                onTap: () async {
-                                  final picked =
-                                      await TaskViewHelpers.pickTimeString(
-                                    ctx,
-                                    initialTime: scheduledTime,
-                                  );
-                                  if (picked != null) {
-                                    setModalState(() => scheduledTime = picked);
-                                  }
-                                },
-                              ),
-                              for (final preset in const <String>[
-                                '09:00',
-                                '12:00',
-                                '15:00',
-                                '18:00',
-                              ])
-                                ViewTogglePill(
-                                  label: preset,
-                                  selected: scheduledTime == preset,
-                                  compact: true,
-                                  onTap: () => setModalState(
-                                    () => scheduledTime =
-                                        scheduledTime == preset ? null : preset,
-                                  ),
-                                ),
-                              if (scheduledTime != null)
-                                ViewTogglePill(
-                                  label: 'Сброс',
-                                  selected: false,
-                                  compact: true,
-                                  onTap: () =>
-                                      setModalState(() => scheduledTime = null),
-                                ),
-                            ],
-                          ),
-                          const SizedBox(height: 8),
-                          Row(
-                            children: <Widget>[
-                              ViewTogglePill(
-                                label: 'Важно',
-                                selected: isImportant,
-                                compact: true,
-                                onTap: () => setModalState(
-                                  () => isImportant = !isImportant,
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                              ViewTogglePill(
-                                label: 'Срочно',
-                                selected: isUrgent,
-                                compact: true,
-                                onTap: () =>
-                                    setModalState(() => isUrgent = !isUrgent),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  Divider(color: c.borderSubtle, height: 1),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.end,
-                      children: <Widget>[
-                        AppButton(
-                          label: 'Отмена',
-                          variant: AppButtonVariant.ghost,
-                          size: AppButtonSize.sm,
-                          onPressed: () => Navigator.of(ctx).pop(),
-                        ),
-                        const SizedBox(width: 8),
-                        AppButton(
-                          label: saving
-                              ? 'Сохранение...'
-                              : (isEvent
-                                  ? 'Создать событие'
-                                  : 'Создать задачу'),
-                          variant: AppButtonVariant.primary,
-                          size: AppButtonSize.sm,
-                          onPressed: submit,
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          );
-        },
-      ),
+  Future<void> _openCreateTaskForDate(LocalDate date) {
+    return showTaskEditorDialog(
+      context,
+      initialScheduledDate: date,
     );
-    titleController.dispose();
   }
 
   void _stepPeriod(int delta) {
@@ -300,18 +89,22 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
     }
     setState(() {
       _lastStepDirection = delta > 0 ? 1 : -1;
-      if (_span == _CalendarSpan.month) {
-        _anchorDate = LocalDate(_anchorDate.year, _anchorDate.month, 1)
-            .addMonths(delta);
-        if (_anchorDate.year == widget.today.year &&
-            _anchorDate.month == widget.today.month) {
-          _selectedDate = widget.today;
-        } else {
-          _selectedDate = LocalDate(_anchorDate.year, _anchorDate.month, 1);
-        }
-      } else {
-        _anchorDate = _anchorDate.addWeeks(delta);
-        _selectedDate = _selectedDate.addWeeks(delta);
+      switch (_span) {
+        case _CalendarSpan.month:
+          _anchorDate =
+              LocalDate(_anchorDate.year, _anchorDate.month, 1).addMonths(delta);
+          if (_anchorDate.year == widget.today.year &&
+              _anchorDate.month == widget.today.month) {
+            _selectedDate = widget.today;
+          } else {
+            _selectedDate = LocalDate(_anchorDate.year, _anchorDate.month, 1);
+          }
+        case _CalendarSpan.week:
+          _anchorDate = _anchorDate.addWeeks(delta);
+          _selectedDate = _selectedDate.addWeeks(delta);
+        case _CalendarSpan.day:
+          _anchorDate = _anchorDate.addDays(delta);
+          _selectedDate = _anchorDate;
       }
     });
   }
@@ -350,9 +143,13 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
     required List<LocalDate> visibleDates,
     bool expand = false,
   }) {
-    final periodId = _span == _CalendarSpan.month
-        ? 'm-${_anchorDate.year}-${_anchorDate.month}'
-        : 'w-${visibleDates.first.year}-${visibleDates.first.month}-${visibleDates.first.day}';
+    final periodId = switch (_span) {
+      _CalendarSpan.month => 'm-${_anchorDate.year}-${_anchorDate.month}',
+      _CalendarSpan.week =>
+        'w-${visibleDates.first.year}-${visibleDates.first.month}-${visibleDates.first.day}',
+      _CalendarSpan.day =>
+        'd-${_anchorDate.year}-${_anchorDate.month}-${_anchorDate.day}',
+    };
     final periodKey = ValueKey<String>(periodId);
 
     return GestureDetector(
@@ -409,15 +206,23 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
   }
 
   List<LocalDate> _visibleDates() {
-    if (_span == _CalendarSpan.week) {
-      return _anchorDate.weekDays;
+    switch (_span) {
+      case _CalendarSpan.day:
+        return <LocalDate>[_anchorDate];
+      case _CalendarSpan.week:
+        return _anchorDate.weekDays;
+      case _CalendarSpan.month:
+        final firstOfMonth = _anchorDate.startOfMonth;
+        final gridStart = firstOfMonth.startOfWeek;
+        final lastOfMonth = _anchorDate.endOfMonth;
+        final gridEnd = lastOfMonth.endOfWeek;
+        final totalDays = gridEnd.differenceInDays(gridStart) + 1;
+        return List<LocalDate>.generate(
+          totalDays,
+          gridStart.addDays,
+          growable: false,
+        );
     }
-    final firstOfMonth = _anchorDate.startOfMonth;
-    final gridStart = firstOfMonth.startOfWeek;
-    final lastOfMonth = _anchorDate.endOfMonth;
-    final gridEnd = lastOfMonth.endOfWeek;
-    final totalDays = gridEnd.differenceInDays(gridStart) + 1;
-    return List<LocalDate>.generate(totalDays, gridStart.addDays, growable: false);
   }
 
   Future<void> _scheduleTask(Task task, LocalDate? date) {
@@ -437,18 +242,25 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
         });
       }
     });
+
     final c = context.colors;
+    final activeTasks = widget.tasks
+        .where(
+          (t) => t.deletedAt == null && !TaskStatus.fromValue(t.status).isClosed,
+        )
+        .toList(growable: false);
+
     final dates = _visibleDates();
     final scheduledByDate = <LocalDate, List<Task>>{};
     final deadlinesByDate = <LocalDate, List<Task>>{};
     final unscheduledTasks = <Task>[];
 
-    for (final t in widget.tasks) {
+    for (final t in activeTasks) {
       final sched = LocalDate.tryParse(t.scheduledDate);
       final dead = LocalDate.tryParse(t.deadline);
       if (sched != null) {
         scheduledByDate.putIfAbsent(sched, () => <Task>[]).add(t);
-      } else if (dead == null && !TaskStatus.fromValue(t.status).isClosed) {
+      } else if (dead == null) {
         unscheduledTasks.add(t);
       }
       if (dead != null) {
@@ -456,9 +268,12 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
       }
     }
 
-    final headerLabel = _span == _CalendarSpan.month
-        ? _anchorDate.formatMonthYearRussian()
-        : '${dates.first.formatShortRussian()} – ${dates.last.formatShortRussian()}';
+    final headerLabel = switch (_span) {
+      _CalendarSpan.month => _anchorDate.formatMonthYearRussian(),
+      _CalendarSpan.week =>
+        '${dates.first.formatShortRussian()} – ${dates.last.formatShortRussian()}',
+      _CalendarSpan.day => _anchorDate.formatFullRussian(),
+    };
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -478,18 +293,25 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: <Widget>[
               _CompactSegmentedTabs(
-                selectedIndex: _span == _CalendarSpan.month ? 0 : 1,
-                labels: const <String>['Месяц', 'Неделя'],
+                selectedIndex: _span.index,
+                labels: const <String>['Месяц', 'Неделя', 'День'],
                 height: widget.isDesktop ? 26.0 : 34.0,
                 onSelected: (idx) {
-                  final nextSpan =
-                      idx == 0 ? _CalendarSpan.month : _CalendarSpan.week;
+                  final nextSpan = _CalendarSpan.values[idx];
                   setState(() {
                     _lastStepDirection = 0;
                     _span = nextSpan;
+                    if (nextSpan == _CalendarSpan.day ||
+                        nextSpan == _CalendarSpan.week) {
+                      _anchorDate = _selectedDate;
+                    }
                   });
                   ref.read(uiPrefsProvider.notifier).setCalendarPrefs(
-                        span: idx == 0 ? 'month' : 'week',
+                        span: switch (nextSpan) {
+                          _CalendarSpan.month => 'month',
+                          _CalendarSpan.week => 'week',
+                          _CalendarSpan.day => 'day',
+                        },
                       );
                 },
               ),
@@ -510,7 +332,13 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
                   color: c.textPrimary,
                 ),
               ),
-              if (widget.isDesktop)
+              if (_span == _CalendarSpan.day)
+                AppButton(
+                  label: '+ Задача',
+                  size: AppButtonSize.sm,
+                  onPressed: () => _openCreateTaskForDate(_anchorDate),
+                )
+              else if (widget.isDesktop)
                 Tooltip(
                   message: _showUnscheduledPanel
                       ? 'Скрыть панель «Без даты» (${unscheduledTasks.length})'
@@ -552,40 +380,502 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
           ),
         ),
         Expanded(
-          child: widget.isDesktop
-              ? Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: _buildDesktopGrid(
-                        c: c,
-                        dates: dates,
-                        scheduledByDate: scheduledByDate,
-                        deadlinesByDate: deadlinesByDate,
+          child: switch (_span) {
+            _CalendarSpan.day => _buildDayTimelineView(
+                c: c,
+                activeTasks: activeTasks,
+              ),
+            _CalendarSpan.week => widget.isDesktop
+                ? Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: _buildWeekStripAndList(
+                          c: c,
+                          weekDays: dates,
+                          scheduledByDate: scheduledByDate,
+                          deadlinesByDate: deadlinesByDate,
+                          unscheduledTasks: const <Task>[],
+                        ),
                       ),
-                    ),
-                    if (_showUnscheduledPanel)
-                      _UnscheduledDesktopSidebar(
-                        tasks: unscheduledTasks,
-                        projectById: widget.projectById,
-                        areaById: widget.areaById,
-                        onOpenTask: widget.onOpenTask,
-                        onClearDateAccept: (t) => _scheduleTask(t, null),
+                      if (_showUnscheduledPanel)
+                        _UnscheduledDesktopSidebar(
+                          tasks: unscheduledTasks,
+                          projectById: widget.projectById,
+                          areaById: widget.areaById,
+                          onOpenTask: widget.onOpenTask,
+                          onClearDateAccept: (t) => _scheduleTask(t, null),
+                        ),
+                    ],
+                  )
+                : _buildWeekStripAndList(
+                    c: c,
+                    weekDays: dates,
+                    scheduledByDate: scheduledByDate,
+                    deadlinesByDate: deadlinesByDate,
+                    unscheduledTasks: unscheduledTasks,
+                  ),
+            _CalendarSpan.month => widget.isDesktop
+                ? Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: _buildDesktopMonthGrid(
+                          c: c,
+                          dates: dates,
+                          scheduledByDate: scheduledByDate,
+                          deadlinesByDate: deadlinesByDate,
+                        ),
                       ),
-                  ],
-                )
-              : _buildMobileCalendar(
-                  c: c,
-                  dates: dates,
-                  scheduledByDate: scheduledByDate,
-                  deadlinesByDate: deadlinesByDate,
-                  unscheduledTasks: unscheduledTasks,
-                ),
+                      if (_showUnscheduledPanel)
+                        _UnscheduledDesktopSidebar(
+                          tasks: unscheduledTasks,
+                          projectById: widget.projectById,
+                          areaById: widget.areaById,
+                          onOpenTask: widget.onOpenTask,
+                          onClearDateAccept: (t) => _scheduleTask(t, null),
+                        ),
+                    ],
+                  )
+                : _buildMobileMonthCalendar(
+                    c: c,
+                    dates: dates,
+                    scheduledByDate: scheduledByDate,
+                    deadlinesByDate: deadlinesByDate,
+                    unscheduledTasks: unscheduledTasks,
+                  ),
+          },
         ),
       ],
     );
   }
 
-  Widget _buildDesktopGrid({
+  /// Day-by-day clean full-width timeline (no zoom, no filters, no left task list,
+  /// no "Весь день" label, titles always displayed in full with auto-height).
+  Widget _buildDayTimelineView({
+    required AppColors c,
+    required List<Task> activeTasks,
+  }) {
+    final day = _anchorDate;
+    final items = <_DayTimelineItem>[];
+
+    for (final t in activeTasks) {
+      final sched = LocalDate.tryParse(t.scheduledDate);
+      final dead = LocalDate.tryParse(t.deadline);
+
+      bool matchesDay = false;
+      if (sched == day || dead == day) {
+        matchesDay = true;
+      } else if (sched != null && dead != null && sched < dead) {
+        matchesDay = sched <= day && day <= dead;
+      } else if (sched == null && dead != null && widget.today <= dead) {
+        matchesDay = widget.today <= day && day <= dead;
+      }
+      if (!matchesDay) continue;
+
+      final bool isDeadlineStyle;
+      if (t.isEvent || sched == day) {
+        isDeadlineStyle = false;
+      } else {
+        isDeadlineStyle = true;
+      }
+
+      final startMinutes = (sched == day || t.isEvent)
+          ? _parseTimeMinutes(t.scheduledTime)
+          : null;
+
+      items.add(
+        _DayTimelineItem(
+          task: t,
+          startMinutes: startMinutes,
+          isDeadlineStyle: isDeadlineStyle,
+          hasDeadlineToday: dead == day && !t.isEvent,
+        ),
+      );
+    }
+
+    items.sort((a, b) {
+      if (a.startMinutes != null && b.startMinutes != null) {
+        final tCmp = a.startMinutes!.compareTo(b.startMinutes!);
+        if (tCmp != 0) return tCmp;
+      } else if (a.startMinutes != null) {
+        return -1;
+      } else if (b.startMinutes != null) {
+        return 1;
+      }
+      if (a.isDeadlineStyle != b.isDeadlineStyle) {
+        return a.isDeadlineStyle ? 1 : -1;
+      }
+      return a.task.sortOrder.compareTo(b.task.sortOrder);
+    });
+
+    final now = DateTime.now();
+    final isToday = day == widget.today;
+    final nowFraction = isToday
+        ? ((now.hour * 60 + now.minute) / 1440.0).clamp(0.0, 1.0)
+        : null;
+    final nowLabel = isToday
+        ? '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}'
+        : null;
+
+    return _wrapSwipeSurface(
+      visibleDates: <LocalDate>[day],
+      expand: true,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final hPad = AppSpacing.pagePadding(widget.isDesktop);
+          final availWidth = math.max(200.0, constraints.maxWidth - hPad * 2);
+          final hourStep = widget.isDesktop ? 2 : 4;
+
+          return Padding(
+            padding: EdgeInsets.fromLTRB(hPad, 10, hPad, 14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                // 24h horizontal ruler
+                SizedBox(
+                  height: 24,
+                  width: availWidth,
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    children: <Widget>[
+                      for (var h = 0; h < 24; h += hourStep)
+                        Positioned(
+                          left: (h / 24.0) * availWidth,
+                          top: 2,
+                          child: Text(
+                            h.toString().padLeft(2, '0'),
+                            style: AppTypography.tabular(
+                              AppTypography.meta(c).copyWith(
+                                fontSize: 10.5,
+                                color: c.textMuted,
+                              ),
+                            ),
+                          ),
+                        ),
+                      if (nowFraction != null && nowLabel != null)
+                        Positioned(
+                          left: (nowFraction * availWidth - 18)
+                              .clamp(0.0, math.max(0.0, availWidth - 36)),
+                          top: 1,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 4,
+                              vertical: 1,
+                            ),
+                            decoration: BoxDecoration(
+                              color: c.semanticDanger,
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: Text(
+                              nowLabel,
+                              style: AppTypography.tabular(
+                                AppTypography.meta(c).copyWith(
+                                  fontSize: 10,
+                                  color: const Color(0xFFFFFFFF),
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                Divider(color: c.borderSubtle, height: 1),
+                Expanded(
+                  child: Stack(
+                    children: <Widget>[
+                      // Background vertical hour grid lines
+                      Positioned.fill(
+                        child: Stack(
+                          children: <Widget>[
+                            for (var h = 0; h < 24; h += hourStep)
+                              Positioned(
+                                left: (h / 24.0) * availWidth,
+                                top: 0,
+                                bottom: 0,
+                                child: Container(
+                                  width: 1,
+                                  color: c.borderSubtle.withValues(alpha: 0.45),
+                                ),
+                              ),
+                            if (nowFraction != null)
+                              Positioned(
+                                left: nowFraction * availWidth,
+                                top: 0,
+                                bottom: 0,
+                                child: Container(
+                                  width: 1.5,
+                                  color:
+                                      c.semanticDanger.withValues(alpha: 0.75),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      if (items.isEmpty)
+                        Center(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              Text(
+                                'На этот день нет активных задач',
+                                style: AppTypography.meta(c),
+                              ),
+                              const SizedBox(height: 10),
+                              AppButton(
+                                label: '+ Добавить задачу',
+                                size: AppButtonSize.sm,
+                                variant: AppButtonVariant.secondary,
+                                onPressed: () => _openCreateTaskForDate(day),
+                              ),
+                            ],
+                          ),
+                        )
+                      else
+                        ListView.separated(
+                          padding: const EdgeInsets.symmetric(vertical: 10),
+                          itemCount: items.length,
+                          separatorBuilder: (_, _) => const SizedBox(height: 8),
+                          itemBuilder: (ctx, index) {
+                            final item = items[index];
+                            final task = item.task;
+                            final isTimed = item.startMinutes != null;
+                            final double left;
+                            final double barWidth;
+                            if (isTimed) {
+                              final rawLeft =
+                                  (item.startMinutes! / 1440.0) * availWidth;
+                              final minW = math.min(
+                                availWidth,
+                                widget.isDesktop ? 220.0 : 165.0,
+                              );
+                              barWidth = math
+                                  .max((60.0 / 1440.0) * availWidth, minW)
+                                  .clamp(minW, availWidth);
+                              left = rawLeft.clamp(
+                                0.0,
+                                math.max(0.0, availWidth - barWidth),
+                              );
+                            } else {
+                              left = 0.0;
+                              barWidth = availWidth;
+                            }
+
+                            final Color tint = item.isDeadlineStyle
+                                ? c.semanticDanger
+                                : c.accentPrimary;
+
+                            return Align(
+                              alignment: Alignment.centerLeft,
+                              child: Padding(
+                                padding: EdgeInsets.only(left: left),
+                                child: SizedBox(
+                                  width: barWidth,
+                                  child: GestureDetector(
+                                    behavior: HitTestBehavior.opaque,
+                                    onTap: () => widget.onOpenTask(task.id),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 8,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: tint.withValues(alpha: 0.14),
+                                        borderRadius: BorderRadius.circular(7),
+                                        border: Border.all(
+                                          color: tint.withValues(alpha: 0.55),
+                                          width: 1,
+                                        ),
+                                      ),
+                                      child: Row(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: <Widget>[
+                                          Padding(
+                                            padding:
+                                                const EdgeInsets.only(top: 2),
+                                            child: Icon(
+                                              item.isDeadlineStyle
+                                                  ? Icons.flag_rounded
+                                                  : (task.isEvent
+                                                      ? Icons.event_rounded
+                                                      : Icons
+                                                          .radio_button_unchecked_rounded),
+                                              size: 13,
+                                              color: tint,
+                                            ),
+                                          ),
+                                          const SizedBox(width: 7),
+                                          Expanded(
+                                            child: Text(
+                                              isTimed &&
+                                                      task.scheduledTime != null
+                                                  ? '${task.scheduledTime!}  ${task.title}'
+                                                  : task.title,
+                                              softWrap: true,
+                                              style: AppTypography.bodyDesktop(c)
+                                                  .copyWith(
+                                                fontSize: 13,
+                                                fontWeight: FontWeight.w500,
+                                                color: c.textPrimary,
+                                              ),
+                                            ),
+                                          ),
+                                          if (item.hasDeadlineToday &&
+                                              !item.isDeadlineStyle) ...<Widget>[
+                                            const SizedBox(width: 6),
+                                            Padding(
+                                              padding:
+                                                  const EdgeInsets.only(top: 2),
+                                              child: Icon(
+                                                Icons.flag_rounded,
+                                                size: 13,
+                                                color: c.semanticDanger,
+                                              ),
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  /// Week mode on both PC and Mobile: horizontal 7-day strip with task dots
+  /// underneath each day, and a scrollable list of the selected day's tasks.
+  Widget _buildWeekStripAndList({
+    required AppColors c,
+    required List<LocalDate> weekDays,
+    required Map<LocalDate, List<Task>> scheduledByDate,
+    required Map<LocalDate, List<Task>> deadlinesByDate,
+    required List<Task> unscheduledTasks,
+  }) {
+    final dayScheduled = scheduledByDate[_selectedDate] ?? const <Task>[];
+    final dayDeadlines = (deadlinesByDate[_selectedDate] ?? const <Task>[])
+        .where((t) => LocalDate.tryParse(t.scheduledDate) != _selectedDate)
+        .toList();
+    final repo = ref.read(taskRepositoryProvider);
+
+    return ListView(
+      padding: EdgeInsets.symmetric(
+        horizontal: AppSpacing.pagePadding(widget.isDesktop),
+        vertical: 14,
+      ),
+      children: <Widget>[
+        _wrapSwipeSurface(
+          visibleDates: weekDays,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              for (var i = 0; i < weekDays.length; i++)
+                Expanded(
+                  child: Builder(
+                    builder: (_) {
+                      final d = weekDays[i];
+                      final schedList = scheduledByDate[d] ?? const <Task>[];
+                      final deadOnlyList =
+                          (deadlinesByDate[d] ?? const <Task>[])
+                              .where(
+                                (t) => LocalDate.tryParse(t.scheduledDate) != d,
+                              )
+                              .toList();
+                      final dotColors = <Color>[
+                        for (final t in schedList)
+                          LocalDate.tryParse(t.deadline) == d && !t.isEvent
+                              ? c.semanticDanger
+                              : c.accentPrimary,
+                        for (final _ in deadOnlyList) c.semanticDanger,
+                      ];
+                      return _WeekStripDayTile(
+                        date: d,
+                        weekdayLabel: LocalDate.shortWeekdayNames[i],
+                        today: widget.today,
+                        selected: d == _selectedDate,
+                        dotColors: dotColors,
+                        onTap: () => setState(() {
+                          _selectedDate = d;
+                          _anchorDate = d;
+                        }),
+                      );
+                    },
+                  ),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        Row(
+          children: <Widget>[
+            Expanded(
+              child: Text(
+                _selectedDate.formatFullRussian(),
+                style: AppTypography.sectionTitle(c).copyWith(
+                  color: c.textPrimary,
+                ),
+              ),
+            ),
+            Text(
+              dayDeadlines.isNotEmpty
+                  ? 'План: ${dayScheduled.length} · Дедлайн: ${dayDeadlines.length}'
+                  : 'План: ${dayScheduled.length}',
+              style: AppTypography.meta(c),
+            ),
+            const SizedBox(width: 8),
+            AppButton(
+              label: '+ Добавить',
+              size: AppButtonSize.sm,
+              onPressed: () => _openCreateTaskForDate(_selectedDate),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        if (dayScheduled.isEmpty && dayDeadlines.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 16),
+            child: Text(
+              'На выбранный день нет запланированных задач и дедлайнов.',
+              style: AppTypography.meta(c),
+            ),
+          ),
+        for (final t in dayScheduled) ...<Widget>[
+          _buildSelectedDayTaskRow(t, repo),
+          const SizedBox(height: 4),
+        ],
+        if (dayDeadlines.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 8),
+          Text(
+            'ДЕДЛАЙНЫ В ЭТОТ ДЕНЬ',
+            style: AppTypography.meta(c).copyWith(
+              fontSize: 11,
+              color: c.semanticDanger,
+            ),
+          ),
+          const SizedBox(height: 6),
+          for (final t in dayDeadlines) ...<Widget>[
+            _buildSelectedDayTaskRow(t, repo),
+            const SizedBox(height: 4),
+          ],
+        ],
+        if (!widget.isDesktop && unscheduledTasks.isNotEmpty)
+          _buildMobileUnscheduledSection(c, unscheduledTasks),
+      ],
+    );
+  }
+
+  Widget _buildDesktopMonthGrid({
     required AppColors c,
     required List<LocalDate> dates,
     required Map<LocalDate, List<Task>> scheduledByDate,
@@ -614,10 +904,8 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
                               child: _DesktopDayCell(
                                 date: dates[w * 7 + d],
                                 today: widget.today,
-                                inFocusedMonth:
-                                    _span == _CalendarSpan.week ||
-                                        dates[w * 7 + d].month ==
-                                            _anchorDate.month,
+                                inFocusedMonth: dates[w * 7 + d].month ==
+                                    _anchorDate.month,
                                 selected: dates[w * 7 + d] == _selectedDate,
                                 scheduledTasks:
                                     scheduledByDate[dates[w * 7 + d]] ??
@@ -629,7 +917,7 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
                                 onSelectDay: () {
                                   final clicked = dates[w * 7 + d];
                                   setState(() => _selectedDate = clicked);
-                                  _showCalendarDayCreateDialog(clicked);
+                                  _openCreateTaskForDate(clicked);
                                 },
                                 onOpenTask: widget.onOpenTask,
                                 onDropTask: (t) =>
@@ -648,7 +936,7 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
     );
   }
 
-  Widget _buildMobileCalendar({
+  Widget _buildMobileMonthCalendar({
     required AppColors c,
     required List<LocalDate> dates,
     required Map<LocalDate, List<Task>> scheduledByDate,
@@ -681,7 +969,7 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
                           date: dates[w * 7 + d],
                           today: widget.today,
                           selected: dates[w * 7 + d] == _selectedDate,
-                          inMonth: _span == _CalendarSpan.week ||
+                          inMonth:
                               dates[w * 7 + d].month == _anchorDate.month,
                           scheduledCount:
                               (scheduledByDate[dates[w * 7 + d]] ??
@@ -694,7 +982,7 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
                           onTap: () {
                             final clicked = dates[w * 7 + d];
                             if (_selectedDate == clicked) {
-                              _showCalendarDayCreateDialog(clicked);
+                              _openCreateTaskForDate(clicked);
                             } else {
                               setState(() => _selectedDate = clicked);
                             }
@@ -727,7 +1015,7 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
             AppButton(
               label: '+ Добавить',
               size: AppButtonSize.sm,
-              onPressed: () => _showCalendarDayCreateDialog(_selectedDate),
+              onPressed: () => _openCreateTaskForDate(_selectedDate),
             ),
           ],
         ),
@@ -741,7 +1029,7 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
             ),
           ),
         for (final t in dayScheduled) ...<Widget>[
-          _buildMobileTaskRow(t, repo),
+          _buildSelectedDayTaskRow(t, repo),
           const SizedBox(height: 4),
         ],
         if (dayDeadlines.isNotEmpty) ...<Widget>[
@@ -755,78 +1043,88 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
           ),
           const SizedBox(height: 6),
           for (final t in dayDeadlines) ...<Widget>[
-            _buildMobileTaskRow(t, repo),
+            _buildSelectedDayTaskRow(t, repo),
             const SizedBox(height: 4),
           ],
         ],
-        if (unscheduledTasks.isNotEmpty) ...<Widget>[
-          const SizedBox(height: 16),
-          GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: () => setState(
-              () => _mobileUnscheduledExpanded = !_mobileUnscheduledExpanded,
-            ),
-            child: Row(
-              children: <Widget>[
-                Icon(
-                  _mobileUnscheduledExpanded
-                      ? Icons.keyboard_arrow_down_rounded
-                      : Icons.keyboard_arrow_right_rounded,
-                  size: 16,
+        if (unscheduledTasks.isNotEmpty)
+          _buildMobileUnscheduledSection(c, unscheduledTasks),
+      ],
+    );
+  }
+
+  Widget _buildMobileUnscheduledSection(
+    AppColors c,
+    List<Task> unscheduledTasks,
+  ) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        const SizedBox(height: 16),
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => setState(
+            () => _mobileUnscheduledExpanded = !_mobileUnscheduledExpanded,
+          ),
+          child: Row(
+            children: <Widget>[
+              Icon(
+                _mobileUnscheduledExpanded
+                    ? Icons.keyboard_arrow_down_rounded
+                    : Icons.keyboard_arrow_right_rounded,
+                size: 16,
+                color: c.textMuted,
+              ),
+              const SizedBox(width: 4),
+              Text(
+                'БЕЗ ДАТЫ (${unscheduledTasks.length})',
+                style: AppTypography.meta(c).copyWith(
+                  fontSize: 11,
                   color: c.textMuted,
                 ),
-                const SizedBox(width: 4),
-                Text(
-                  'БЕЗ ДАТЫ (${unscheduledTasks.length})',
-                  style: AppTypography.meta(c).copyWith(
-                    fontSize: 11,
-                    color: c.textMuted,
-                  ),
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
-          if (_mobileUnscheduledExpanded) ...<Widget>[
-            const SizedBox(height: 8),
-            for (final t in unscheduledTasks)
-              Container(
-                margin: const EdgeInsets.only(bottom: 6),
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                decoration: BoxDecoration(
-                  color: c.bgSurface1,
-                  borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
-                  border: Border.all(color: c.borderSubtle, width: 1),
-                ),
-                child: Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: GestureDetector(
-                        onTap: () => widget.onOpenTask(t.id),
-                        child: Text(
-                          t.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: AppTypography.bodyDesktop(c),
-                        ),
+        ),
+        if (_mobileUnscheduledExpanded) ...<Widget>[
+          const SizedBox(height: 8),
+          for (final t in unscheduledTasks)
+            Container(
+              margin: const EdgeInsets.only(bottom: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: c.bgSurface1,
+                borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
+                border: Border.all(color: c.borderSubtle, width: 1),
+              ),
+              child: Row(
+                children: <Widget>[
+                  Expanded(
+                    child: GestureDetector(
+                      onTap: () => widget.onOpenTask(t.id),
+                      child: Text(
+                        t.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTypography.bodyDesktop(c),
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    AppButton(
-                      label: 'На ${_selectedDate.formatShortRussian()}',
-                      size: AppButtonSize.sm,
-                      onPressed: () => _scheduleTask(t, _selectedDate),
-                    ),
-                  ],
-                ),
+                  ),
+                  const SizedBox(width: 8),
+                  AppButton(
+                    label: 'На ${_selectedDate.formatShortRussian()}',
+                    size: AppButtonSize.sm,
+                    onPressed: () => _scheduleTask(t, _selectedDate),
+                  ),
+                ],
               ),
-          ],
+            ),
         ],
       ],
     );
   }
 
-  Widget _buildMobileTaskRow(Task t, dynamic repo) {
+  Widget _buildSelectedDayTaskRow(Task t, dynamic repo) {
     final c = context.colors;
     final subs = widget.subtasksByTask[t.id] ?? const <Subtask>[];
     return Column(
@@ -844,48 +1142,175 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
               repo.toggleTaskCompletion(t, today: widget.today),
           onTap: () => widget.onOpenTask(t.id),
         ),
-        Padding(
-          padding: const EdgeInsets.only(left: 34, bottom: 4),
-          child: Row(
-            children: <Widget>[
-              Text(
-                'Перенести:',
-                style: AppTypography.meta(c).copyWith(
-                  fontSize: 11,
-                  color: c.textMuted,
+        if (!widget.isDesktop)
+          Padding(
+            padding: const EdgeInsets.only(left: 34, bottom: 4),
+            child: Row(
+              children: <Widget>[
+                Text(
+                  'Перенести:',
+                  style: AppTypography.meta(c).copyWith(
+                    fontSize: 11,
+                    color: c.textMuted,
+                  ),
                 ),
-              ),
-              const SizedBox(width: 6),
-              ViewTogglePill(
-                label: 'Сегодня',
-                selected: false,
-                onTap: () => _scheduleTask(t, widget.today),
-              ),
-              const SizedBox(width: 4),
-              ViewTogglePill(
-                label: 'Завтра',
-                selected: false,
-                onTap: () => _scheduleTask(t, widget.today.addDays(1)),
-              ),
-              const SizedBox(width: 4),
-              ViewTogglePill(
-                label: 'Дата...',
-                selected: false,
-                onTap: () async {
-                  final picked = await TaskViewHelpers.pickLocalDate(
-                    context,
-                    initialDate: LocalDate.tryParse(t.scheduledDate) ??
-                        _selectedDate,
-                  );
-                  if (picked != null) {
-                    await _scheduleTask(t, picked);
-                  }
-                },
-              ),
-            ],
+                const SizedBox(width: 6),
+                ViewTogglePill(
+                  label: 'Сегодня',
+                  selected: false,
+                  onTap: () => _scheduleTask(t, widget.today),
+                ),
+                const SizedBox(width: 4),
+                ViewTogglePill(
+                  label: 'Завтра',
+                  selected: false,
+                  onTap: () => _scheduleTask(t, widget.today.addDays(1)),
+                ),
+                const SizedBox(width: 4),
+                ViewTogglePill(
+                  label: 'Дата...',
+                  selected: false,
+                  onTap: () async {
+                    final picked = await TaskViewHelpers.pickLocalDate(
+                      context,
+                      initialDate: LocalDate.tryParse(t.scheduledDate) ??
+                          _selectedDate,
+                    );
+                    if (picked != null) {
+                      await _scheduleTask(t, picked);
+                    }
+                  },
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  static int? _parseTimeMinutes(String? raw) {
+    if (raw == null || raw.isEmpty || !raw.contains(':')) return null;
+    final parts = raw.split(':');
+    final h = int.tryParse(parts[0]);
+    final m = int.tryParse(parts[1]);
+    if (h == null || m == null || h < 0 || h > 23 || m < 0 || m > 59) {
+      return null;
+    }
+    return h * 60 + m;
+  }
+}
+
+class _DayTimelineItem {
+  final Task task;
+  final int? startMinutes;
+  final bool isDeadlineStyle;
+  final bool hasDeadlineToday;
+
+  const _DayTimelineItem({
+    required this.task,
+    required this.startMinutes,
+    required this.isDeadlineStyle,
+    required this.hasDeadlineToday,
+  });
+}
+
+class _WeekStripDayTile extends StatelessWidget {
+  final LocalDate date;
+  final String weekdayLabel;
+  final LocalDate today;
+  final bool selected;
+  final List<Color> dotColors;
+  final VoidCallback onTap;
+
+  const _WeekStripDayTile({
+    required this.date,
+    required this.weekdayLabel,
+    required this.today,
+    required this.selected,
+    required this.dotColors,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final isToday = date == today;
+    const maxVisibleDots = 10;
+    final visibleDots = dotColors.take(maxVisibleDots).toList();
+    final overflowCount = dotColors.length - visibleDots.length;
+
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: AppSpacing.anim(context),
+        curve: AppSpacing.animCurve,
+        margin: const EdgeInsets.symmetric(horizontal: 3),
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+        constraints: const BoxConstraints(minHeight: 68),
+        decoration: BoxDecoration(
+          color: selected ? c.bgSurface3 : c.bgSurface1,
+          borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
+          border: Border.all(
+            color: selected
+                ? c.accentPrimary
+                : (isToday ? c.borderStrong : c.borderSubtle),
+            width: selected ? 1.5 : 1,
           ),
         ),
-      ],
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Text(
+              weekdayLabel,
+              style: AppTypography.meta(c).copyWith(
+                fontSize: 11,
+                color: selected ? c.textPrimary : c.textMuted,
+              ),
+            ),
+            const SizedBox(height: 3),
+            Text(
+              '${date.day}',
+              style: AppTypography.tabular(
+                AppTypography.sectionTitle(c).copyWith(
+                  fontSize: 14.5,
+                  color: isToday
+                      ? c.accentPrimary
+                      : (selected ? c.textPrimary : c.textSecondary),
+                ),
+              ),
+            ),
+            const SizedBox(height: 6),
+            if (visibleDots.isNotEmpty)
+              Wrap(
+                alignment: WrapAlignment.center,
+                spacing: 3,
+                runSpacing: 3,
+                children: <Widget>[
+                  for (final col in visibleDots)
+                    Container(
+                      width: 5,
+                      height: 5,
+                      decoration: BoxDecoration(
+                        color: col,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                  if (overflowCount > 0)
+                    Text(
+                      '+$overflowCount',
+                      style: AppTypography.meta(c).copyWith(
+                        fontSize: 9,
+                        color: c.textMuted,
+                      ),
+                    ),
+                ],
+              )
+            else
+              const SizedBox(height: 5),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -1096,9 +1521,7 @@ class _CalendarTaskChip extends StatelessWidget {
             const SizedBox(width: 5),
             Expanded(
               child: Text(
-                isDeadlineOnly && !task.isEvent
-                    ? 'до: $timePrefix${task.title}'
-                    : '$timePrefix${task.title}',
+                '$timePrefix${task.title}',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: AppTypography.meta(c).copyWith(
@@ -1148,9 +1571,11 @@ class _UnscheduledDesktopSidebar extends StatelessWidget {
       builder: (context, candidateData, rejectedData) {
         final targeted = candidateData.isNotEmpty;
         return Container(
-          width: 244,
+          width: 248,
           decoration: BoxDecoration(
-            color: c.bgSurface1,
+            color: targeted
+                ? c.accentPrimary.withValues(alpha: 0.08)
+                : c.bgSurface1,
             border: Border(
               left: BorderSide(
                 color: targeted ? c.accentPrimary : c.borderSubtle,
@@ -1162,7 +1587,7 @@ class _UnscheduledDesktopSidebar extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
               Padding(
-                padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
+                padding: const EdgeInsets.fromLTRB(14, 14, 14, 10),
                 child: Row(
                   children: <Widget>[
                     Text(
@@ -1186,7 +1611,7 @@ class _UnscheduledDesktopSidebar extends StatelessWidget {
                         child: Padding(
                           padding: const EdgeInsets.all(16),
                           child: Text(
-                            'Перетащите задачу сюда, чтобы снять дату, или на день сетки — чтобы запланировать.',
+                            'Перетащите задачу на день календаря, чтобы назначить дату.',
                             textAlign: TextAlign.center,
                             style: AppTypography.meta(c),
                           ),
@@ -1196,7 +1621,7 @@ class _UnscheduledDesktopSidebar extends StatelessWidget {
                         padding: const EdgeInsets.all(10),
                         itemCount: tasks.length,
                         separatorBuilder: (_, _) => const SizedBox(height: 6),
-                        itemBuilder: (ctx, index) {
+                        itemBuilder: (_, index) {
                           final t = tasks[index];
                           final proj = t.projectId != null
                               ? projectById[t.projectId]
@@ -1361,7 +1786,7 @@ class _CompactSegmentedTabs extends StatelessWidget {
       height: height,
       padding: const EdgeInsets.all(2),
       decoration: BoxDecoration(
-        color: c.bgSurface1,
+        color: c.isLight ? c.bgSurface2 : c.bgSurface1,
         borderRadius: BorderRadius.circular(6),
         border: Border.all(color: c.borderSubtle, width: 1),
       ),
@@ -1377,8 +1802,13 @@ class _CompactSegmentedTabs extends StatelessWidget {
                 padding: EdgeInsets.symmetric(horizontal: height > 30 ? 10 : 8),
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
-                  color: i == selectedIndex ? c.bgSurface3 : Colors.transparent,
+                  color: i == selectedIndex
+                      ? (c.isLight ? c.bgCanvas : c.bgSurface3)
+                      : Colors.transparent,
                   borderRadius: BorderRadius.circular(4),
+                  border: i == selectedIndex && c.isLight
+                      ? Border.all(color: c.borderSubtle, width: 1)
+                      : null,
                 ),
                 child: Text(
                   labels[i],

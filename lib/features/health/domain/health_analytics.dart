@@ -286,17 +286,19 @@ abstract final class HealthAnalyticsEngine {
     }
 
     perHabit.sort((a, b) {
-      final aMax = _maxAbs(
-        a.sleepCorrelation,
-        a.energyCorrelation,
-        a.moodCorrelation,
-      );
-      final bMax = _maxAbs(
-        b.sleepCorrelation,
-        b.energyCorrelation,
-        b.moodCorrelation,
-      );
-      return bMax.compareTo(aMax);
+      final aSleep = a.sleepCorrelation;
+      final bSleep = b.sleepCorrelation;
+      if (aSleep != null && bSleep != null) {
+        final absCmp = bSleep.abs().compareTo(aSleep.abs());
+        if (absCmp != 0) return absCmp;
+        final valCmp = bSleep.compareTo(aSleep);
+        if (valCmp != 0) return valCmp;
+      } else if (aSleep != null) {
+        return -1;
+      } else if (bSleep != null) {
+        return 1;
+      }
+      return a.habit.name.compareTo(b.habit.name);
     });
 
     return HealthCorrelationReport(
@@ -343,12 +345,5 @@ abstract final class HealthAnalyticsEngine {
   static double? _avg(List<double> values) {
     if (values.isEmpty) return null;
     return values.reduce((a, b) => a + b) / values.length;
-  }
-
-  static double _maxAbs(double? a, double? b, double? c) {
-    return math.max(
-      a?.abs() ?? -1.0,
-      math.max(b?.abs() ?? -1.0, c?.abs() ?? -1.0),
-    );
   }
 }

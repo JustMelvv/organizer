@@ -77,6 +77,13 @@ class TaskRepository {
         .watch();
   }
 
+  Stream<List<Task>> watchDeletedTasks() {
+    return (db.select(db.tasks)
+          ..where((t) => t.deletedAt.isNotNull())
+          ..orderBy([(t) => OrderingTerm.desc(t.deletedAt)]))
+        .watch();
+  }
+
   Stream<List<Subtask>> watchAllSubtasks() {
     return (db.select(db.subtasks)
           ..where((s) => s.deletedAt.isNull())
@@ -586,6 +593,20 @@ class TaskRepository {
       op: SyncOp.delete,
       fields: <String, Object?>{
         'deletedAt': now,
+        'updatedAt': now,
+      },
+    );
+  }
+
+  Future<void> restoreDeletedTask(String taskId) {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    return sync.mutate(
+      module: SyncModule.tasks,
+      entityType: SyncEntityType.task,
+      entityId: taskId,
+      op: SyncOp.patch,
+      fields: <String, Object?>{
+        'deletedAt': null,
         'updatedAt': now,
       },
     );

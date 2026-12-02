@@ -187,13 +187,12 @@ class _AppShellState extends ConsumerState<AppShell> {
       return KeyEventResult.handled;
     }
 
-    // 1..5 switch Tasks view mode directly
+    // 1..4 switch Tasks view mode directly
     final viewMap = <LogicalKeyboardKey, TaskViewMode>{
       LogicalKeyboardKey.digit1: TaskViewMode.list,
       LogicalKeyboardKey.digit2: TaskViewMode.kanban,
       LogicalKeyboardKey.digit3: TaskViewMode.calendar,
-      LogicalKeyboardKey.digit4: TaskViewMode.timeline,
-      LogicalKeyboardKey.digit5: TaskViewMode.table,
+      LogicalKeyboardKey.digit4: TaskViewMode.table,
     };
     final targetMode = viewMap[event.logicalKey];
     if (targetMode != null) {
@@ -279,11 +278,10 @@ class _AppShellState extends ConsumerState<AppShell> {
       final viewMode = ref.watch(taskViewModeProvider);
       final showQuickCaptureFab = !isSubPage &&
           currentIndex == DesktopSidebar.tasksBranchIndex &&
-          (viewMode == TaskViewMode.timeline || viewMode == TaskViewMode.table);
+          viewMode == TaskViewMode.table;
       final isHorizontalTaskBoard =
           currentIndex == DesktopSidebar.tasksBranchIndex &&
               (viewMode == TaskViewMode.kanban ||
-                  viewMode == TaskViewMode.timeline ||
                   viewMode == TaskViewMode.calendar);
 
       shellBody = PopScope(

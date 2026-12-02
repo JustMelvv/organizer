@@ -4,6 +4,8 @@ import '../../app/theme/app_colors.dart';
 import '../../app/theme/theme_provider.dart';
 import '../db/app_database.dart';
 import '../db/database_provider.dart';
+import '../db/trash_service.dart';
+import 'local_backup_service.dart';
 import 'sync_coordinator.dart';
 import 'sync_status.dart';
 
@@ -43,4 +45,14 @@ final syncCoordinatorProvider = Provider<SyncCoordinator>((ref) {
     coordinator.dispose();
   });
   return coordinator;
+});
+
+final localBackupServiceProvider = Provider<LocalBackupService>((ref) {
+  final db = ref.watch(databaseProvider);
+  return LocalBackupService(db: db);
+});
+
+final trashServiceProvider = Provider<TrashService>((ref) {
+  final db = ref.watch(databaseProvider);
+  return TrashService(db);
 });

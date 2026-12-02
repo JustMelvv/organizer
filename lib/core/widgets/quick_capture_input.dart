@@ -8,6 +8,7 @@ import '../../data/db/app_database.dart';
 import '../../features/tasks/data/task_repository.dart';
 import '../../features/tasks/domain/task_models.dart';
 import '../../features/tasks/presentation/tasks_providers.dart';
+import '../../features/tasks/presentation/widgets/task_editor_dialog.dart';
 import '../date/local_date.dart';
 import '../parser/russian_quick_capture_parser.dart';
 import 'app_button.dart';
@@ -165,7 +166,19 @@ class _QuickCaptureInputState extends ConsumerState<QuickCaptureInput> {
 
   Future<void> _submit(List<Project> projects) async {
     final text = _controller.text;
-    if (text.trim().isEmpty) return;
+    if (text.trim().isEmpty) {
+      final createdId = await showTaskEditorDialog(
+        context,
+        initialScheduledDate: widget.defaultScheduledDate,
+        initialAreaId: widget.defaultAreaId,
+        initialProjectId: widget.defaultProjectId,
+        initialStatus: widget.defaultStatus,
+      );
+      if (createdId != null) {
+        widget.onCreated?.call();
+      }
+      return;
+    }
 
     final parsed = RussianQuickCaptureParser.parse(
       text,

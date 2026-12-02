@@ -26,6 +26,17 @@ class GoalRepository {
         .watch();
   }
 
+  Stream<List<Goal>> watchDeletedGoals() {
+    return (db.select(db.goals)
+          ..where((g) => g.deletedAt.isNotNull())
+          ..orderBy([(g) => OrderingTerm.desc(g.deletedAt)]))
+        .watch();
+  }
+
+  Future<void> restoreDeletedGoal(String goalId) {
+    return updateGoal(goalId, const <String, Object?>{'deletedAt': null});
+  }
+
   Stream<List<Review>> watchReviews() {
     return (db.select(db.reviews)
           ..where((r) => r.deletedAt.isNull())

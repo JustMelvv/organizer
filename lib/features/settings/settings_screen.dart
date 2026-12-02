@@ -1,8 +1,11 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 
 import '../../app/state/ui_prefs_provider.dart';
 import '../../app/theme/app_colors.dart';
@@ -10,6 +13,7 @@ import '../../app/theme/app_spacing.dart';
 import '../../app/theme/app_typography.dart';
 import '../../app/theme/theme_provider.dart';
 import '../../core/widgets/widgets.dart';
+import '../../data/sync/local_backup_service.dart';
 import '../../data/sync/sync_event.dart';
 import '../../data/sync/sync_providers.dart';
 import '../../data/sync/sync_status.dart';
@@ -24,6 +28,7 @@ import '../habits/presentation/habits_providers.dart';
 import '../tasks/domain/task_models.dart';
 import '../tasks/presentation/tasks_providers.dart';
 import '../tasks/presentation/views/task_view_shared.dart';
+import '../tasks/presentation/widgets/project_area_dialogs.dart';
 
 /// Application settings screen ("Настройки"): Syncthing, backups, and preferences.
 class SettingsScreen extends ConsumerStatefulWidget {
@@ -51,10 +56,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   bool _davCredsLoaded = false;
   bool _davServerExpanded = false;
   bool _testingDav = false;
+  List<LocalBackupEntry> _autoBackups = const <LocalBackupEntry>[];
+  bool _loadingAutoBackups = false;
 
   @override
   void initState() {
     super.initState();
+    if (!Platform.environment.containsKey('FLUTTER_TEST')) {
+      Future.microtask(_refreshLocalBackups);
+    }
     if (PlatformInfo.isAndroid) {
       Future.microtask(_refreshHealthConnectStatus);
     }
@@ -185,6 +195,299 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     messenger
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _refreshLocalBackups() async {
+    if (!mounted) return;
+    setState(() => _loadingAutoBackups = true);
+    try {
+      final list = await ref.read(localBackupServiceProvider).listBackups();
+      if (mounted) {
+        setState(() {
+          _autoBackups = list;
+          _loadingAutoBackups = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _loadingAutoBackups = false);
+    }
+  }
+
+  Future<String?> _pickWindowsJsonFilePath() async {
+    if (!PlatformInfo.isWindows) return null;
+    try {
+      final result = await Process.run(
+        'powershell',
+        <String>[
+          '-NoProfile',
+          '-STA',
+          '-Command',
+          'Add-Type -AssemblyName System.Windows.Forms; '
+              '\$d = New-Object System.Windows.Forms.OpenFileDialog; '
+              '\$d.Filter = "JSON файлы (*.json)|*.json|Все файлы (*.*)|*.*"; '
+              '\$d.Title = "Выберите файл резервной копии Organizer"; '
+              'if (\$d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output \$d.FileName }',
+        ],
+      );
+      if (result.exitCode == 0) {
+        final out = result.stdout.toString().trim();
+        if (out.isNotEmpty) return out;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<void> _restoreFromFile(File file) async {
+    if (!await file.exists()) {
+      _showSnack('Файл не найден: ${file.path}');
+      return;
+    }
+    if (!mounted) return;
+    final confirmed = await showConfirmDeleteDialog(
+      context,
+      title: 'Импортировать копию?',
+      message:
+          'Записи из файла «${p.basename(file.path)}» будут добавлены и обновлены в локальной базе данных.',
+      confirmLabel: 'Импортировать',
+    );
+    if (!confirmed || !mounted) return;
+
+    setState(() => _busy = true);
+    try {
+      final res =
+          await ref.read(syncCoordinatorProvider).importBackupFile(file);
+      if (mounted) {
+        _showSnack(
+          'Импортировано строк: ${res.totalRows} (задач: ${res.tasks}, привычек: ${res.habits}, целей: ${res.goals})',
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        _showSnack('Ошибка импорта: $e');
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _showImportBackupDialog() async {
+    final backupService = ref.read(localBackupServiceProvider);
+    final syncFolderPath = ref.read(syncCoordinatorProvider).syncFolderPath;
+    final autoList = await backupService.listBackups();
+    final exportList = await backupService.listExportedJsonFiles(
+      syncFolderPath: syncFolderPath,
+    );
+    if (!mounted) return;
+
+    final pathCtrl = TextEditingController();
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) {
+        final c = ctx.colors;
+        final isMobile =
+            MediaQuery.sizeOf(ctx).width < AppSpacing.desktopBreakpoint;
+        final dateFmt = DateFormat('dd.MM.yyyy HH:mm');
+
+        String formatSize(int bytes) {
+          if (bytes < 1024) return '$bytes Б';
+          return '${(bytes / 1024).toStringAsFixed(1)} КБ';
+        }
+
+        return Dialog(
+          insetPadding: isMobile
+              ? const EdgeInsets.symmetric(horizontal: 12, vertical: 20)
+              : const EdgeInsets.symmetric(horizontal: 40, vertical: 24),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: isMobile ? double.infinity : 500,
+              maxHeight: MediaQuery.sizeOf(ctx).height * 0.85,
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(AppSpacing.xl),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: Text(
+                          'Импорт резервной копии',
+                          style: AppTypography.screenTitle(c)
+                              .copyWith(fontSize: 17),
+                        ),
+                      ),
+                      AppIconButton(
+                        icon: Icons.close_rounded,
+                        tooltip: 'Закрыть',
+                        onPressed: () => Navigator.of(ctx).pop(),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Flexible(
+                    child: SingleChildScrollView(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: <Widget>[
+                          if (PlatformInfo.isWindows) ...<Widget>[
+                            AppButton(
+                              label: 'Выбрать JSON файл с компьютера...',
+                              icon: Icons.folder_open_rounded,
+                              variant: AppButtonVariant.primary,
+                              onPressed: () async {
+                                final picked =
+                                    await _pickWindowsJsonFilePath();
+                                if (picked == null || !ctx.mounted) return;
+                                Navigator.of(ctx).pop();
+                                await _restoreFromFile(File(picked));
+                              },
+                            ),
+                            const SizedBox(height: 14),
+                          ],
+                          Text(
+                            'Автоматические локальные копии',
+                            style: AppTypography.meta(c),
+                          ),
+                          const SizedBox(height: 6),
+                          if (autoList.isEmpty)
+                            Text(
+                              'Пока нет автоматических копий.',
+                              style: AppTypography.meta(c)
+                                  .copyWith(color: c.textMuted),
+                            )
+                          else
+                            for (final entry in autoList) ...<Widget>[
+                              AppSurface(
+                                level: AppSurfaceLevel.surface2,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 8,
+                                ),
+                                onTap: () {
+                                  Navigator.of(ctx).pop();
+                                  _restoreFromFile(entry.file);
+                                },
+                                child: Row(
+                                  children: <Widget>[
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: <Widget>[
+                                          Text(
+                                            'Автокопия #${entry.slot}',
+                                            style: AppTypography.bodyDesktop(c)
+                                                .copyWith(
+                                              fontSize: 13.5,
+                                              fontWeight: FontWeight.w500,
+                                            ),
+                                          ),
+                                          Text(
+                                            '${dateFmt.format(entry.modifiedAt.toLocal())} · ${formatSize(entry.sizeBytes)}',
+                                            style: AppTypography.meta(c),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    Icon(
+                                      Icons.restore_rounded,
+                                      size: 16,
+                                      color: c.accentPrimary,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                            ],
+                          if (exportList.isNotEmpty) ...<Widget>[
+                            const SizedBox(height: 10),
+                            Text(
+                              'Экспорты из папки exports',
+                              style: AppTypography.meta(c),
+                            ),
+                            const SizedBox(height: 6),
+                            for (final f in exportList.take(8)) ...<Widget>[
+                              AppSurface(
+                                level: AppSurfaceLevel.surface2,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 8,
+                                ),
+                                onTap: () {
+                                  Navigator.of(ctx).pop();
+                                  _restoreFromFile(f);
+                                },
+                                child: Row(
+                                  children: <Widget>[
+                                    Expanded(
+                                      child: Text(
+                                        p.basename(f.path),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: AppTypography.meta(c).copyWith(
+                                          color: c.textPrimary,
+                                        ),
+                                      ),
+                                    ),
+                                    Icon(
+                                      Icons.restore_rounded,
+                                      size: 16,
+                                      color: c.accentPrimary,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                            ],
+                          ],
+                          const SizedBox(height: 10),
+                          Text(
+                            'Или путь к файлу JSON вручную',
+                            style: AppTypography.meta(c),
+                          ),
+                          const SizedBox(height: 6),
+                          AppInput(
+                            controller: pathCtrl,
+                            compact: true,
+                            hintText: '/path/to/personal_os_backup.json',
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: <Widget>[
+                      AppButton(
+                        label: 'Отмена',
+                        variant: AppButtonVariant.ghost,
+                        size: AppButtonSize.sm,
+                        onPressed: () => Navigator.of(ctx).pop(),
+                      ),
+                      const SizedBox(width: 8),
+                      AppButton(
+                        label: 'Импортировать путь',
+                        variant: AppButtonVariant.primary,
+                        size: AppButtonSize.sm,
+                        onPressed: () {
+                          final rawPath = pathCtrl.text.trim();
+                          if (rawPath.isEmpty) return;
+                          Navigator.of(ctx).pop();
+                          _restoreFromFile(File(rawPath));
+                        },
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+    pathCtrl.dispose();
   }
 
   Future<void> _saveWebDavConfig({bool syncNow = true}) async {
@@ -567,7 +870,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: <Widget>[
                               Text(
-                                'Сохранить полную копию задач, проектов и привычек в папку exports.',
+                                'Ежедневный автоматический бэкап хранит до 2 локальных копий на устройстве (по очереди). Можно экспортировать данные или импортировать JSON-копию.',
                                 style: AppTypography.meta(c),
                               ),
                               const SizedBox(height: 12),
@@ -597,8 +900,65 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                       _showSnack('Сохранено: ${file.path}');
                                     },
                                   ),
+                                  AppButton(
+                                    label: 'Импорт из JSON',
+                                    size: AppButtonSize.sm,
+                                    variant: AppButtonVariant.primary,
+                                    icon: Icons.file_upload_outlined,
+                                    onPressed:
+                                        _busy ? null : _showImportBackupDialog,
+                                  ),
                                 ],
                               ),
+                              if (_autoBackups.isNotEmpty) ...<Widget>[
+                                const SizedBox(height: 14),
+                                Divider(color: c.borderSubtle, height: 1),
+                                const SizedBox(height: 10),
+                                Text(
+                                  'Автокопии на устройстве (${_autoBackups.length}/2)',
+                                  style: AppTypography.meta(c),
+                                ),
+                                const SizedBox(height: 8),
+                                for (final entry in _autoBackups) ...<Widget>[
+                                  Padding(
+                                    padding: const EdgeInsets.only(bottom: 6),
+                                    child: Row(
+                                      children: <Widget>[
+                                        Icon(
+                                          Icons.history_rounded,
+                                          size: 15,
+                                          color: c.textMuted,
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: Text(
+                                            'Слот #${entry.slot} · ${DateFormat('dd.MM.yyyy HH:mm').format(entry.modifiedAt.toLocal())}',
+                                            style: AppTypography.meta(c).copyWith(
+                                              color: c.textSecondary,
+                                            ),
+                                          ),
+                                        ),
+                                        AppButton(
+                                          label: 'Восстановить',
+                                          size: AppButtonSize.sm,
+                                          variant: AppButtonVariant.ghost,
+                                          onPressed: _busy
+                                              ? null
+                                              : () =>
+                                                  _restoreFromFile(entry.file),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ] else if (!_loadingAutoBackups) ...<Widget>[
+                                const SizedBox(height: 10),
+                                Text(
+                                  'Автокопия создаётся автоматически раз в сутки при запуске приложения.',
+                                  style: AppTypography.meta(c)
+                                      .copyWith(color: c.textMuted),
+                                ),
+                              ],
                             ],
                           ),
                         ),

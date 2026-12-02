@@ -40,7 +40,6 @@ class _GoalEditorDialogState extends ConsumerState<GoalEditorDialog> {
 
   late GoalHorizon _horizon;
   late GoalProgressMode _progressMode;
-  late String _colorToken;
   String? _areaId;
   late LocalDate _startDate;
   LocalDate? _targetDate;
@@ -82,7 +81,6 @@ class _GoalEditorDialogState extends ConsumerState<GoalEditorDialog> {
       text: g != null ? _fmtNum(g.currentValue) : '0',
     );
     _unitController = TextEditingController(text: g?.unit ?? '%');
-    _colorToken = g?.colorToken ?? DotColorToken.indigo.token;
     _areaId = g?.areaId;
   }
 
@@ -180,6 +178,10 @@ class _GoalEditorDialogState extends ConsumerState<GoalEditorDialog> {
     });
 
     final repo = ref.read(goalRepositoryProvider);
+    final areas = ref.read(areasProvider).asData?.value ?? const <Area>[];
+    final areaColor = _areaId != null
+        ? (areas.where((a) => a.id == _areaId).firstOrNull?.colorToken ?? '')
+        : '';
     final targetVal =
         double.tryParse(_targetValueController.text.replaceAll(',', '.')) ??
             100.0;
@@ -212,7 +214,7 @@ class _GoalEditorDialogState extends ConsumerState<GoalEditorDialog> {
         targetValue: targetVal <= 0 ? 100.0 : targetVal,
         currentValue: currentVal < 0 ? 0.0 : currentVal,
         unit: _unitController.text.trim(),
-        colorToken: _colorToken,
+        colorToken: areaColor,
       );
     } else {
       await repo.updateGoal(widget.existing!.id, <String, Object?>{
@@ -231,7 +233,7 @@ class _GoalEditorDialogState extends ConsumerState<GoalEditorDialog> {
         'unit': _unitController.text.trim().isEmpty
             ? null
             : _unitController.text.trim(),
-        'colorToken': _colorToken,
+        'colorToken': areaColor,
       });
     }
 
@@ -481,43 +483,10 @@ class _GoalEditorDialogState extends ConsumerState<GoalEditorDialog> {
                   ],
                 ),
               ],
-              const SizedBox(height: 14),
-              Text('Цвет', style: AppTypography.meta(c)),
-              const SizedBox(height: 8),
-              BalancedCardGrid(
-                columns: 5,
-                spacing: 8,
-                runSpacing: 8,
-                children: <Widget>[
-                  for (final token in DotColorToken.values)
-                    GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () => setState(() => _colorToken = token.token),
-                      child: Container(
-                        height: 34,
-                        decoration: BoxDecoration(
-                          color: _colorToken == token.token
-                              ? token.color.withValues(alpha: 0.2)
-                              : c.bgSurface2,
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(
-                            color: _colorToken == token.token
-                                ? token.color
-                                : c.borderSubtle,
-                            width: _colorToken == token.token ? 1.5 : 1,
-                          ),
-                        ),
-                        child: Center(
-                          child: ColorDot(color: token.color, size: 11),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-                    ],
-                  ),
-                ),
-              ),
+            ],
+          ),
+        ),
+      ),
               const SizedBox(height: 20),
               Row(
                 mainAxisAlignment: MainAxisAlignment.end,

@@ -61,6 +61,7 @@ class _HabitEditorDialogState extends ConsumerState<HabitEditorDialog> {
   late LocalDate _courseStartDate;
   late bool _courseIndefinite;
   String? _reminderTime;
+  late int _medicationDoseCount;
   late List<String> _medicationTimes;
   _HabitReminderCadence _reminderCadence = _HabitReminderCadence.bySchedule;
   int _reminderWeekdaysMask = 0x1F; // Mon..Fri
@@ -102,6 +103,10 @@ class _HabitEditorDialogState extends ConsumerState<HabitEditorDialog> {
 
     final parsedTimes = HabitEngine.parseReminderTimes(h?.reminderTime);
     _medicationTimes = List<String>.from(parsedTimes);
+    _medicationDoseCount = h != null &&
+            HabitType.fromValue(h.habitType) == HabitType.medication
+        ? HabitEngine.medicationDoseCount(h)
+        : 1;
     _reminderTime = parsedTimes.isNotEmpty ? parsedTimes.first : null;
     final parsedDate = LocalDate.tryParse(h?.reminderDate);
     if (parsedDate != null) {
@@ -151,9 +156,7 @@ class _HabitEditorDialogState extends ConsumerState<HabitEditorDialog> {
     final targetVal = isQuant
         ? (double.tryParse(_targetValueController.text.replaceAll(',', '.')) ??
             1.0)
-        : (isMed && _medicationTimes.length > 1
-            ? _medicationTimes.length.toDouble()
-            : null);
+        : (isMed ? _medicationDoseCount.toDouble() : null);
     final stepVal = isQuant
         ? (double.tryParse(_stepValueController.text.replaceAll(',', '.')) ??
             1.0)
@@ -661,9 +664,35 @@ class _HabitEditorDialogState extends ConsumerState<HabitEditorDialog> {
                         ),
                       ],
                       const SizedBox(height: 14),
+                      if (_habitType == HabitType.medication) ...<Widget>[
+                        Text(
+                          'Количество приёмов в день',
+                          style: AppTypography.meta(c),
+                        ),
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: <Widget>[
+                            for (var n = 1; n <= 6; n++)
+                              _ChoiceChip(
+                                label: '$n',
+                                selected: _medicationDoseCount == n,
+                                onTap: () => setState(() {
+                                  _medicationDoseCount = n;
+                                  if (_medicationTimes.length > n) {
+                                    _medicationTimes =
+                                        _medicationTimes.take(n).toList();
+                                  }
+                                }),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                      ],
                       Text(
                         _habitType == HabitType.medication
-                            ? 'Приёмы и напоминания за день'
+                            ? 'Напоминания по времени (необязательно)'
                             : 'Напоминание',
                         style: AppTypography.meta(c),
                       ),
@@ -714,7 +743,7 @@ class _HabitEditorDialogState extends ConsumerState<HabitEditorDialog> {
                                 ),
                               ),
                             _ChoiceChip(
-                              label: '+ Добавить приём',
+                              label: '+ Добавить время',
                               selected: false,
                               onTap: () async {
                                 final picked =
@@ -731,6 +760,11 @@ class _HabitEditorDialogState extends ConsumerState<HabitEditorDialog> {
                                       <String>[..._medicationTimes, picked]
                                           .join(','),
                                     );
+                                    if (_medicationTimes.length >
+                                        _medicationDoseCount) {
+                                      _medicationDoseCount =
+                                          _medicationTimes.length.clamp(1, 8);
+                                    }
                                   });
                                 }
                               },
@@ -763,14 +797,21 @@ class _HabitEditorDialogState extends ConsumerState<HabitEditorDialog> {
                                       HabitEngine.parseReminderTimes(
                                     next.join(','),
                                   );
+                                  if (_medicationTimes.length >
+                                      _medicationDoseCount) {
+                                    _medicationDoseCount =
+                                        _medicationTimes.length.clamp(1, 8);
+                                  }
                                 }),
                               ),
                           ],
                         ),
-                        if (_medicationTimes.length > 1) ...<Widget>[
+                        if (_medicationDoseCount > 1) ...<Widget>[
                           const SizedBox(height: 6),
                           Text(
-                            'Приёмов в день: ${_medicationTimes.length} — каждый можно отметить отдельно.',
+                            _medicationTimes.length >= _medicationDoseCount
+                                ? 'Приёмов в день: $_medicationDoseCount — каждый можно отметить отдельно.'
+                                : 'Приёмов в день: $_medicationDoseCount (${_medicationDoseCount - _medicationTimes.length} без времени) — каждый можно отметить отдельно.',
                             style: AppTypography.meta(c).copyWith(
                               fontSize: 11,
                               color: c.textMuted,

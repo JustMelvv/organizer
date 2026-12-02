@@ -33,6 +33,7 @@ class TodayScreen extends ConsumerStatefulWidget {
 }
 
 class _TodayScreenState extends ConsumerState<TodayScreen> {
+  bool _medicationsExpanded = true;
   bool _habitsExpanded = true;
   bool _completedHabitsExpanded = true;
   bool _overdueExpanded = true;
@@ -185,8 +186,22 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
     dailyHabitItems.sort(compareByImportance);
     weeklyHabitItems.sort(compareByImportance);
 
-    final habitsDone =
-        dailyHabitItems.where((i) => i.eval.isCompletedToday).length;
+    final medicationItems = dailyHabitItems
+        .where(
+          (i) => HabitType.fromValue(i.habit.habitType) == HabitType.medication,
+        )
+        .toList();
+    final otherDailyHabitItems = dailyHabitItems
+        .where(
+          (i) => HabitType.fromValue(i.habit.habitType) != HabitType.medication,
+        )
+        .toList();
+
+    final medsDone =
+        medicationItems.where((i) => i.eval.isCompletedToday).length;
+    final otherHabitsDone =
+        otherDailyHabitItems.where((i) => i.eval.isCompletedToday).length;
+    final habitsDone = medsDone + otherHabitsDone;
 
     // Tasks for Today & Overdue
     final overdueTasks = allTasks
@@ -307,21 +322,74 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
           HabitTimeOfDay.anytime => Icons.all_inclusive_rounded,
         };
 
+    Widget buildMedicationsSection({required bool compactPanel}) {
+      if (medicationItems.isEmpty) return const SizedBox.shrink();
+      final totalMeds = medicationItems.length;
+      final activeMeds =
+          medicationItems.where((i) => !i.eval.isCompletedToday).toList();
+      final doneMeds =
+          medicationItems.where((i) => i.eval.isCompletedToday).toList();
+      final orderedMeds = [...activeMeds, ...doneMeds];
+
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          _CollapsibleSectionHeader(
+            title: 'Лекарства',
+            countLabel: '$medsDone/$totalMeds',
+            accentColor: totalMeds > 0 && medsDone == totalMeds
+                ? c.semanticSuccess
+                : c.accentPrimary,
+            expanded: _medicationsExpanded,
+            onToggle: () =>
+                setState(() => _medicationsExpanded = !_medicationsExpanded),
+          ),
+          if (_medicationsExpanded) ...<Widget>[
+            const SizedBox(height: 8),
+            for (var idx = 0; idx < orderedMeds.length; idx++) ...<Widget>[
+              if (idx > 0) const SizedBox(height: 6),
+              Opacity(
+                opacity: orderedMeds[idx].eval.isCompletedToday ? 0.78 : 1.0,
+                child: _TodayHabitTile(
+                  habit: orderedMeds[idx].habit,
+                  eval: orderedMeds[idx].eval,
+                  todayLog: orderedMeds[idx].logs[today],
+                  today: today,
+                  area: orderedMeds[idx].habit.areaId != null
+                      ? areaById[orderedMeds[idx].habit.areaId]
+                      : null,
+                  compactPanel: compactPanel,
+                  onTap: () => _tapHabitChip(orderedMeds[idx].habit, today),
+                  onToggleDose: (doseIdx) => ref
+                      .read(habitRepositoryProvider)
+                      .toggleMedicationDose(
+                        orderedMeds[idx].habit,
+                        today,
+                        doseIdx,
+                      ),
+                ),
+              ),
+            ],
+          ],
+        ],
+      );
+    }
+
     Widget buildHabitsSections({required bool compactPanel}) {
-      final totalDaily = dailyHabitItems.length;
-      final progress = totalDaily == 0 ? 0.0 : habitsDone / totalDaily;
+      final totalDaily = otherDailyHabitItems.length;
+      final progress = totalDaily == 0 ? 0.0 : otherHabitsDone / totalDaily;
       final activeDaily =
-          dailyHabitItems.where((i) => !i.eval.isCompletedToday).toList();
+          otherDailyHabitItems.where((i) => !i.eval.isCompletedToday).toList();
       final doneDaily =
-          dailyHabitItems.where((i) => i.eval.isCompletedToday).toList();
+          otherDailyHabitItems.where((i) => i.eval.isCompletedToday).toList();
 
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           _CollapsibleSectionHeader(
             title: 'Привычки на сегодня',
-            countLabel: '$habitsDone/$totalDaily',
-            accentColor: totalDaily > 0 && habitsDone == totalDaily
+            countLabel: '$otherHabitsDone/$totalDaily',
+            accentColor: totalDaily > 0 && otherHabitsDone == totalDaily
                 ? c.semanticSuccess
                 : null,
             expanded: _habitsExpanded,
@@ -342,7 +410,7 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
                         alignment: Alignment.centerLeft,
                         widthFactor: progress.clamp(0.0, 1.0),
                         child: ColoredBox(
-                          color: habitsDone == totalDaily
+                          color: otherHabitsDone == totalDaily
                               ? c.semanticSuccess
                               : c.accentPrimary,
                         ),
@@ -353,7 +421,7 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
               ),
             ],
             const SizedBox(height: 10),
-            if (dailyHabitItems.isEmpty)
+            if (otherDailyHabitItems.isEmpty)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 6),
                 child: Text(
@@ -690,6 +758,12 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
                                 child: ListView(
                                   padding: const EdgeInsets.all(16),
                                   children: <Widget>[
+                                    if (medicationItems.isNotEmpty) ...<Widget>[
+                                      buildMedicationsSection(
+                                        compactPanel: true,
+                                      ),
+                                      const SizedBox(height: 16),
+                                    ],
                                     buildHabitsSections(compactPanel: true),
                                   ],
                                 ),
@@ -710,12 +784,16 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
                   vertical: AppSpacing.lg,
                 ),
                 children: <Widget>[
-                  if (dailyHabitItems.isNotEmpty ||
-                      weeklyHabitItems.isNotEmpty) ...<Widget>[
-                    buildHabitsSections(compactPanel: false),
-                    const SizedBox(height: 16),
-                  ],
                   buildTasksSections(),
+                  if (medicationItems.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 18),
+                    buildMedicationsSection(compactPanel: false),
+                  ],
+                  if (otherDailyHabitItems.isNotEmpty ||
+                      weeklyHabitItems.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 18),
+                    buildHabitsSections(compactPanel: false),
+                  ],
                   const SizedBox(height: 16),
                   _TodayNoteFooterButton(today: today),
                 ],
@@ -982,7 +1060,7 @@ class _TodayHabitTileState extends State<_TodayHabitTile> {
     }
 
     final medDoses = type == HabitType.medication
-        ? HabitEngine.medicationTimes(habit)
+        ? HabitEngine.medicationDoseLabels(habit)
         : const <String>[];
     final reminderLabel = medDoses.length > 1
         ? null

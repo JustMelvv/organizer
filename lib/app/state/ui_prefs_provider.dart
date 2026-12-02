@@ -317,7 +317,7 @@ class UiPrefsState {
 
   static UiPrefsState fromJson(Map<String, dynamic> map) {
     TaskViewMode? parseViewMode(String? name) {
-      if (name == 'matrix') return TaskViewMode.timeline;
+      if (name == 'matrix' || name == 'timeline') return TaskViewMode.calendar;
       for (final m in TaskViewMode.values) {
         if (m.name == name) return m;
       }
@@ -408,8 +408,11 @@ class UiPrefsState {
       kanbanGrouping: (map['kanbanGrouping'] as String?) == 'bySection'
           ? 'bySection'
           : 'byStatus',
-      calendarSpan:
-          (map['calendarSpan'] as String?) == 'week' ? 'week' : 'month',
+      calendarSpan: switch (map['calendarSpan'] as String?) {
+        'week' => 'week',
+        'day' => 'day',
+        _ => 'month',
+      },
       calendarShowUnscheduled:
           (map['calendarShowUnscheduled'] as bool?) ?? true,
       timelineScale: switch (map['timelineScale'] as String?) {

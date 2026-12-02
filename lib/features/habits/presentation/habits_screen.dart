@@ -330,17 +330,29 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
           ),
           child: Row(
             children: <Widget>[
-              _HabitModeSwitcher(
-                current: mode,
-                onSelect: (m) =>
-                    ref.read(habitScreenModeProvider.notifier).setMode(m),
+              Expanded(
+                child: HorizontalWheelScrollView(
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      _HabitModeSwitcher(
+                        current: mode,
+                        onSelect: (m) => ref
+                            .read(habitScreenModeProvider.notifier)
+                            .setMode(m),
+                      ),
+                      if (areaFilterButton != null) ...<Widget>[
+                        const SizedBox(width: 8),
+                        areaFilterButton,
+                      ],
+                    ],
+                  ),
+                ),
               ),
-              if (areaFilterButton != null) ...<Widget>[
+              if (weekMenuButton != null) ...<Widget>[
                 const SizedBox(width: 8),
-                Flexible(child: areaFilterButton),
+                weekMenuButton,
               ],
-              const Spacer(),
-              ?weekMenuButton,
             ],
           ),
         ),
@@ -460,23 +472,62 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
         ),
     };
 
+    final medHabits = <Habit>[];
     final todayHabits = <Habit>[];
     final weeklyHabits = <Habit>[];
     final bottomHabits = <Habit>[];
     if (isCurrentWeek) {
       for (final h in filteredHabits) {
         final eval = evalById[h.id]!;
+        final isMed = HabitType.fromValue(h.habitType) == HabitType.medication;
         if (_isCompletedForCurrentWeek(h, eval)) {
           bottomHabits.add(h);
+        } else if (isMed) {
+          medHabits.add(h);
         } else if (_isTodaySectionHabit(h, eval)) {
           todayHabits.add(h);
         } else {
           weeklyHabits.add(h);
         }
       }
+      medHabits.sort((a, b) => HabitEngine.compareWithArea(a, b, areaById));
       bottomHabits.sort((a, b) => HabitEngine.compareWithArea(a, b, areaById));
     } else {
-      weeklyHabits.addAll(filteredHabits);
+      for (final h in filteredHabits) {
+        if (HabitType.fromValue(h.habitType) == HabitType.medication) {
+          medHabits.add(h);
+        } else {
+          weeklyHabits.add(h);
+        }
+      }
+      medHabits.sort((a, b) => HabitEngine.compareWithArea(a, b, areaById));
+    }
+
+    Widget buildHabitRow(Habit habit) {
+      final habitLogs = logsByHabit[habit.id] ?? const <LocalDate, HabitLog>{};
+      final eval = evalById[habit.id] ??
+          HabitEngine.evaluate(
+            habit: habit,
+            logsByDate: habitLogs,
+            today: today,
+            defaultAtRiskHour: atRiskHour,
+          );
+      return HabitMatrixRow(
+        habit: habit,
+        evaluation: eval,
+        logsByDate: habitLogs,
+        weekDays: weekDays,
+        today: today,
+        area: habit.areaId != null ? areaById[habit.areaId] : null,
+        selected: selectedHabitId == habit.id,
+        onTapDay: (d) => _handleDayTap(ref, habit, d),
+        onToggleMedicationDose: (d, doseIdx) => ref
+            .read(habitRepositoryProvider)
+            .toggleMedicationDose(habit, d, doseIdx),
+        onLongPressDay: (d) =>
+            _handleDayLongPress(context, ref, habit, d, habitLogs[d]),
+        onEdit: () => onOpenDetails(habit.id),
+      );
     }
 
     List<Widget> buildGroupedHabits(List<Habit> source) {
@@ -513,6 +564,20 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
             isCompact: isCompact,
           ),
           const SizedBox(height: 8),
+        ],
+        if (medHabits.isNotEmpty) ...<Widget>[
+          _TrackerSectionHeader(
+            title: 'Лекарства',
+            count: medHabits.length,
+            accentColor: c.accentPrimary,
+          ),
+          const SizedBox(height: 4),
+          for (final habit in medHabits) buildHabitRow(habit),
+          if (todayHabits.isNotEmpty || weeklyHabits.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 8),
+            Divider(color: c.borderSubtle, height: 1),
+            const SizedBox(height: 12),
+          ],
         ],
         if (isCurrentWeek) ...<Widget>[
           if (todayHabits.isNotEmpty) ...<Widget>[
@@ -787,6 +852,7 @@ class _MatrixWeekHeaderRow extends StatelessWidget {
               ],
             ],
           ),
+          if (!isCompact) const SizedBox(width: 30),
         ],
       ),
     );

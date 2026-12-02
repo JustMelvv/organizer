@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -15,8 +16,6 @@ import '../../domain/task_models.dart';
 import '../tasks_providers.dart';
 import '../widgets/project_area_dialogs.dart';
 import 'task_view_shared.dart';
-
-enum _KanbanGrouping { byStatus, bySection }
 
 class _KanbanColumnModel {
   final String key;
@@ -102,7 +101,6 @@ class TaskKanbanView extends ConsumerStatefulWidget {
 }
 
 class _TaskKanbanViewState extends ConsumerState<TaskKanbanView> {
-  late _KanbanGrouping _grouping;
   final ScrollController _horizontalController = ScrollController();
   final GlobalKey _boardKey = GlobalKey();
   Timer? _edgeScrollTimer;
@@ -110,31 +108,10 @@ class _TaskKanbanViewState extends ConsumerState<TaskKanbanView> {
   String? _addingColumnKey;
   final _inlineController = TextEditingController();
 
-  @override
-  void initState() {
-    super.initState();
-    final saved = ref.read(uiPrefsProvider).kanbanGrouping;
-    _grouping = (saved == 'bySection' &&
-            widget.scope.kind == TaskScopeKind.project)
-        ? _KanbanGrouping.bySection
-        : _KanbanGrouping.byStatus;
-  }
-
-  @override
-  void didUpdateWidget(covariant TaskKanbanView oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.scope.kind != TaskScopeKind.project &&
-        _grouping == _KanbanGrouping.bySection) {
-      _grouping = _KanbanGrouping.byStatus;
-    }
-  }
-
-  void _setGrouping(_KanbanGrouping next) {
-    setState(() => _grouping = next);
-    ref.read(uiPrefsProvider.notifier).setKanbanGrouping(
-          next == _KanbanGrouping.bySection ? 'bySection' : 'byStatus',
-        );
-  }
+  bool get _isBySection =>
+      widget.scope.kind == TaskScopeKind.project &&
+      widget.scope.targetId != null &&
+      ref.watch(uiPrefsProvider).kanbanGrouping == 'bySection';
 
   void _panHorizontal(double deltaX) {
     if (!_horizontalController.hasClients) return;
@@ -199,12 +176,11 @@ class _TaskKanbanViewState extends ConsumerState<TaskKanbanView> {
     super.dispose();
   }
 
-  List<_KanbanColumnModel> _buildColumns(AppColors c) {
+  List<_KanbanColumnModel> _buildColumns(AppColors c, {required bool bySection}) {
     final sorted = List<Task>.from(widget.tasks)
       ..sort(TaskKanbanView.compareByNearestDate);
 
-    if (_grouping == _KanbanGrouping.bySection &&
-        widget.scope.kind == TaskScopeKind.project) {
+    if (bySection && widget.scope.kind == TaskScopeKind.project) {
       return <_KanbanColumnModel>[
         _KanbanColumnModel(
           key: 'sec:none',
@@ -333,161 +309,119 @@ class _TaskKanbanViewState extends ConsumerState<TaskKanbanView> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final isProject = widget.scope.kind == TaskScopeKind.project &&
-        widget.scope.targetId != null;
-    final columns = _buildColumns(c);
-    final screenW = MediaQuery.sizeOf(context).width;
-    final columnWidth = widget.isDesktop
-        ? 292.0
-        : (screenW - 44).clamp(260.0, 340.0).toDouble();
+    final bySection = _isBySection;
+    final columns = _buildColumns(c, bySection: bySection);
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        Container(
-          padding: EdgeInsets.symmetric(
-            horizontal: AppSpacing.pagePadding(widget.isDesktop),
-            vertical: 8,
-          ),
-          decoration: BoxDecoration(
-            color: c.bgCanvas,
-            border: Border(bottom: BorderSide(color: c.borderSubtle, width: 1)),
-          ),
-          child: Row(
-            children: <Widget>[
-              Text('Колонки:', style: AppTypography.meta(c)),
-              const SizedBox(width: 8),
-              ViewTogglePill(
-                label: 'По статусам',
-                selected: _grouping == _KanbanGrouping.byStatus,
-                onTap: () => _setGrouping(_KanbanGrouping.byStatus),
+    return LayoutBuilder(
+      key: _boardKey,
+      builder: (context, constraints) {
+        final screenW = constraints.maxWidth.isFinite
+            ? constraints.maxWidth
+            : MediaQuery.sizeOf(context).width;
+        final hPad = AppSpacing.pagePadding(widget.isDesktop);
+        final columnWidth = widget.isDesktop
+            ? (columns.isEmpty
+                ? 292.0
+                : math.max(
+                    240.0,
+                    (screenW - hPad * 2 - math.max(0, columns.length - 1) * 12) /
+                        columns.length,
+                  ))
+            : (screenW - 44).clamp(260.0, 340.0).toDouble();
+
+        return GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onHorizontalDragUpdate:
+              widget.isDesktop ? (d) => _panHorizontal(d.delta.dx) : null,
+          child: Scrollbar(
+            controller: _horizontalController,
+            thumbVisibility: widget.isDesktop,
+            child: ScrollConfiguration(
+              behavior: ScrollConfiguration.of(context).copyWith(
+                dragDevices: const <PointerDeviceKind>{
+                  PointerDeviceKind.touch,
+                  PointerDeviceKind.mouse,
+                  PointerDeviceKind.trackpad,
+                },
               ),
-              const SizedBox(width: 6),
-              ViewTogglePill(
-                label: 'По секциям',
-                selected: _grouping == _KanbanGrouping.bySection,
-                onTap: isProject
-                    ? () => _setGrouping(_KanbanGrouping.bySection)
-                    : null,
-              ),
-              if (isProject && _grouping == _KanbanGrouping.bySection) ...<Widget>[
-                const Spacer(),
-                AppButton(
-                  label: '+ Секция',
-                  size: AppButtonSize.sm,
-                  onPressed: () => showCreateSectionDialog(
-                    context,
-                    onSubmit: (name) => ref
-                        .read(taskRepositoryProvider)
-                        .createSection(
-                          projectId: widget.scope.targetId!,
-                          name: name,
-                        ),
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
-        Expanded(
-          key: _boardKey,
-          child: GestureDetector(
-            behavior: HitTestBehavior.translucent,
-            onHorizontalDragUpdate:
-                widget.isDesktop ? (d) => _panHorizontal(d.delta.dx) : null,
-            child: Scrollbar(
-              controller: _horizontalController,
-              thumbVisibility: widget.isDesktop,
-              child: ScrollConfiguration(
-                behavior: ScrollConfiguration.of(context).copyWith(
-                  dragDevices: const <PointerDeviceKind>{
-                    PointerDeviceKind.touch,
-                    PointerDeviceKind.mouse,
-                    PointerDeviceKind.trackpad,
-                  },
-                ),
-                child: ListView.separated(
-                  controller: _horizontalController,
-                  scrollDirection: Axis.horizontal,
-                  physics: widget.isDesktop
-                      ? const ClampingScrollPhysics()
-                      : _KanbanSnapScrollPhysics(
-                          itemExtent: columnWidth + 12,
-                        ),
-                  padding: EdgeInsets.symmetric(
-                    horizontal: AppSpacing.pagePadding(widget.isDesktop),
-                    vertical: 14,
-                  ),
-                  itemCount: columns.length,
-                  separatorBuilder: (_, _) => const SizedBox(width: 12),
-                  itemBuilder: (context, colIndex) {
-                    final col = columns[colIndex];
-                    return RepaintBoundary(
-                      child: SizedBox(
-                        width: columnWidth,
-                        child: _KanbanColumnWidget(
-                          column: col,
-                          isAdding: _addingColumnKey == col.key,
-                          inlineController: _inlineController,
-                          selectedTaskId: widget.selectedTaskId,
-                          isDesktop: widget.isDesktop,
-                          areaById: widget.areaById,
-                          projectById: widget.projectById,
-                          subtasksByTask: widget.subtasksByTask,
-                          tagsByTask: widget.tagsByTask,
-                          today: widget.today,
-                          autoUrgentDays: widget.autoUrgentDays,
-                          onDropAt: (task, index) => _dropTaskIntoColumn(
-                            dragged: task,
-                            column: col,
-                            targetIndex: index,
-                          ),
-                          onStartInlineAdd: () {
-                            _inlineController.clear();
-                            setState(() => _addingColumnKey = col.key);
-                          },
-                          onCancelInlineAdd: () {
-                            _inlineController.clear();
-                            setState(() => _addingColumnKey = null);
-                          },
-                          onSubmitInlineAdd: () => _submitInlineAdd(col),
-                          onOpenTask: widget.onOpenTask,
-                          onToggleComplete: (task) => ref
-                              .read(taskRepositoryProvider)
-                              .toggleTaskCompletion(task, today: widget.today),
-                          onPanBoard:
-                              widget.isDesktop ? _panHorizontal : null,
-                          onTaskDragUpdate: _handleTaskDragUpdate,
-                          onTaskDragEnd: _stopEdgeScroll,
-                          onDeleteSection:
-                              _grouping == _KanbanGrouping.bySection &&
-                                      col.targetSectionId != null
-                                  ? () async {
-                                      final secId = col.targetSectionId!;
-                                      final confirmed =
-                                          await showConfirmDeleteDialog(
-                                        context,
-                                        title:
-                                            'Удалить секцию «${col.title}»?',
-                                        message:
-                                            'Секция будет удалена, задачи внутри неё останутся без секции.',
-                                      );
-                                      if (!confirmed) return;
-                                      await ref
-                                          .read(taskRepositoryProvider)
-                                          .deleteSection(secId);
-                                    }
-                                  : null,
-                        ),
+              child: ListView.separated(
+                controller: _horizontalController,
+                scrollDirection: Axis.horizontal,
+                physics: widget.isDesktop
+                    ? const ClampingScrollPhysics()
+                    : _KanbanSnapScrollPhysics(
+                        itemExtent: columnWidth + 12,
                       ),
-                    );
-                  },
+                padding: EdgeInsets.symmetric(
+                  horizontal: hPad,
+                  vertical: 14,
                 ),
+                itemCount: columns.length,
+                separatorBuilder: (_, _) => const SizedBox(width: 12),
+                itemBuilder: (context, colIndex) {
+                  final col = columns[colIndex];
+                  return RepaintBoundary(
+                    child: SizedBox(
+                      width: columnWidth,
+                      child: _KanbanColumnWidget(
+                        column: col,
+                        isAdding: _addingColumnKey == col.key,
+                        inlineController: _inlineController,
+                        selectedTaskId: widget.selectedTaskId,
+                        isDesktop: widget.isDesktop,
+                        areaById: widget.areaById,
+                        projectById: widget.projectById,
+                        subtasksByTask: widget.subtasksByTask,
+                        tagsByTask: widget.tagsByTask,
+                        today: widget.today,
+                        autoUrgentDays: widget.autoUrgentDays,
+                        onDropAt: (task, index) => _dropTaskIntoColumn(
+                          dragged: task,
+                          column: col,
+                          targetIndex: index,
+                        ),
+                        onStartInlineAdd: () {
+                          _inlineController.clear();
+                          setState(() => _addingColumnKey = col.key);
+                        },
+                        onCancelInlineAdd: () {
+                          _inlineController.clear();
+                          setState(() => _addingColumnKey = null);
+                        },
+                        onSubmitInlineAdd: () => _submitInlineAdd(col),
+                        onOpenTask: widget.onOpenTask,
+                        onToggleComplete: (task) => ref
+                            .read(taskRepositoryProvider)
+                            .toggleTaskCompletion(task, today: widget.today),
+                        onPanBoard: widget.isDesktop ? _panHorizontal : null,
+                        onTaskDragUpdate: _handleTaskDragUpdate,
+                        onTaskDragEnd: _stopEdgeScroll,
+                        onDeleteSection:
+                            bySection && col.targetSectionId != null
+                                ? () async {
+                                    final secId = col.targetSectionId!;
+                                    final confirmed =
+                                        await showConfirmDeleteDialog(
+                                      context,
+                                      title: 'Удалить секцию «${col.title}»?',
+                                      message:
+                                          'Секция будет удалена, задачи внутри неё останутся без секции.',
+                                    );
+                                    if (!confirmed) return;
+                                    await ref
+                                        .read(taskRepositoryProvider)
+                                        .deleteSection(secId);
+                                  }
+                                : null,
+                      ),
+                    ),
+                  );
+                },
               ),
             ),
           ),
-        ),
-      ],
+        );
+      },
     );
   }
 }

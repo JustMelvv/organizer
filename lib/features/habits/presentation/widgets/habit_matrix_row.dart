@@ -58,6 +58,7 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
     final isAntiLimitAtRisk = isAnti && widget.evaluation.isAntiWeeklyLimit && isAtRisk;
     final isWeekFailed =
         widget.evaluation.riskState == HabitRiskState.weekFailed;
+    final showWarningIcon = isAtRisk;
 
     final Color borderColor = widget.selected
         ? c.accentPrimary
@@ -78,7 +79,7 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
         hasArea ? c.dotColor(widget.area!.colorToken) : c.textSecondary;
     final isMedication =
         HabitType.fromValue(widget.habit.habitType) == HabitType.medication;
-    final medDoses = HabitEngine.medicationTimes(widget.habit);
+    final medDoses = HabitEngine.medicationDoseLabels(widget.habit);
     final medCourse = HabitEngine.medicationCourseInfo(
       widget.habit,
       widget.today,
@@ -152,12 +153,15 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
                                 ),
                               ),
                             ),
-                            if (isAntiLimitAtRisk) ...<Widget>[
+                            if (showWarningIcon) ...<Widget>[
                               const SizedBox(width: 6),
-                              Icon(
-                                Icons.warning_amber_rounded,
-                                size: 19,
-                                color: c.semanticWarning,
+                              Tooltip(
+                                message: 'Под угрозой',
+                                child: Icon(
+                                  Icons.warning_amber_rounded,
+                                  size: 19,
+                                  color: c.semanticWarning,
+                                ),
                               ),
                             ],
                             Icon(
@@ -221,12 +225,7 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
                                   color: c.textMuted,
                                 ),
                               ),
-                            if (isAtRisk && !widget.evaluation.isAntiWeeklyLimit)
-                              _RiskBadge(
-                                label: 'Под угрозой',
-                                color: c.semanticWarning,
-                              )
-                            else if (isWeekFailed)
+                            if (isWeekFailed)
                               _RiskBadge(
                                 label: widget.evaluation.isAntiWeeklyLimit
                                     ? 'Лимит превышен'
@@ -302,6 +301,7 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
                 ],
               )
             : Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: <Widget>[
                   Expanded(
                     child: GestureDetector(
@@ -340,14 +340,6 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
                                   ),
                                 ),
                               ),
-                              if (isAntiLimitAtRisk) ...<Widget>[
-                                const SizedBox(width: 6),
-                                Icon(
-                                  Icons.warning_amber_rounded,
-                                  size: 19,
-                                  color: c.semanticWarning,
-                                ),
-                              ],
                             ],
                           ),
                           const SizedBox(height: 5),
@@ -406,12 +398,7 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
                                     color: c.textMuted,
                                   ),
                                 ),
-                              if (isAtRisk && !widget.evaluation.isAntiWeeklyLimit)
-                                _RiskBadge(
-                                  label: 'Под угрозой',
-                                  color: c.semanticWarning,
-                                )
-                              else if (isWeekFailed)
+                              if (isWeekFailed)
                                 _RiskBadge(
                                   label: widget.evaluation.isAntiWeeklyLimit
                                       ? 'Лимит превышен'
@@ -459,6 +446,22 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
                         ),
                       ],
                     ],
+                  ),
+                  const SizedBox(width: 6),
+                  SizedBox(
+                    width: 24,
+                    child: showWarningIcon
+                        ? Center(
+                            child: Tooltip(
+                              message: 'Под угрозой',
+                              child: Icon(
+                                Icons.warning_amber_rounded,
+                                size: 20,
+                                color: c.semanticWarning,
+                              ),
+                            ),
+                          )
+                        : null,
                   ),
                 ],
               ),
@@ -625,10 +628,10 @@ class _MatrixDayCell extends StatelessWidget {
         log!.deletedAt == null &&
         log!.value > 0 &&
         HabitType.fromValue(habit.habitType) == HabitType.quantitative;
-    final medDoses = HabitEngine.medicationTimes(habit);
+    final medDoseCount = HabitEngine.medicationDoseCount(habit);
     final medDoneCount =
         HabitType.fromValue(habit.habitType) == HabitType.medication &&
-                medDoses.length > 1
+                medDoseCount > 1
             ? HabitEngine.medicationDosesDoneCount(habit, log)
             : 0;
     final isMedPartial = !completed && medDoneCount > 0;
@@ -637,8 +640,8 @@ class _MatrixDayCell extends StatelessWidget {
     final double ratio;
     if (isQuantPartial && (habit.targetValue ?? 0) > 0) {
       ratio = (log!.value / habit.targetValue!).clamp(0.15, 0.95);
-    } else if (isMedPartial && medDoses.isNotEmpty) {
-      ratio = (medDoneCount / medDoses.length).clamp(0.15, 0.95);
+    } else if (isMedPartial && medDoseCount > 0) {
+      ratio = (medDoneCount / medDoseCount).clamp(0.15, 0.95);
     } else {
       ratio = 0.0;
     }

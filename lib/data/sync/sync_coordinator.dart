@@ -375,6 +375,47 @@ class SyncCoordinator {
     return _exporter.exportBackupJson(dir);
   }
 
+  /// Imports a full JSON backup file into SQLite and emits data-change event.
+  Future<BackupImportResult> importBackupFile(File file) {
+    return _enqueue(() async {
+      await _ensureInitialized();
+      final raw = await file.readAsString();
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map<String, dynamic>) {
+        throw const FormatException('Неверный формат файла JSON');
+      }
+      final result = await _exporter.importBackupMap(decoded);
+
+      final syncPath = _syncFolderPath;
+      if (syncPath != null && syncPath.isNotEmpty && _clock != null) {
+        try {
+          await _exporter.exportLocalDatabaseToLog(
+            Directory(syncPath),
+            ownDeviceId: _deviceId!,
+            clock: _clock!,
+          );
+        } catch (_) {}
+      }
+      final dav = _webDavConfig;
+      if (dav != null && dav.isValid && _clock != null) {
+        try {
+          final spoolDir = await _resolveSpoolDirectory();
+          await _exporter.exportLocalDatabaseToLog(
+            spoolDir,
+            ownDeviceId: _deviceId!,
+            clock: _clock!,
+          );
+          _scheduleDebouncedSync(delay: const Duration(seconds: 5));
+        } catch (_) {}
+      }
+
+      if (!_disposed) {
+        _dataChangedController.add(null);
+      }
+      return result;
+    });
+  }
+
   /// Writes a readable Markdown archive to `<syncFolder>/exports` or Documents.
   Future<File> exportMarkdown() async {
     await _ensureInitialized();

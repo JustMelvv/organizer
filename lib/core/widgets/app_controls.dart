@@ -277,7 +277,7 @@ class AppSegmentedControl<T> extends StatelessWidget {
       height: height,
       padding: const EdgeInsets.all(2),
       decoration: BoxDecoration(
-        color: c.bgSurface1,
+        color: c.isLight ? c.bgSurface2 : c.bgSurface1,
         borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
         border: Border.all(color: c.borderSubtle, width: 1),
       ),
@@ -359,18 +359,20 @@ class _SegmentItemState extends State<_SegmentItem> {
           child: AnimatedContainer(
             duration: AppSpacing.anim(context),
             curve: AppSpacing.animCurve,
-            padding: EdgeInsets.symmetric(horizontal: isCompact ? 10 : 12),
+            padding: EdgeInsets.symmetric(horizontal: isCompact ? 8 : 12),
             alignment: Alignment.center,
             decoration: BoxDecoration(
               color: widget.selected
-                  ? c.bgSurface3
+                  ? (c.isLight ? c.bgCanvas : c.bgSurface3)
                   : (_hovered
-                      ? c.bgSurface2
+                      ? (c.isLight ? c.bgSurface1 : c.bgSurface2)
                       : c.bgSurface3.withValues(alpha: 0)),
               borderRadius: BorderRadius.circular(7),
               border: _focused
                   ? Border.all(color: c.accentPrimary, width: 1.5)
-                  : null,
+                  : (widget.selected && c.isLight
+                      ? Border.all(color: c.borderSubtle, width: 1)
+                      : null),
             ),
             child: Text(
               widget.label,
@@ -544,7 +546,7 @@ class AppFilterMenuButton<T> extends StatelessWidget {
         ],
         child: Container(
           height: height,
-          padding: const EdgeInsets.symmetric(horizontal: 10),
+          padding: EdgeInsets.symmetric(horizontal: isMobile ? 8 : 10),
           decoration: BoxDecoration(
             color: active ? c.bgSurface2 : c.bgSurface1,
             borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
@@ -558,18 +560,19 @@ class AppFilterMenuButton<T> extends StatelessWidget {
             children: <Widget>[
               if (dotColor != null) ...<Widget>[
                 ColorDot(color: dotColor!, size: 6),
-                const SizedBox(width: 6),
+                const SizedBox(width: 5),
               ],
               Text(
                 label,
                 maxLines: 1,
+                softWrap: false,
                 overflow: TextOverflow.ellipsis,
                 style: AppTypography.meta(c).copyWith(
                   fontSize: 12,
                   color: active ? c.textPrimary : c.textSecondary,
                 ),
               ),
-              const SizedBox(width: 4),
+              const SizedBox(width: 2),
               Icon(
                 Icons.keyboard_arrow_down_rounded,
                 size: 16,

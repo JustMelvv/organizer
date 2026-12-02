@@ -12,6 +12,21 @@ import '../db/app_database.dart';
 import 'event_log_writer.dart';
 import 'sync_event.dart';
 
+/// Summary of restored records from a JSON backup file.
+class BackupImportResult {
+  final int tasks;
+  final int habits;
+  final int goals;
+  final int totalRows;
+
+  const BackupImportResult({
+    required this.tasks,
+    required this.habits,
+    required this.goals,
+    required this.totalRows,
+  });
+}
+
 /// Handles initial export of local-only entities into Syncthing JSONL logs
 /// as well as user-facing JSON and Markdown backups (`exports/`).
 class SyncExporter {
@@ -262,13 +277,9 @@ class SyncExporter {
     return events.length;
   }
 
-  /// Writes a complete readable JSON dump of all domain tables into [targetDir].
-  Future<File> exportBackupJson(Directory targetDir) async {
-    await targetDir.create(recursive: true);
-    final stamp = _fileTimestamp();
-    final file = File(p.join(targetDir.path, 'personal_os_backup_$stamp.json'));
-
-    final payload = <String, Object?>{
+  /// Builds a complete JSON-serializable snapshot of all 14 domain tables.
+  Future<Map<String, Object?>> buildBackupPayload() async {
+    return <String, Object?>{
       'schemaVersion': 2,
       'exportedAt': DateTime.now().toUtc().toIso8601String(),
       'areas': (await db.select(db.areas).get())
@@ -324,12 +335,459 @@ class SyncExporter {
               })
           .toList(),
     };
+  }
+
+  /// Writes a complete readable JSON dump of all domain tables into [targetDir].
+  Future<File> exportBackupJson(Directory targetDir) async {
+    await targetDir.create(recursive: true);
+    final stamp = _fileTimestamp();
+    final file = File(p.join(targetDir.path, 'personal_os_backup_$stamp.json'));
+    final payload = await buildBackupPayload();
 
     await file.writeAsString(
       const JsonEncoder.withIndent('  ').convert(payload),
       flush: true,
     );
     return file;
+  }
+
+  /// Imports all domain tables from a decoded JSON backup payload inside a transaction.
+  Future<BackupImportResult> importBackupMap(Map<String, dynamic> data) async {
+    const tableKeys = <String>[
+      'areas',
+      'tags',
+      'projects',
+      'sections',
+      'tasks',
+      'subtasks',
+      'taskTags',
+      'habits',
+      'habitLogs',
+      'goals',
+      'reviews',
+      'healthDailyLogs',
+      'entityLinks',
+      'savedFilters',
+    ];
+    final hasKnownTable = tableKeys.any((k) => data[k] is List);
+    if (!hasKnownTable) {
+      throw const FormatException(
+        'Файл не содержит таблицы резервной копии Organizer.',
+      );
+    }
+
+    List<Map<String, dynamic>> rowsOf(String key) {
+      final raw = data[key];
+      if (raw is! List) return const <Map<String, dynamic>>[];
+      return raw.whereType<Map<String, dynamic>>().toList();
+    }
+
+    final areasRows = rowsOf('areas');
+    final tagsRows = rowsOf('tags');
+    final projectsRows = rowsOf('projects');
+    final sectionsRows = rowsOf('sections');
+    final tasksRows = rowsOf('tasks');
+    final subtasksRows = rowsOf('subtasks');
+    final taskTagsRows = rowsOf('taskTags');
+    final habitsRows = rowsOf('habits');
+    final habitLogsRows = rowsOf('habitLogs');
+    final goalsRows = rowsOf('goals');
+    final reviewsRows = rowsOf('reviews');
+    final healthRows = rowsOf('healthDailyLogs');
+    final linksRows = rowsOf('entityLinks');
+    final filtersRows = rowsOf('savedFilters');
+
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    var totalRows = 0;
+
+    await db.transaction(() async {
+      for (final m in areasRows) {
+        final id = _reqStr(m, 'id');
+        final name = _optStr(m, 'name') ?? '';
+        if (id == null || name.isEmpty) continue;
+        await db.into(db.areas).insert(
+              AreasCompanion.insert(
+                id: id,
+                name: name,
+                icon: Value(_optStr(m, 'icon') ?? 'folder'),
+                colorToken: Value(_optStr(m, 'colorToken') ?? 'slate'),
+                sortOrder: _optStr(m, 'sortOrder') ?? 'a0',
+                isArchived: Value(_bool(m, 'isArchived') ?? false),
+                createdAt: _int(m, 'createdAt') ?? nowMs,
+                updatedAt: _int(m, 'updatedAt') ?? nowMs,
+                deletedAt: Value(_int(m, 'deletedAt')),
+              ),
+              mode: InsertMode.insertOrReplace,
+            );
+        totalRows++;
+      }
+
+      for (final m in tagsRows) {
+        final id = _reqStr(m, 'id');
+        final name = _optStr(m, 'name');
+        if (id == null || name == null || name.isEmpty) continue;
+        await db.into(db.tags).insert(
+              TagsCompanion.insert(
+                id: id,
+                name: name,
+                colorToken: Value(_optStr(m, 'colorToken') ?? 'slate'),
+                createdAt: _int(m, 'createdAt') ?? nowMs,
+                deletedAt: Value(_int(m, 'deletedAt')),
+              ),
+              mode: InsertMode.insertOrReplace,
+            );
+        totalRows++;
+      }
+
+      for (final m in projectsRows) {
+        final id = _reqStr(m, 'id');
+        final name = _optStr(m, 'name');
+        if (id == null || name == null || name.isEmpty) continue;
+        await db.into(db.projects).insert(
+              ProjectsCompanion.insert(
+                id: id,
+                areaId: Value(_optStr(m, 'areaId')),
+                name: name,
+                descriptionMd: Value(_optStr(m, 'descriptionMd')),
+                icon: Value(_optStr(m, 'icon')),
+                colorToken: Value(_optStr(m, 'colorToken')),
+                status: Value(_optStr(m, 'status') ?? 'active'),
+                useStatusSections:
+                    Value(_bool(m, 'useStatusSections') ?? false),
+                visibleStatusesJson: Value(_optStr(m, 'visibleStatusesJson')),
+                sortOrder: _optStr(m, 'sortOrder') ?? 'a0',
+                createdAt: _int(m, 'createdAt') ?? nowMs,
+                updatedAt: _int(m, 'updatedAt') ?? nowMs,
+                deletedAt: Value(_int(m, 'deletedAt')),
+              ),
+              mode: InsertMode.insertOrReplace,
+            );
+        totalRows++;
+      }
+
+      for (final m in sectionsRows) {
+        final id = _reqStr(m, 'id');
+        final projectId = _optStr(m, 'projectId');
+        final name = _optStr(m, 'name');
+        if (id == null || projectId == null || name == null) continue;
+        await db.into(db.sections).insert(
+              SectionsCompanion.insert(
+                id: id,
+                projectId: projectId,
+                name: name,
+                sortOrder: _optStr(m, 'sortOrder') ?? 'a0',
+                createdAt: _int(m, 'createdAt') ?? nowMs,
+                deletedAt: Value(_int(m, 'deletedAt')),
+              ),
+              mode: InsertMode.insertOrReplace,
+            );
+        totalRows++;
+      }
+
+      for (final m in tasksRows) {
+        final id = _reqStr(m, 'id');
+        final title = _optStr(m, 'title');
+        if (id == null || title == null) continue;
+        await db.into(db.tasks).insert(
+              TasksCompanion.insert(
+                id: id,
+                title: title,
+                descriptionMd: Value(_optStr(m, 'descriptionMd')),
+                areaId: Value(_optStr(m, 'areaId')),
+                projectId: Value(_optStr(m, 'projectId')),
+                sectionId: Value(_optStr(m, 'sectionId')),
+                status: Value(_optStr(m, 'status') ?? 'todo'),
+                isImportant: Value(_bool(m, 'isImportant') ?? false),
+                isUrgent: Value(_bool(m, 'isUrgent') ?? false),
+                suppressAutoUrgent:
+                    Value(_bool(m, 'suppressAutoUrgent') ?? false),
+                isEvent: Value(_bool(m, 'isEvent') ?? false),
+                scheduledDate: Value(_optStr(m, 'scheduledDate')),
+                scheduledTime: Value(_optStr(m, 'scheduledTime')),
+                deadline: Value(_optStr(m, 'deadline')),
+                recurrenceJson: Value(_optStr(m, 'recurrenceJson')),
+                reminderOffsetsJson: Value(_optStr(m, 'reminderOffsetsJson')),
+                linkedHabitId: Value(_optStr(m, 'linkedHabitId')),
+                sortOrder: _optStr(m, 'sortOrder') ?? 'a0',
+                completedAt: Value(_int(m, 'completedAt')),
+                createdAt: _int(m, 'createdAt') ?? nowMs,
+                updatedAt: _int(m, 'updatedAt') ?? nowMs,
+                deletedAt: Value(_int(m, 'deletedAt')),
+              ),
+              mode: InsertMode.insertOrReplace,
+            );
+        totalRows++;
+      }
+
+      for (final m in subtasksRows) {
+        final id = _reqStr(m, 'id');
+        final taskId = _optStr(m, 'taskId');
+        final title = _optStr(m, 'title');
+        if (id == null || taskId == null || title == null) continue;
+        await db.into(db.subtasks).insert(
+              SubtasksCompanion.insert(
+                id: id,
+                taskId: taskId,
+                title: title,
+                isDone: Value(_bool(m, 'isDone') ?? false),
+                sortOrder: _optStr(m, 'sortOrder') ?? 'a0',
+                createdAt: _int(m, 'createdAt') ?? nowMs,
+                deletedAt: Value(_int(m, 'deletedAt')),
+              ),
+              mode: InsertMode.insertOrReplace,
+            );
+        totalRows++;
+      }
+
+      for (final m in taskTagsRows) {
+        final taskId = _reqStr(m, 'taskId');
+        final tagId = _reqStr(m, 'tagId');
+        if (taskId == null || tagId == null) continue;
+        await db.into(db.taskTags).insert(
+              TaskTagsCompanion.insert(
+                taskId: taskId,
+                tagId: tagId,
+                deletedAt: Value(_int(m, 'deletedAt')),
+              ),
+              mode: InsertMode.insertOrReplace,
+            );
+        totalRows++;
+      }
+
+      for (final m in habitsRows) {
+        final id = _reqStr(m, 'id');
+        final name = _optStr(m, 'name');
+        if (id == null || name == null) continue;
+        await db.into(db.habits).insert(
+              HabitsCompanion.insert(
+                id: id,
+                name: name,
+                icon: Value(_optStr(m, 'icon') ?? 'check_circle'),
+                colorToken: Value(_optStr(m, 'colorToken') ?? 'sage'),
+                areaId: Value(_optStr(m, 'areaId')),
+                habitType: Value(_optStr(m, 'habitType') ?? 'binary'),
+                scheduleType: Value(_optStr(m, 'scheduleType') ?? 'daily'),
+                targetPerWeek: Value(_int(m, 'targetPerWeek')),
+                weekdaysMask: Value(_int(m, 'weekdaysMask')),
+                intervalDays: Value(_int(m, 'intervalDays')),
+                anchorDate:
+                    _optStr(m, 'anchorDate') ?? LocalDate.today().toIsoString(),
+                timeOfDay: Value(_optStr(m, 'timeOfDay') ?? 'anytime'),
+                targetValue: Value(_dbl(m, 'targetValue')),
+                stepValue: Value(_dbl(m, 'stepValue')),
+                unit: Value(_optStr(m, 'unit')),
+                reminderTime: Value(_optStr(m, 'reminderTime')),
+                reminderWeekdaysMask: Value(_int(m, 'reminderWeekdaysMask')),
+                reminderDate: Value(_optStr(m, 'reminderDate')),
+                courseStartDate: Value(_optStr(m, 'courseStartDate')),
+                courseDurationDays: Value(_int(m, 'courseDurationDays')),
+                sortOrder: _optStr(m, 'sortOrder') ?? 'a0',
+                isArchived: Value(_bool(m, 'isArchived') ?? false),
+                createdAt: _int(m, 'createdAt') ?? nowMs,
+                updatedAt: _int(m, 'updatedAt') ?? nowMs,
+                deletedAt: Value(_int(m, 'deletedAt')),
+              ),
+              mode: InsertMode.insertOrReplace,
+            );
+        totalRows++;
+      }
+
+      for (final m in habitLogsRows) {
+        final id = _reqStr(m, 'id');
+        final habitId = _optStr(m, 'habitId');
+        final dateKey = _optStr(m, 'dateKey');
+        final status = _optStr(m, 'status');
+        if (id == null || habitId == null || dateKey == null || status == null) {
+          continue;
+        }
+        await db.into(db.habitLogs).insert(
+              HabitLogsCompanion.insert(
+                id: id,
+                habitId: habitId,
+                dateKey: dateKey,
+                status: status,
+                value: Value(_dbl(m, 'value') ?? 0.0),
+                updatedAt: _int(m, 'updatedAt') ?? nowMs,
+                deletedAt: Value(_int(m, 'deletedAt')),
+              ),
+              mode: InsertMode.insertOrReplace,
+            );
+        totalRows++;
+      }
+
+      for (final m in goalsRows) {
+        final id = _reqStr(m, 'id');
+        final title = _optStr(m, 'title');
+        if (id == null || title == null) continue;
+        await db.into(db.goals).insert(
+              GoalsCompanion.insert(
+                id: id,
+                title: title,
+                descriptionMd: Value(_optStr(m, 'descriptionMd')),
+                areaId: Value(_optStr(m, 'areaId')),
+                horizon: Value(_optStr(m, 'horizon') ?? 'quarter'),
+                periodKey: _optStr(m, 'periodKey') ?? '',
+                startDate: Value(_optStr(m, 'startDate')),
+                targetDate: Value(_optStr(m, 'targetDate')),
+                status: Value(_optStr(m, 'status') ?? 'active'),
+                progressMode: Value(_optStr(m, 'progressMode') ?? 'auto'),
+                targetValue: Value(_dbl(m, 'targetValue') ?? 100.0),
+                currentValue: Value(_dbl(m, 'currentValue') ?? 0.0),
+                unit: Value(_optStr(m, 'unit')),
+                colorToken: Value(_optStr(m, 'colorToken') ?? 'indigo'),
+                sortOrder: _optStr(m, 'sortOrder') ?? 'a0',
+                createdAt: _int(m, 'createdAt') ?? nowMs,
+                updatedAt: _int(m, 'updatedAt') ?? nowMs,
+                deletedAt: Value(_int(m, 'deletedAt')),
+              ),
+              mode: InsertMode.insertOrReplace,
+            );
+        totalRows++;
+      }
+
+      for (final m in reviewsRows) {
+        final id = _reqStr(m, 'id');
+        final reviewType = _optStr(m, 'reviewType');
+        final periodKey = _optStr(m, 'periodKey');
+        final periodStart = _optStr(m, 'periodStart');
+        final periodEnd = _optStr(m, 'periodEnd');
+        if (id == null ||
+            reviewType == null ||
+            periodKey == null ||
+            periodStart == null ||
+            periodEnd == null) {
+          continue;
+        }
+        await db.into(db.reviews).insert(
+              ReviewsCompanion.insert(
+                id: id,
+                reviewType: reviewType,
+                periodKey: periodKey,
+                periodStart: periodStart,
+                periodEnd: periodEnd,
+                winsMd: Value(_optStr(m, 'winsMd') ?? ''),
+                challengesMd: Value(_optStr(m, 'challengesMd') ?? ''),
+                lessonsMd: Value(_optStr(m, 'lessonsMd') ?? ''),
+                nextFocusMd: Value(_optStr(m, 'nextFocusMd') ?? ''),
+                rating: Value(_int(m, 'rating')),
+                status: Value(_optStr(m, 'status') ?? 'draft'),
+                completedAt: Value(_int(m, 'completedAt')),
+                createdAt: _int(m, 'createdAt') ?? nowMs,
+                updatedAt: _int(m, 'updatedAt') ?? nowMs,
+                deletedAt: Value(_int(m, 'deletedAt')),
+              ),
+              mode: InsertMode.insertOrReplace,
+            );
+        totalRows++;
+      }
+
+      for (final m in healthRows) {
+        final dateKey = _reqStr(m, 'dateKey');
+        if (dateKey == null) continue;
+        await db.into(db.healthDailyLogs).insert(
+              HealthDailyLogsCompanion.insert(
+                dateKey: dateKey,
+                sleepHours: Value(_dbl(m, 'sleepHours')),
+                sleepQuality: Value(_int(m, 'sleepQuality')),
+                mood: Value(_int(m, 'mood')),
+                energy: Value(_int(m, 'energy')),
+                weightKg: Value(_dbl(m, 'weightKg')),
+                workoutFlag: Value(_bool(m, 'workoutFlag') ?? false),
+                workoutType: Value(_optStr(m, 'workoutType')),
+                notesMd: Value(_optStr(m, 'notesMd')),
+                createdAt: _int(m, 'createdAt') ?? nowMs,
+                updatedAt: _int(m, 'updatedAt') ?? nowMs,
+                deletedAt: Value(_int(m, 'deletedAt')),
+              ),
+              mode: InsertMode.insertOrReplace,
+            );
+        totalRows++;
+      }
+
+      for (final m in linksRows) {
+        final id = _reqStr(m, 'id');
+        final sourceType = _optStr(m, 'sourceType');
+        final sourceId = _optStr(m, 'sourceId');
+        final targetType = _optStr(m, 'targetType');
+        final targetId = _optStr(m, 'targetId');
+        final relation = _optStr(m, 'relation');
+        if (id == null ||
+            sourceType == null ||
+            sourceId == null ||
+            targetType == null ||
+            targetId == null ||
+            relation == null) {
+          continue;
+        }
+        await db.into(db.entityLinks).insert(
+              EntityLinksCompanion.insert(
+                id: id,
+                sourceType: sourceType,
+                sourceId: sourceId,
+                targetType: targetType,
+                targetId: targetId,
+                relation: relation,
+                weight: Value(_dbl(m, 'weight') ?? 1.0),
+                createdAt: _int(m, 'createdAt') ?? nowMs,
+                deletedAt: Value(_int(m, 'deletedAt')),
+              ),
+              mode: InsertMode.insertOrReplace,
+            );
+        totalRows++;
+      }
+
+      for (final m in filtersRows) {
+        final id = _reqStr(m, 'id');
+        final name = _optStr(m, 'name');
+        final filterConfigJson = _optStr(m, 'filterConfigJson');
+        if (id == null || name == null || filterConfigJson == null) continue;
+        await db.into(db.savedFilters).insert(
+              SavedFiltersCompanion.insert(
+                id: id,
+                name: name,
+                filterConfigJson: filterConfigJson,
+                sortOrder: _optStr(m, 'sortOrder') ?? 'a0',
+                deletedAt: Value(_int(m, 'deletedAt')),
+              ),
+              mode: InsertMode.insertOrReplace,
+            );
+        totalRows++;
+      }
+    });
+
+    return BackupImportResult(
+      tasks: tasksRows.length,
+      habits: habitsRows.length,
+      goals: goalsRows.length,
+      totalRows: totalRows,
+    );
+  }
+
+  static String? _reqStr(Map<String, dynamic> m, String key) {
+    final v = m[key];
+    return v is String && v.isNotEmpty ? v : null;
+  }
+
+  static String? _optStr(Map<String, dynamic> m, String key) {
+    final v = m[key];
+    return v is String ? v : null;
+  }
+
+  static int? _int(Map<String, dynamic> m, String key) {
+    final v = m[key];
+    return v is num ? v.toInt() : null;
+  }
+
+  static double? _dbl(Map<String, dynamic> m, String key) {
+    final v = m[key];
+    return v is num ? v.toDouble() : null;
+  }
+
+  static bool? _bool(Map<String, dynamic> m, String key) {
+    final v = m[key];
+    if (v is bool) return v;
+    if (v is num) return v != 0;
+    return null;
   }
 
   /// Writes a readable Russian Markdown archive of projects, tasks, and habits.

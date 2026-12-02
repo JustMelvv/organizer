@@ -22,6 +22,10 @@ final archivedHabitsProvider = StreamProvider<List<Habit>>((ref) {
   return ref.watch(habitRepositoryProvider).watchArchivedHabits();
 });
 
+final deletedHabitsProvider = StreamProvider<List<Habit>>((ref) {
+  return ref.watch(habitRepositoryProvider).watchDeletedHabits();
+});
+
 final allHabitLogsProvider = StreamProvider<List<HabitLog>>((ref) {
   return ref.watch(habitRepositoryProvider).watchAllHabitLogs();
 });

@@ -19,7 +19,6 @@ import 'tasks_providers.dart';
 import 'views/task_calendar_view.dart';
 import 'views/task_kanban_view.dart';
 import 'views/task_table_view.dart';
-import 'views/task_timeline_view.dart';
 import 'views/task_view_shared.dart';
 import 'widgets/project_area_dialogs.dart';
 import 'widgets/task_detail_panel.dart';
@@ -158,14 +157,8 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
       scope,
       projectById: projectById,
     );
-    final timelineTasks = globalOrOrgTasks
-        .where(
-          (t) =>
-              showCompleted ||
-              (!TaskStatus.fromValue(t.status).isClosed &&
-                  !(t.isEvent && TaskViewPredicates.isEventExpired(t))),
-        )
-        .toList();
+    final isKanbanBySection =
+        activeProject != null && uiPrefs.kanbanGrouping == 'bySection';
 
     final scopeTitle = _scopeTitle(scope, areaById, projectById);
     final repo = ref.read(taskRepositoryProvider);
@@ -390,8 +383,9 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
             ),
           );
 
+    final hasActiveFilterHighlight = showCompleted ||
+        (viewMode == TaskViewMode.kanban && isKanbanBySection);
     final filterMenuButton = (viewMode == TaskViewMode.list ||
-            viewMode == TaskViewMode.timeline ||
             (activeProject != null && viewMode == TaskViewMode.kanban))
         ? PopupMenuButton<String>(
             color: c.bgSurface2,
@@ -407,6 +401,11 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                   activeProject.id,
                   useStatusSections: !projectUseStatusSections,
                 );
+              } else if (value == 'toggle_kanban_sections' &&
+                  activeProject != null) {
+                ref.read(uiPrefsProvider.notifier).setKanbanGrouping(
+                      isKanbanBySection ? 'byStatus' : 'bySection',
+                    );
               } else if (value.startsWith('status:') &&
                   activeProject != null &&
                   projectVisibleStatuses != null) {
@@ -428,8 +427,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
               }
             },
             itemBuilder: (_) => <PopupMenuEntry<String>>[
-              if ((viewMode == TaskViewMode.list && !projectUseStatusSections) ||
-                  viewMode == TaskViewMode.timeline)
+              if (viewMode == TaskViewMode.list && !projectUseStatusSections)
                 PopupMenuItem<String>(
                   value: 'toggle_completed',
                   child: Row(
@@ -445,6 +443,29 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                       const SizedBox(width: 8),
                       Text(
                         'Показывать готовые',
+                        style: AppTypography.bodyDesktop(c),
+                      ),
+                    ],
+                  ),
+                ),
+              if (activeProject != null && viewMode == TaskViewMode.kanban)
+                PopupMenuItem<String>(
+                  value: 'toggle_kanban_sections',
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Icon(
+                        isKanbanBySection
+                            ? Icons.check_box_rounded
+                            : Icons.check_box_outline_blank_rounded,
+                        size: 16,
+                        color: isKanbanBySection
+                            ? c.accentPrimary
+                            : c.textSecondary,
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        'По секциям',
                         style: AppTypography.bodyDesktop(c),
                       ),
                     ],
@@ -512,11 +533,13 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                     : AppSpacing.controlHeightSmMobile,
                 padding: const EdgeInsets.symmetric(horizontal: 10),
                 decoration: BoxDecoration(
-                  color: showCompleted ? c.bgSurface2 : c.bgSurface1,
+                  color: hasActiveFilterHighlight ? c.bgSurface2 : c.bgSurface1,
                   borderRadius:
                       BorderRadius.circular(AppSpacing.radiusControl),
                   border: Border.all(
-                    color: showCompleted ? c.borderStrong : c.borderSubtle,
+                    color: hasActiveFilterHighlight
+                        ? c.borderStrong
+                        : c.borderSubtle,
                     width: 1,
                   ),
                 ),
@@ -526,14 +549,18 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                     Icon(
                       Icons.tune_rounded,
                       size: 15,
-                      color: showCompleted ? c.textPrimary : c.textSecondary,
+                      color: hasActiveFilterHighlight
+                          ? c.textPrimary
+                          : c.textSecondary,
                     ),
                     const SizedBox(width: 6),
                     Text(
                       'Фильтры',
                       style: AppTypography.meta(c).copyWith(
                         fontSize: 12,
-                        color: showCompleted ? c.textPrimary : c.textSecondary,
+                        color: hasActiveFilterHighlight
+                            ? c.textPrimary
+                            : c.textSecondary,
                       ),
                     ),
                   ],
@@ -800,17 +827,6 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                 projectById: projectById,
                 subtasksByTask: subtasksByTask,
                 tagsByTask: tagsByTask,
-                today: today,
-                autoUrgentDays: autoUrgentDays,
-                selectedTaskId: selectedTaskId,
-                isDesktop: isDesktop,
-                onOpenTask: (id) => _openTask(id, isDesktop),
-              ),
-            TaskViewMode.timeline => TaskTimelineView(
-                scope: scope,
-                tasks: timelineTasks,
-                areaById: areaById,
-                projectById: projectById,
                 today: today,
                 autoUrgentDays: autoUrgentDays,
                 selectedTaskId: selectedTaskId,
@@ -1314,7 +1330,7 @@ class _ViewModeBar extends StatelessWidget {
       height: barHeight,
       padding: const EdgeInsets.all(2),
       decoration: BoxDecoration(
-        color: c.bgSurface1,
+        color: c.isLight ? c.bgSurface2 : c.bgSurface1,
         borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
         border: Border.all(color: c.borderSubtle, width: 1),
       ),
@@ -1340,9 +1356,14 @@ class _ViewModeBar extends StatelessWidget {
                         color: candidateData.isNotEmpty
                             ? c.accentPrimary.withValues(alpha: 0.16)
                             : (current == mode
-                                ? c.bgSurface3
+                                ? (c.isLight ? c.bgCanvas : c.bgSurface3)
                                 : c.bgSurface3.withValues(alpha: 0)),
                         borderRadius: BorderRadius.circular(6),
+                        border: current == mode &&
+                                candidateData.isEmpty &&
+                                c.isLight
+                            ? Border.all(color: c.borderSubtle, width: 1)
+                            : null,
                       ),
                       child: FittedBox(
                         fit: BoxFit.scaleDown,

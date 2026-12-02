@@ -368,16 +368,29 @@ class _CompactTaskCardState extends State<CompactTaskCard> {
                         ),
                       ),
                     if (deadline != null)
-                      Text(
-                        'до ${deadline.formatRelativeRussian(relativeTo: widget.today)}',
-                        style: AppTypography.meta(c).copyWith(
-                          fontSize: 11,
-                          color: deadline <= widget.today && !isClosed
-                              ? c.semanticDanger
-                              : (autoUrgent
-                                  ? c.semanticWarning
-                                  : c.textSecondary),
-                        ),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Icon(
+                            Icons.flag_rounded,
+                            size: 11,
+                            color: !isClosed
+                                ? c.semanticDanger
+                                : c.textSecondary,
+                          ),
+                          const SizedBox(width: 3),
+                          Text(
+                            deadline.formatRelativeRussian(
+                              relativeTo: widget.today,
+                            ),
+                            style: AppTypography.meta(c).copyWith(
+                              fontSize: 11,
+                              color: !isClosed
+                                  ? c.semanticDanger
+                                  : c.textSecondary,
+                            ),
+                          ),
+                        ],
                       ),
                     if (widget.subtaskTotal > 0)
                       Text(

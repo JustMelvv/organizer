@@ -19,6 +19,10 @@ final goalsProvider = StreamProvider<List<Goal>>((ref) {
   return ref.watch(goalRepositoryProvider).watchGoals();
 });
 
+final deletedGoalsProvider = StreamProvider<List<Goal>>((ref) {
+  return ref.watch(goalRepositoryProvider).watchDeletedGoals();
+});
+
 final reviewsProvider = StreamProvider<List<Review>>((ref) {
   return ref.watch(goalRepositoryProvider).watchReviews();
 });

@@ -273,14 +273,36 @@ abstract final class HabitEngine {
     return parseReminderTimes(habit.reminderTime);
   }
 
+  /// Total daily intake count for a [HabitType.medication] habit (timed and/or untimed).
+  static int medicationDoseCount(Habit habit) {
+    if (HabitType.fromValue(habit.habitType) != HabitType.medication) {
+      return 0;
+    }
+    final timedCount = parseReminderTimes(habit.reminderTime).length;
+    final configuredCount = habit.targetValue?.round() ?? 1;
+    return math.max(timedCount, configuredCount).clamp(1, 8);
+  }
+
+  /// Labels for each daily medication intake (HH:mm if timed, otherwise `Приём N`).
+  static List<String> medicationDoseLabels(Habit habit) {
+    final total = medicationDoseCount(habit);
+    if (total <= 0) return const <String>[];
+    final times = parseReminderTimes(habit.reminderTime);
+    return List<String>.generate(
+      total,
+      (i) => i < times.length ? times[i] : 'Приём ${i + 1}',
+      growable: false,
+    );
+  }
+
   /// Bitmask of completed medication doses for [log].
   static int medicationDoseMask(Habit habit, HabitLog? log) {
     if (log == null || log.deletedAt != null) return 0;
-    final doses = medicationTimes(habit);
-    if (doses.length <= 1) {
+    final doseCount = medicationDoseCount(habit);
+    if (doseCount <= 1) {
       return log.status == HabitLogStatus.completed.value ? 1 : 0;
     }
-    final fullMask = (1 << doses.length) - 1;
+    final fullMask = (1 << doseCount) - 1;
     final valInt = log.value.round();
     if (log.status == HabitLogStatus.partial.value || valInt > 1) {
       return valInt & fullMask;
@@ -298,10 +320,10 @@ abstract final class HabitEngine {
 
   /// Number of completed medication doses on [log].
   static int medicationDosesDoneCount(Habit habit, HabitLog? log) {
-    final doses = medicationTimes(habit);
+    final doseCount = medicationDoseCount(habit);
     final mask = medicationDoseMask(habit, log);
     var count = 0;
-    for (var i = 0; i < doses.length; i++) {
+    for (var i = 0; i < doseCount; i++) {
       if ((mask & (1 << i)) != 0) count++;
     }
     return count;
@@ -314,11 +336,11 @@ abstract final class HabitEngine {
     return switch (type) {
       HabitType.binary => log.status == HabitLogStatus.completed.value,
       HabitType.medication => () {
-          final doses = medicationTimes(habit);
-          if (doses.length <= 1) {
+          final doseCount = medicationDoseCount(habit);
+          if (doseCount <= 1) {
             return log.status == HabitLogStatus.completed.value;
           }
-          return medicationDosesDoneCount(habit, log) >= doses.length;
+          return medicationDosesDoneCount(habit, log) >= doseCount;
         }(),
       HabitType.quantitative =>
         log.status == HabitLogStatus.completed.value ||
@@ -684,13 +706,17 @@ abstract final class HabitEngine {
     return a.sortOrder.compareTo(b.sortOrder);
   }
 
-  /// Groups habits within a time-of-day section by their Life Area so habits
-  /// belonging to the same area appear adjacent to one another.
+  /// Groups habits within a time-of-day section by medication-first, then Life Area.
   static int compareWithArea(
     Habit a,
     Habit b,
     Map<String, Area> areaById,
   ) {
+    final aIsMed = HabitType.fromValue(a.habitType) == HabitType.medication;
+    final bIsMed = HabitType.fromValue(b.habitType) == HabitType.medication;
+    if (aIsMed != bIsMed) {
+      return aIsMed ? -1 : 1;
+    }
     final areaA = a.areaId != null ? areaById[a.areaId] : null;
     final areaB = b.areaId != null ? areaById[b.areaId] : null;
     if ((areaA != null) != (areaB != null)) {

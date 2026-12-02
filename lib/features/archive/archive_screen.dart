@@ -8,6 +8,9 @@ import '../../app/theme/app_typography.dart';
 import '../../core/date/local_date.dart';
 import '../../core/widgets/widgets.dart';
 import '../../data/db/app_database.dart';
+import '../../data/db/trash_service.dart';
+import '../../data/sync/sync_providers.dart';
+import '../goals/presentation/goals_providers.dart';
 import '../habits/domain/habit_engine.dart';
 import '../habits/domain/habit_models.dart';
 import '../habits/presentation/habits_providers.dart';
@@ -18,7 +21,7 @@ import '../tasks/presentation/tasks_providers.dart';
 import '../tasks/presentation/widgets/project_area_dialogs.dart';
 import '../tasks/presentation/widgets/task_detail_panel.dart';
 
-/// Unified tabular archive of completed/cancelled tasks and archived habits.
+/// Unified tabular archive of completed/cancelled tasks, archived habits, daily notes, and Trash ("Корзина").
 class ArchiveScreen extends ConsumerStatefulWidget {
   const ArchiveScreen({super.key});
 
@@ -27,7 +30,7 @@ class ArchiveScreen extends ConsumerStatefulWidget {
 }
 
 class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
-  int _tabIndex = 0; // 0 = Tasks, 1 = Habits
+  int _tabIndex = 0; // 0 = Tasks, 1 = Habits, 2 = Notes, 3 = Trash
   String _searchQuery = '';
   String? _selectedTaskId;
   final TextEditingController _searchController = TextEditingController();
@@ -51,6 +54,12 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
         ref.watch(allTasksProvider).asData?.value ?? const <Task>[];
     final archivedHabits =
         ref.watch(archivedHabitsProvider).asData?.value ?? const <Habit>[];
+    final deletedTasks =
+        ref.watch(deletedTasksProvider).asData?.value ?? const <Task>[];
+    final deletedHabits =
+        ref.watch(deletedHabitsProvider).asData?.value ?? const <Habit>[];
+    final deletedGoals =
+        ref.watch(deletedGoalsProvider).asData?.value ?? const <Goal>[];
     final logsByHabit = ref.watch(habitLogsMapProvider);
     final healthLogsMap = ref.watch(healthLogsMapProvider);
     final areas = ref.watch(areasProvider).asData?.value ?? const <Area>[];
@@ -102,8 +111,22 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
         .toList()
       ..sort((a, b) => b.date.compareTo(a.date));
 
+    final trashItems = <_TrashEntry>[
+      for (final t in deletedTasks)
+        if (query.isEmpty || t.title.toLowerCase().contains(query))
+          _TrashEntry.task(t),
+      for (final h in deletedHabits)
+        if (query.isEmpty || h.name.toLowerCase().contains(query))
+          _TrashEntry.habit(h),
+      for (final g in deletedGoals)
+        if (query.isEmpty || g.title.toLowerCase().contains(query))
+          _TrashEntry.goal(g),
+    ]..sort((a, b) => b.deletedAt.compareTo(a.deletedAt));
+
     final taskRepo = ref.read(taskRepositoryProvider);
     final habitRepo = ref.read(habitRepositoryProvider);
+    final goalRepo = ref.read(goalRepositoryProvider);
+    final trashService = ref.read(trashServiceProvider);
 
     final mainColumn = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -111,7 +134,7 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
         ScreenHeader(
           title: 'Архив',
           subtitle:
-              'Задачи: ${completedTasks.length} · Привычки: ${filteredHabits.length} · Заметки: ${dailyNotes.length}',
+              'Задачи: ${completedTasks.length} · Привычки: ${filteredHabits.length} · Заметки: ${dailyNotes.length} · Корзина: ${trashItems.length}',
           onBack: isDesktop ? null : () => context.go('/today'),
         ),
         Container(
@@ -133,6 +156,7 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
                       tasksCount: completedTasks.length,
                       habitsCount: filteredHabits.length,
                       notesCount: dailyNotes.length,
+                      trashCount: trashItems.length,
                       onSelect: (idx) => setState(() => _tabIndex = idx),
                     ),
                     const SizedBox(width: 12),
@@ -161,6 +185,7 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
                       tasksCount: completedTasks.length,
                       habitsCount: filteredHabits.length,
                       notesCount: dailyNotes.length,
+                      trashCount: trashItems.length,
                       expanded: true,
                       onSelect: (idx) => setState(() => _tabIndex = idx),
                     ),
@@ -236,11 +261,62 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
                   await habitRepo.deleteHabit(h.id);
                 },
               ),
-            _ => _buildDailyNotesList(
+            2 => _buildDailyNotesList(
                 context: context,
                 c: c,
                 isDesktop: isDesktop,
                 notes: dailyNotes,
+              ),
+            _ => _buildTrashList(
+                context: context,
+                c: c,
+                isDesktop: isDesktop,
+                items: trashItems,
+                onRestore: (entry) async {
+                  switch (entry.kind) {
+                    case _TrashKind.task:
+                      await taskRepo.restoreDeletedTask(entry.id);
+                    case _TrashKind.habit:
+                      await habitRepo.restoreDeletedHabit(entry.id);
+                    case _TrashKind.goal:
+                      await goalRepo.restoreDeletedGoal(entry.id);
+                  }
+                },
+                onDeleteForever: (entry) async {
+                  final confirmed = await showConfirmDeleteDialog(
+                    context,
+                    title: 'Удалить «${entry.title}» навсегда?',
+                    message: 'Элемент будет удалён безвозвратно.',
+                  );
+                  if (!confirmed || !mounted) return;
+                  switch (entry.kind) {
+                    case _TrashKind.task:
+                      await trashService.permanentlyDeleteTask(entry.id);
+                    case _TrashKind.habit:
+                      await trashService.permanentlyDeleteHabit(entry.id);
+                    case _TrashKind.goal:
+                      await trashService.permanentlyDeleteGoal(entry.id);
+                  }
+                },
+                onEmptyTrash: () async {
+                  final confirmed = await showConfirmDeleteDialog(
+                    context,
+                    title: 'Очистить корзину?',
+                    message:
+                        'Все элементы в корзине (${trashItems.length}) будут удалены безвозвратно.',
+                  );
+                  if (!confirmed || !mounted) return;
+                  for (final entry in trashItems) {
+                    switch (entry.kind) {
+                      case _TrashKind.task:
+                        await trashService.permanentlyDeleteTask(entry.id);
+                      case _TrashKind.habit:
+                        await trashService.permanentlyDeleteHabit(entry.id);
+                      case _TrashKind.goal:
+                        await trashService.permanentlyDeleteGoal(entry.id);
+                    }
+                  }
+                },
               ),
           },
         ),
@@ -823,6 +899,192 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
       },
     );
   }
+  Widget _buildTrashList({
+    required BuildContext context,
+    required AppColors c,
+    required bool isDesktop,
+    required List<_TrashEntry> items,
+    required Future<void> Function(_TrashEntry) onRestore,
+    required Future<void> Function(_TrashEntry) onDeleteForever,
+    required Future<void> Function() onEmptyTrash,
+  }) {
+    if (items.isEmpty) {
+      return EmptyState(
+        icon: Icons.delete_outline_rounded,
+        title: _searchQuery.trim().isNotEmpty
+            ? 'Ничего не найдено'
+            : 'Корзина пуста',
+        description:
+            'Удалённые задачи, привычки и цели хранятся здесь 7 дней, затем удаляются автоматически.',
+      );
+    }
+
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Padding(
+          padding: EdgeInsets.fromLTRB(
+            AppSpacing.pagePadding(isDesktop),
+            10,
+            AppSpacing.pagePadding(isDesktop),
+            4,
+          ),
+          child: Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  'Удаляются автоматически через ${TrashService.defaultRetentionDays} дн.',
+                  style: AppTypography.meta(c).copyWith(color: c.textMuted),
+                ),
+              ),
+              AppButton(
+                label: 'Очистить корзину',
+                size: AppButtonSize.sm,
+                variant: AppButtonVariant.ghost,
+                onPressed: onEmptyTrash,
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: ListView.separated(
+            padding: EdgeInsets.symmetric(
+              horizontal: AppSpacing.pagePadding(isDesktop),
+              vertical: 8,
+            ),
+            itemCount: items.length,
+            separatorBuilder: (_, _) => const SizedBox(height: 8),
+            itemBuilder: (ctx, i) {
+              final item = items[i];
+              final ageDays =
+                  ((nowMs - item.deletedAt) ~/ Duration.millisecondsPerDay)
+                      .clamp(0, TrashService.defaultRetentionDays);
+              final daysLeft =
+                  (TrashService.defaultRetentionDays - ageDays).clamp(0, 7);
+              final ttlLabel = daysLeft <= 0
+                  ? 'Удалится сегодня'
+                  : 'Осталось $daysLeft дн.';
+              return AppSurface(
+                level: AppSurfaceLevel.surface1,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 10,
+                ),
+                child: Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(
+                            item.title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTypography.bodyDesktop(c).copyWith(
+                              fontWeight: FontWeight.w500,
+                              color: c.textPrimary,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 4,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: <Widget>[
+                              _StatusBadge(
+                                label: item.kind.label,
+                                color: c.accentPrimary,
+                              ),
+                              Text(
+                                ttlLabel,
+                                style: AppTypography.meta(c).copyWith(
+                                  fontSize: 11.5,
+                                  color: daysLeft <= 1
+                                      ? c.semanticDanger
+                                      : c.textMuted,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    AppButton(
+                      label: 'Восстановить',
+                      size: AppButtonSize.sm,
+                      variant: AppButtonVariant.ghost,
+                      onPressed: () => onRestore(item),
+                    ),
+                    const SizedBox(width: 4),
+                    IconButton(
+                      tooltip: 'Удалить навсегда',
+                      onPressed: () => onDeleteForever(item),
+                      icon: Icon(
+                        Icons.delete_forever_outlined,
+                        size: 18,
+                        color: c.semanticDanger,
+                      ),
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(
+                        minWidth: 32,
+                        minHeight: 32,
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+enum _TrashKind {
+  task('Задача'),
+  habit('Привычка'),
+  goal('Цель');
+
+  final String label;
+  const _TrashKind(this.label);
+}
+
+class _TrashEntry {
+  final String id;
+  final String title;
+  final _TrashKind kind;
+  final int deletedAt;
+
+  const _TrashEntry({
+    required this.id,
+    required this.title,
+    required this.kind,
+    required this.deletedAt,
+  });
+
+  factory _TrashEntry.task(Task t) => _TrashEntry(
+        id: t.id,
+        title: t.title,
+        kind: _TrashKind.task,
+        deletedAt: t.deletedAt ?? t.updatedAt,
+      );
+
+  factory _TrashEntry.habit(Habit h) => _TrashEntry(
+        id: h.id,
+        title: h.name,
+        kind: _TrashKind.habit,
+        deletedAt: h.deletedAt ?? h.updatedAt,
+      );
+
+  factory _TrashEntry.goal(Goal g) => _TrashEntry(
+        id: g.id,
+        title: g.title,
+        kind: _TrashKind.goal,
+        deletedAt: g.deletedAt ?? g.updatedAt,
+      );
 }
 
 class _ArchiveTabBar extends StatelessWidget {
@@ -830,6 +1092,7 @@ class _ArchiveTabBar extends StatelessWidget {
   final int tasksCount;
   final int habitsCount;
   final int notesCount;
+  final int trashCount;
   final bool expanded;
   final ValueChanged<int> onSelect;
 
@@ -838,22 +1101,26 @@ class _ArchiveTabBar extends StatelessWidget {
     required this.tasksCount,
     required this.habitsCount,
     required this.notesCount,
+    required this.trashCount,
     this.expanded = false,
     required this.onSelect,
   });
 
   @override
   Widget build(BuildContext context) {
-    return AppSegmentedControl<int>(
+    final control = AppSegmentedControl<int>(
       items: <({int value, String label})>[
         (value: 0, label: 'Задачи ($tasksCount)'),
         (value: 1, label: 'Привычки ($habitsCount)'),
         (value: 2, label: 'Заметки ($notesCount)'),
+        (value: 3, label: 'Корзина ($trashCount)'),
       ],
       selected: selectedIndex,
-      expanded: expanded,
+      expanded: false,
       onChanged: onSelect,
     );
+    if (!expanded) return control;
+    return HorizontalWheelScrollView(child: control);
   }
 }
 
