@@ -26,6 +26,7 @@ Future<void> showHabitDetailBottomSheet(
   final c = context.colors;
   return showModalBottomSheet<void>(
     context: context,
+    useRootNavigator: true,
     isScrollControlled: true,
     backgroundColor: c.bgSurface1,
     builder: (ctx) => DraggableScrollableSheet(

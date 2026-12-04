@@ -7,11 +7,15 @@ import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_os/app/state/ui_prefs_provider.dart';
+import 'package:personal_os/core/date/local_date.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/sync/sync_coordinator.dart';
 import 'package:personal_os/data/sync/sync_status.dart';
 import 'package:personal_os/data/sync/webdav_client.dart';
+import 'package:personal_os/features/habits/data/habit_repository.dart';
+import 'package:personal_os/features/habits/domain/habit_models.dart';
 import 'package:personal_os/features/tasks/data/task_repository.dart';
+import 'package:personal_os/features/tasks/domain/task_models.dart';
 
 /// Minimal in-memory WebDAV HTTP server supporting MKCOL, PROPFIND, PUT, GET & Basic Auth.
 class _MockWebDavServer {
@@ -300,5 +304,183 @@ void main() {
     expect(updated.isImportant, isTrue);
 
     await syncFuture;
+  });
+
+  test('Reconciles unspooled local completions when WebDAV connects even if own log file already exists', () async {
+    final mockDav = await _MockWebDavServer.start();
+    addTearDown(mockDav.close);
+
+    final spoolA = await Directory.systemTemp.createTemp('org_dav_rec_a_');
+    final spoolB = await Directory.systemTemp.createTemp('org_dav_rec_b_');
+    addTearDown(() async {
+      if (await spoolA.exists()) await spoolA.delete(recursive: true);
+      if (await spoolB.exists()) await spoolB.delete(recursive: true);
+    });
+
+    final dbA = AppDatabase(NativeDatabase.memory());
+    final dbB = AppDatabase(NativeDatabase.memory());
+    addTearDown(dbA.close);
+    addTearDown(dbB.close);
+
+    await dbA.into(dbA.appSettings).insert(
+          AppSettingsCompanion.insert(deviceId: 'pc-rec', updatedAt: 1000),
+        );
+    await dbB.into(dbB.appSettings).insert(
+          AppSettingsCompanion.insert(deviceId: 'and-rec', updatedAt: 1000),
+        );
+
+    final cfg = WebDavConfig(
+      baseUrl: mockDav.baseUrl,
+      username: 'testuser',
+      password: 'testpass',
+    );
+
+    // Session 1: device A creates a task & habit with WebDAV enabled, syncs to B.
+    final syncA1 = SyncCoordinator(db: dbA, spoolDirProvider: () async => spoolA);
+    final syncB = SyncCoordinator(db: dbB, spoolDirProvider: () async => spoolB);
+    addTearDown(syncB.dispose);
+
+    await syncA1.configureWebDav(cfg);
+    await syncB.configureWebDav(cfg);
+
+    final tasksA1 = TaskRepository(db: dbA, sync: syncA1);
+    final habitsA1 = HabitRepository(db: dbA, sync: syncA1);
+    final taskId = await tasksA1.createTask(title: 'Задача из фона');
+    final habitId = await habitsA1.createHabit(name: 'Зарядка');
+    await syncA1.syncNow();
+    await syncB.syncNow();
+    await syncA1.dispose();
+
+    // Session 2: a background isolate without WebDAV config (like old widget/notification)
+    // completes the task & marks the habit in SQLite only (no spoolDirProvider!).
+    final bgSync = SyncCoordinator(db: dbA);
+    await bgSync.initialize();
+    final task = await (dbA.select(dbA.tasks)
+          ..where((t) => t.id.equals(taskId)))
+        .getSingle();
+    final habit = await (dbA.select(dbA.habits)
+          ..where((h) => h.id.equals(habitId)))
+        .getSingle();
+    final today = LocalDate(2026, 12, 4);
+    await TaskRepository(db: dbA, sync: bgSync)
+        .toggleTaskCompletion(task, today: today);
+    await HabitRepository(db: dbA, sync: bgSync).toggleBinaryDay(habit, today);
+    await bgSync.dispose();
+
+    // Session 3: main app restarts on device A with existing spool log -> must reconcile & upload!
+    final syncA3 = SyncCoordinator(db: dbA, spoolDirProvider: () async => spoolA);
+    addTearDown(syncA3.dispose);
+    await syncA3.initialize(initialWebDavConfig: cfg);
+    await syncB.syncNow();
+
+    final taskOnB = await (dbB.select(dbB.tasks)
+          ..where((t) => t.id.equals(taskId)))
+        .getSingle();
+    expect(taskOnB.status, TaskStatus.done.value);
+    expect(taskOnB.completedAt, isNotNull);
+
+    final logsOnB = await dbB.select(dbB.habitLogs).get();
+    expect(logsOnB.length, 1);
+    expect(logsOnB.single.habitId, habitId);
+    expect(logsOnB.single.dateKey, today.toIsoString());
+    expect(logsOnB.single.status, HabitLogStatus.completed.value);
+    expect(logsOnB.single.deletedAt, isNull);
+  });
+
+  test('Mid-flight mutations during WebDAV sync are flushed and await syncNow waits for completion', () async {
+    final slowDav = await _MockWebDavServer.start(
+      artificialDelay: const Duration(milliseconds: 120),
+    );
+    addTearDown(slowDav.close);
+
+    final spoolA = await Directory.systemTemp.createTemp('org_dav_flush_a_');
+    final spoolB = await Directory.systemTemp.createTemp('org_dav_flush_b_');
+    addTearDown(() async {
+      if (await spoolA.exists()) await spoolA.delete(recursive: true);
+      if (await spoolB.exists()) await spoolB.delete(recursive: true);
+    });
+
+    final dbA = AppDatabase(NativeDatabase.memory());
+    final dbB = AppDatabase(NativeDatabase.memory());
+    addTearDown(dbA.close);
+    addTearDown(dbB.close);
+
+    await dbA.into(dbA.appSettings).insert(
+          AppSettingsCompanion.insert(deviceId: 'pc-fl', updatedAt: 1000),
+        );
+    await dbB.into(dbB.appSettings).insert(
+          AppSettingsCompanion.insert(deviceId: 'and-fl', updatedAt: 1000),
+        );
+
+    final cfg = WebDavConfig(
+      baseUrl: slowDav.baseUrl,
+      username: 'testuser',
+      password: 'testpass',
+    );
+    final syncA = SyncCoordinator(db: dbA, spoolDirProvider: () async => spoolA);
+    final syncB = SyncCoordinator(db: dbB, spoolDirProvider: () async => spoolB);
+    addTearDown(syncA.dispose);
+    addTearDown(syncB.dispose);
+
+    await syncA.configureWebDav(cfg, syncImmediately: false);
+    await syncB.configureWebDav(cfg, syncImmediately: false);
+
+    final tasksA = TaskRepository(db: dbA, sync: syncA);
+    final t1 = await tasksA.createTask(title: 'Первая задача');
+
+    final firstSync = syncA.syncNow();
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+
+    // Mutate while first sync is in Phase 2 HTTP I/O, then call flushPendingSync().
+    final taskRow = await (dbA.select(dbA.tasks)
+          ..where((t) => t.id.equals(t1)))
+        .getSingle();
+    await tasksA.toggleTaskCompletion(taskRow, today: LocalDate(2026, 12, 4));
+
+    await Future.wait(<Future<void>>[
+      firstSync,
+      syncA.flushPendingSync(),
+    ]);
+
+    await syncB.syncNow();
+    final taskOnB = await (dbB.select(dbB.tasks)
+          ..where((t) => t.id.equals(t1)))
+        .getSingle();
+    expect(taskOnB.status, TaskStatus.done.value);
+  });
+
+  test('Rapid concurrent HabitRepository increments serialize without losing taps', () async {
+    final db = AppDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    final sync = SyncCoordinator(db: db);
+    addTearDown(sync.dispose);
+    await sync.initialize();
+
+    final habits = HabitRepository(db: db, sync: sync);
+    final today = LocalDate(2026, 12, 4);
+    final id = await habits.createHabit(
+      name: 'Вода',
+      habitType: HabitType.quantitative,
+      targetValue: 2000,
+      stepValue: 250,
+      unit: 'мл',
+      anchorDate: today,
+    );
+    final habit = await (db.select(db.habits)..where((h) => h.id.equals(id)))
+        .getSingle();
+
+    // Fire 4 concurrent increments at once (like fast user tapping).
+    await Future.wait(<Future<void>>[
+      habits.incrementQuantitativeDay(habit, today),
+      habits.incrementQuantitativeDay(habit, today),
+      habits.incrementQuantitativeDay(habit, today),
+      habits.incrementQuantitativeDay(habit, today),
+    ]);
+
+    final log = await (db.select(db.habitLogs)
+          ..where((l) => l.id.equals('$id:${today.toIsoString()}')))
+        .getSingle();
+    expect(log.value, 1000.0);
+    expect(log.status, HabitLogStatus.partial.value);
   });
 }

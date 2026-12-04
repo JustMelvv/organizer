@@ -7,6 +7,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:home_widget/home_widget.dart';
 
+import '../../app/state/ui_prefs_provider.dart';
 import '../../core/date/local_date.dart';
 import '../../data/db/app_database.dart';
 import '../../data/db/database_provider.dart';
@@ -20,7 +21,7 @@ import '../../features/tasks/domain/task_models.dart';
 import '../platform_info.dart';
 
 /// Top-level HomeWidget background callback invoked from Android widgets
-/// for 1-tap habit/task completion (writes real `SyncEvent` to Syncthing log).
+/// for 1-tap habit/task completion (writes real `SyncEvent` to Syncthing & WebDAV log).
 @pragma('vm:entry-point')
 Future<void> homeWidgetBackgroundCallback(Uri? uri) async {
   if (uri == null) return;
@@ -30,13 +31,26 @@ Future<void> homeWidgetBackgroundCallback(Uri? uri) async {
     final db = AppDatabase();
     final sync = SyncCoordinator(db: db);
     try {
-      await sync.initialize();
+      final prefs = await UiPrefsStorage.load();
+      final davCfg = (prefs.webDavEnabled && prefs.webDavConfig.isValid)
+          ? prefs.webDavConfig
+          : null;
+      await sync.initialize(
+        initialWebDavConfig: davCfg,
+        syncWebDavImmediately: false,
+      );
       await AndroidWidgetService.handleBackgroundUri(
         uri: uri,
         db: db,
         sync: sync,
       );
       await AndroidWidgetService.refreshWidgets(db);
+      if (davCfg != null) {
+        await sync.syncNow().timeout(
+              const Duration(seconds: 12),
+              onTimeout: () {},
+            );
+      }
     } finally {
       await sync.dispose();
       await db.close();

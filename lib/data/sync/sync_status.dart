@@ -14,18 +14,21 @@ class SyncStatusSnapshot {
   final SyncConnectionState state;
   final DateTime? lastSyncAt;
   final String? errorMessage;
+  final bool hasPendingChanges;
 
   const SyncStatusSnapshot({
     this.state = SyncConnectionState.localOnly,
     this.lastSyncAt,
     this.errorMessage,
+    this.hasPendingChanges = false,
   });
 
   String get label {
     return switch (state) {
       SyncConnectionState.localOnly => 'Локальный режим',
       SyncConnectionState.syncing => 'Синхронизация...',
-      SyncConnectionState.synced => _formatSyncedLabel(),
+      SyncConnectionState.synced =>
+        hasPendingChanges ? 'Отправка изменений...' : _formatSyncedLabel(),
       SyncConnectionState.error => errorMessage ?? 'Ошибка синхронизации',
     };
   }

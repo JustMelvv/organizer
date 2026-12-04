@@ -9,6 +9,7 @@ import 'package:local_notifier/local_notifier.dart';
 import 'package:timezone/data/latest_all.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
 
+import '../../app/state/ui_prefs_provider.dart';
 import '../../core/date/local_date.dart';
 import '../../data/db/app_database.dart';
 import '../../data/db/database_provider.dart';
@@ -35,12 +36,25 @@ Future<void> _handleMarkDoneInBackgroundIsolate(String payload) async {
     final db = AppDatabase();
     final sync = SyncCoordinator(db: db);
     try {
-      await sync.initialize();
+      final prefs = await UiPrefsStorage.load();
+      final davCfg = (prefs.webDavEnabled && prefs.webDavConfig.isValid)
+          ? prefs.webDavConfig
+          : null;
+      await sync.initialize(
+        initialWebDavConfig: davCfg,
+        syncWebDavImmediately: false,
+      );
       await NotificationService.applyMarkDonePayload(
         payload: payload,
         db: db,
         sync: sync,
       );
+      if (davCfg != null) {
+        await sync.syncNow().timeout(
+              const Duration(seconds: 12),
+              onTimeout: () {},
+            );
+      }
     } finally {
       await sync.dispose();
       await db.close();

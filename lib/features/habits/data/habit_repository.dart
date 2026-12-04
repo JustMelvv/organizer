@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:drift/drift.dart';
 
 import '../../../core/date/local_date.dart';
@@ -14,10 +16,29 @@ class HabitRepository {
   final AppDatabase db;
   final SyncCoordinator sync;
 
+  static final Expando<Future<void>> _logQueues =
+      Expando<Future<void>>('habit_log_queues');
+
   const HabitRepository({
     required this.db,
     required this.sync,
   });
+
+  /// Serializes read-modify-write log operations per [SyncCoordinator] so
+  /// rapid taps on habit cells or doses never read stale state.
+  Future<T> _enqueueLogOp<T>(Future<T> Function() action) {
+    final prev = _logQueues[sync] ?? Future<void>.value();
+    final completer = Completer<T>();
+    _logQueues[sync] = prev.then((_) async {
+      try {
+        final result = await action();
+        completer.complete(result);
+      } catch (e, st) {
+        completer.completeError(e, st);
+      }
+    });
+    return completer.future;
+  }
 
   Stream<List<Habit>> watchActiveHabits() {
     return (db.select(db.habits)
@@ -218,27 +239,98 @@ class HabitRepository {
   }
 
   /// Toggles a `binary` (or single/multi-dose `medication`) habit log for [date].
-  Future<void> toggleBinaryDay(Habit habit, LocalDate date) async {
-    final logId = '${habit.id}:${date.toIsoString()}';
-    final existing = await (db.select(db.habitLogs)
-          ..where((l) => l.id.equals(logId)))
-        .getSingleOrNull();
+  Future<void> toggleBinaryDay(Habit habit, LocalDate date) {
+    return _enqueueLogOp(() async {
+      final logId = '${habit.id}:${date.toIsoString()}';
+      final existing = await (db.select(db.habitLogs)
+            ..where((l) => l.id.equals(logId)))
+          .getSingleOrNull();
 
-    final doseCount = HabitEngine.medicationDoseCount(habit);
-    if (HabitType.fromValue(habit.habitType) == HabitType.medication &&
-        doseCount > 1) {
-      final fullMask = (1 << doseCount) - 1;
-      final currentMask = HabitEngine.medicationDoseMask(habit, existing);
-      if ((currentMask & fullMask) == fullMask) {
-        await clearDayLog(habit.id, date);
+      final doseCount = HabitEngine.medicationDoseCount(habit);
+      if (HabitType.fromValue(habit.habitType) == HabitType.medication &&
+          doseCount > 1) {
+        final fullMask = (1 << doseCount) - 1;
+        final currentMask = HabitEngine.medicationDoseMask(habit, existing);
+        if ((currentMask & fullMask) == fullMask) {
+          await _clearDayLogDirect(habit.id, date);
+          return;
+        }
+        var nextMask = currentMask;
+        for (var i = 0; i < doseCount; i++) {
+          if ((nextMask & (1 << i)) == 0) {
+            nextMask |= (1 << i);
+            break;
+          }
+        }
+        final status = (nextMask & fullMask) == fullMask
+            ? HabitLogStatus.completed.value
+            : HabitLogStatus.partial.value;
+        await _upsertLog(
+          habitId: habit.id,
+          date: date,
+          status: status,
+          value: nextMask.toDouble(),
+        );
         return;
       }
-      var nextMask = currentMask;
-      for (var i = 0; i < doseCount; i++) {
-        if ((nextMask & (1 << i)) == 0) {
-          nextMask |= (1 << i);
-          break;
+
+      final isCurrentlyDone = existing != null &&
+          existing.deletedAt == null &&
+          existing.status == HabitLogStatus.completed.value;
+
+      if (isCurrentlyDone) {
+        await _clearDayLogDirect(habit.id, date);
+      } else {
+        await _upsertLog(
+          habitId: habit.id,
+          date: date,
+          status: HabitLogStatus.completed.value,
+          value: 1.0,
+        );
+      }
+    });
+  }
+
+  /// Toggles an individual scheduled intake [doseIndex] for a multi-dose
+  /// `medication` habit on [date].
+  Future<void> toggleMedicationDose(
+    Habit habit,
+    LocalDate date,
+    int doseIndex,
+  ) {
+    return _enqueueLogOp(() async {
+      final doseCount = HabitEngine.medicationDoseCount(habit);
+      if (doseCount <= 1) {
+        // Call inner logic directly without re-entering _enqueueLogOp.
+        final logId = '${habit.id}:${date.toIsoString()}';
+        final existing = await (db.select(db.habitLogs)
+              ..where((l) => l.id.equals(logId)))
+            .getSingleOrNull();
+        final isCurrentlyDone = existing != null &&
+            existing.deletedAt == null &&
+            existing.status == HabitLogStatus.completed.value;
+        if (isCurrentlyDone) {
+          await _clearDayLogDirect(habit.id, date);
+        } else {
+          await _upsertLog(
+            habitId: habit.id,
+            date: date,
+            status: HabitLogStatus.completed.value,
+            value: 1.0,
+          );
         }
+        return;
+      }
+      final logId = '${habit.id}:${date.toIsoString()}';
+      final existing = await (db.select(db.habitLogs)
+            ..where((l) => l.id.equals(logId)))
+          .getSingleOrNull();
+      final fullMask = (1 << doseCount) - 1;
+      final currentMask = HabitEngine.medicationDoseMask(habit, existing);
+      final nextMask = currentMask ^ (1 << doseIndex);
+      if (nextMask == 0) {
+        await _clearDayLogDirect(habit.id, date);
+        return;
       }
       final status = (nextMask & fullMask) == fullMask
           ? HabitLogStatus.completed.value
@@ -249,88 +341,50 @@ class HabitRepository {
         status: status,
         value: nextMask.toDouble(),
       );
-      return;
-    }
-
-    final isCurrentlyDone = existing != null &&
-        existing.deletedAt == null &&
-        existing.status == HabitLogStatus.completed.value;
-
-    if (isCurrentlyDone) {
-      await clearDayLog(habit.id, date);
-    } else {
-      await _upsertLog(
-        habitId: habit.id,
-        date: date,
-        status: HabitLogStatus.completed.value,
-        value: 1.0,
-      );
-    }
-  }
-
-  /// Toggles an individual scheduled intake [doseIndex] for a multi-dose
-  /// `medication` habit on [date].
-  Future<void> toggleMedicationDose(
-    Habit habit,
-    LocalDate date,
-    int doseIndex,
-  ) async {
-    final doseCount = HabitEngine.medicationDoseCount(habit);
-    if (doseCount <= 1) {
-      await toggleBinaryDay(habit, date);
-      return;
-    }
-    final logId = '${habit.id}:${date.toIsoString()}';
-    final existing = await (db.select(db.habitLogs)
-          ..where((l) => l.id.equals(logId)))
-        .getSingleOrNull();
-    final fullMask = (1 << doseCount) - 1;
-    final currentMask = HabitEngine.medicationDoseMask(habit, existing);
-    final nextMask = currentMask ^ (1 << doseIndex);
-    if (nextMask == 0) {
-      await clearDayLog(habit.id, date);
-      return;
-    }
-    final status = (nextMask & fullMask) == fullMask
-        ? HabitLogStatus.completed.value
-        : HabitLogStatus.partial.value;
-    await _upsertLog(
-      habitId: habit.id,
-      date: date,
-      status: status,
-      value: nextMask.toDouble(),
-    );
+    });
   }
 
   /// Adds `+step` (or wraps back to 0 if already at/above target) for `quantitative`.
-  Future<void> incrementQuantitativeDay(Habit habit, LocalDate date) async {
-    final logId = '${habit.id}:${date.toIsoString()}';
-    final existing = await (db.select(db.habitLogs)
-          ..where((l) => l.id.equals(logId)))
-        .getSingleOrNull();
-    final currentVal = (existing != null && existing.deletedAt == null)
-        ? existing.value
-        : 0.0;
-    final step = (habit.stepValue != null && habit.stepValue! > 0)
-        ? habit.stepValue!
-        : 1.0;
-    final target = habit.targetValue ?? step;
+  Future<void> incrementQuantitativeDay(Habit habit, LocalDate date) {
+    return _enqueueLogOp(() async {
+      final logId = '${habit.id}:${date.toIsoString()}';
+      final existing = await (db.select(db.habitLogs)
+            ..where((l) => l.id.equals(logId)))
+          .getSingleOrNull();
+      final currentVal = (existing != null && existing.deletedAt == null)
+          ? existing.value
+          : 0.0;
+      final step = (habit.stepValue != null && habit.stepValue! > 0)
+          ? habit.stepValue!
+          : 1.0;
+      final target = habit.targetValue ?? step;
 
-    if (currentVal >= target) {
-      await clearDayLog(habit.id, date);
-      return;
-    }
+      if (currentVal >= target) {
+        await _clearDayLogDirect(habit.id, date);
+        return;
+      }
 
-    await setQuantitativeValue(habit, date, currentVal + step);
+      await _setQuantitativeValueDirect(habit, date, currentVal + step);
+    });
   }
 
   Future<void> setQuantitativeValue(
     Habit habit,
     LocalDate date,
     double newValue,
+  ) {
+    return _enqueueLogOp(
+      () => _setQuantitativeValueDirect(habit, date, newValue),
+    );
+  }
+
+  Future<void> _setQuantitativeValueDirect(
+    Habit habit,
+    LocalDate date,
+    double newValue,
   ) async {
     if (newValue <= 0) {
-      await clearDayLog(habit.id, date);
+      await _clearDayLogDirect(habit.id, date);
       return;
     }
     final target = habit.targetValue ?? 1.0;
@@ -346,38 +400,46 @@ class HabitRepository {
   }
 
   /// Toggles clean day (`completed`) for an `anti` habit.
-  Future<void> toggleAntiCleanDay(Habit habit, LocalDate date) async {
-    final logId = '${habit.id}:${date.toIsoString()}';
-    final existing = await (db.select(db.habitLogs)
-          ..where((l) => l.id.equals(logId)))
-        .getSingleOrNull();
-    final isClean = existing != null &&
-        existing.deletedAt == null &&
-        existing.status == HabitLogStatus.completed.value;
+  Future<void> toggleAntiCleanDay(Habit habit, LocalDate date) {
+    return _enqueueLogOp(() async {
+      final logId = '${habit.id}:${date.toIsoString()}';
+      final existing = await (db.select(db.habitLogs)
+            ..where((l) => l.id.equals(logId)))
+          .getSingleOrNull();
+      final isClean = existing != null &&
+          existing.deletedAt == null &&
+          existing.status == HabitLogStatus.completed.value;
 
-    if (isClean) {
-      await clearDayLog(habit.id, date);
-    } else {
-      await _upsertLog(
-        habitId: habit.id,
-        date: date,
-        status: HabitLogStatus.completed.value,
-        value: 1.0,
-      );
-    }
+      if (isClean) {
+        await _clearDayLogDirect(habit.id, date);
+      } else {
+        await _upsertLog(
+          habitId: habit.id,
+          date: date,
+          status: HabitLogStatus.completed.value,
+          value: 1.0,
+        );
+      }
+    });
   }
 
   /// Records a `relapse` for an `anti` habit on [date] (resets streak).
   Future<void> markAntiRelapse(Habit habit, LocalDate date) {
-    return _upsertLog(
-      habitId: habit.id,
-      date: date,
-      status: HabitLogStatus.relapse.value,
-      value: 0.0,
+    return _enqueueLogOp(
+      () => _upsertLog(
+        habitId: habit.id,
+        date: date,
+        status: HabitLogStatus.relapse.value,
+        value: 0.0,
+      ),
     );
   }
 
   Future<void> clearDayLog(String habitId, LocalDate date) {
+    return _enqueueLogOp(() => _clearDayLogDirect(habitId, date));
+  }
+
+  Future<void> _clearDayLogDirect(String habitId, LocalDate date) {
     final dateKey = date.toIsoString();
     final logId = '$habitId:$dateKey';
     final now = DateTime.now().millisecondsSinceEpoch;

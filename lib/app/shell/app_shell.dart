@@ -54,6 +54,7 @@ class AppShell extends ConsumerStatefulWidget {
 
 class _AppShellState extends ConsumerState<AppShell> {
   bool _sidebarCollapsed = false;
+  bool _mobileDrawerOpen = false;
   int _lastMainBranch = 0;
   bool _gChordPending = false;
   Timer? _gChordTimer;
@@ -304,15 +305,29 @@ class _AppShellState extends ConsumerState<AppShell> {
                   viewMode == TaskViewMode.calendar);
 
       shellBody = PopScope(
-        canPop: !isSubPage,
+        canPop: !isSubPage && !_mobileDrawerOpen && fullWindowTaskId == null,
         onPopInvokedWithResult: (didPop, _) {
-          if (!didPop && isSubPage) {
+          if (didPop) return;
+          if (_mobileDrawerOpen) {
+            _mobileScaffoldKey.currentState?.closeDrawer();
+            return;
+          }
+          if (fullWindowTaskId != null) {
+            ref.read(fullWindowTaskIdProvider.notifier).select(null);
+            return;
+          }
+          if (isSubPage) {
             _selectBranch(_lastMainBranch);
           }
         },
         child: Scaffold(
           key: _mobileScaffoldKey,
           backgroundColor: c.bgCanvas,
+          onDrawerChanged: (isOpened) {
+            if (_mobileDrawerOpen != isOpened) {
+              setState(() => _mobileDrawerOpen = isOpened);
+            }
+          },
           // Keep system edge bezel small so child horizontal scrollers (tabs,
           // scope pills, area filters) always win touch drags first.
           drawerEdgeDragWidth: 24.0,

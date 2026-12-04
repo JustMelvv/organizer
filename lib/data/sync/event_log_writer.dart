@@ -84,7 +84,6 @@ class EventLogWriter {
       try {
         final bytes = utf8.encode(entry.value.toString());
         await raf.writeFrom(bytes);
-        await raf.flush();
       } finally {
         await raf.close();
       }

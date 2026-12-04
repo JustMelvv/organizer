@@ -46,10 +46,20 @@ class SyncCoordinator {
   bool _webDavResyncRequested = false;
   int _webDavGeneration = 0;
   DateTime? _lastSyncAttemptAt;
+  DateTime? _lastSuccessSyncAt;
+  bool _hasPendingWebDavUpload = false;
+  bool _spoolReconciled = false;
+  bool _manifestUploadedForGen = false;
+  final Set<String> _verifiedRemoteDirs = <String>{};
+  final Map<String, String> _remoteEtagCache = <String, String>{};
   final StreamController<void> _dataChangedController =
       StreamController<void>.broadcast();
   bool _initialized = false;
   bool _disposed = false;
+
+  bool get _canUseSpool => !Platform.environment.containsKey('FLUTTER_TEST');
+
+  bool get hasPendingChanges => _hasPendingWebDavUpload;
 
   SyncCoordinator({
     required this.db,
@@ -72,16 +82,24 @@ class SyncCoordinator {
   HlcClock? get clock => _clock;
   Stream<void> get onDataChanged => _dataChangedController.stream;
 
-  /// Ensures local settings + HLC clock are hydrated and starts folder sync if configured.
-  Future<void> initialize() async {
+  /// Ensures local settings + HLC clock are hydrated and starts folder/WebDAV sync if configured.
+  Future<void> initialize({
+    WebDavConfig? initialWebDavConfig,
+    bool syncWebDavImmediately = true,
+  }) async {
     WebDavConfig? davToSync;
     await _enqueue(() async {
       await _ensureInitialized();
+      if (initialWebDavConfig != null && initialWebDavConfig.isValid) {
+        _webDavConfig = initialWebDavConfig;
+      }
       final dav = _webDavConfig;
       final path = _syncFolderPath;
       if (dav != null && dav.isValid) {
         await _startWebDavPolling();
-        davToSync = dav;
+        if (syncWebDavImmediately) {
+          davToSync = dav;
+        }
       } else if (path != null && path.isNotEmpty) {
         await _startWatching(path);
         await _syncFolderInternal(path);
@@ -107,9 +125,13 @@ class SyncCoordinator {
       await _stopWatching();
       _webDavGeneration++;
       _lastSyncAttemptAt = null;
+      _verifiedRemoteDirs.clear();
+      _remoteEtagCache.clear();
+      _manifestUploadedForGen = false;
 
       _webDavConfig = (config != null && config.isValid) ? config : null;
       if (_webDavConfig == null) {
+        _hasPendingWebDavUpload = false;
         final path = _syncFolderPath;
         if (path != null && path.isNotEmpty) {
           await _startWatching(path);
@@ -190,12 +212,30 @@ class SyncCoordinator {
       }
 
       final dav = _webDavConfig;
-      if (dav != null && dav.isValid) {
+      final hasValidDav = dav != null && dav.isValid;
+      if (_canUseSpool || hasValidDav) {
         try {
           final spoolDir = await _resolveSpoolDirectory();
           await writer.appendEventsBatch(spoolDir, events);
-          _scheduleDebouncedSync(delay: const Duration(seconds: 30));
-        } catch (_) {}
+          if (hasValidDav) {
+            _hasPendingWebDavUpload = true;
+            if (_activeWebDavSync == null) {
+              _emitStatus(SyncStatusSnapshot(
+                state: SyncConnectionState.synced,
+                lastSyncAt: _lastSuccessSyncAt,
+                hasPendingChanges: true,
+              ));
+            }
+            _scheduleDebouncedSync(delay: const Duration(seconds: 2));
+          }
+        } catch (err) {
+          if (hasValidDav) {
+            _emitStatus(SyncStatusSnapshot(
+              state: SyncConnectionState.error,
+              errorMessage: 'Не удалось сохранить изменения для синхронизации: $err',
+            ));
+          }
+        }
       }
 
       await _mergeEngine.applyEvents(events, clock: clock);
@@ -293,14 +333,32 @@ class SyncCoordinator {
     }
   }
 
-  /// Called when the app returns to foreground (throttled to avoid spamming on window switches).
+  /// Called when the app returns to foreground (short throttle to avoid window-switch spam).
   Future<void> handleAppResumed() {
+    if (_hasPendingWebDavUpload) {
+      _debounceTimer?.cancel();
+      return syncNow();
+    }
     final last = _lastSyncAttemptAt;
     if (last != null &&
-        DateTime.now().difference(last) < const Duration(minutes: 2)) {
+        DateTime.now().difference(last) < const Duration(seconds: 10)) {
       return Future<void>.value();
     }
     return syncNow();
+  }
+
+  /// Flushes any pending debounced WebDAV upload before the app goes to background or exits.
+  Future<void> flushPendingSync() async {
+    if (_disposed) return;
+    final hadTimer = _debounceTimer?.isActive ?? false;
+    _debounceTimer?.cancel();
+    _debounceTimer = null;
+    final dav = _webDavConfig;
+    if (dav != null &&
+        dav.isValid &&
+        (hadTimer || _hasPendingWebDavUpload || _activeWebDavSync != null)) {
+      await syncNow();
+    }
   }
 
   /// Completely wipes all local data and sync state, preserving the device ID
@@ -350,6 +408,12 @@ class SyncCoordinator {
       _deviceId = devId;
       _syncFolderPath = null;
       _webDavConfig = null;
+      _hasPendingWebDavUpload = false;
+      _spoolReconciled = false;
+      _lastSuccessSyncAt = null;
+      _verifiedRemoteDirs.clear();
+      _remoteEtagCache.clear();
+      _manifestUploadedForGen = false;
       _clock = HlcClock(deviceId: devId);
       if (spoolDirProvider == null) {
         try {
@@ -393,19 +457,25 @@ class SyncCoordinator {
             Directory(syncPath),
             ownDeviceId: _deviceId!,
             clock: _clock!,
+            forceFreshHlc: true,
           );
         } catch (_) {}
       }
       final dav = _webDavConfig;
-      if (dav != null && dav.isValid && _clock != null) {
+      final hasValidDav = dav != null && dav.isValid;
+      if ((_canUseSpool || hasValidDav) && _clock != null) {
         try {
           final spoolDir = await _resolveSpoolDirectory();
           await _exporter.exportLocalDatabaseToLog(
             spoolDir,
             ownDeviceId: _deviceId!,
             clock: _clock!,
+            forceFreshHlc: true,
           );
-          _scheduleDebouncedSync(delay: const Duration(seconds: 5));
+          if (hasValidDav) {
+            _hasPendingWebDavUpload = true;
+            _scheduleDebouncedSync(delay: const Duration(seconds: 2));
+          }
         } catch (_) {}
       }
 
@@ -524,7 +594,7 @@ class SyncCoordinator {
       }
 
       if (incomingEvents.isNotEmpty) {
-        incomingEvents.sort((a, b) => a.hlc.compareTo(b.hlc));
+        incomingEvents.sort(_compareEventsByHlc);
         final result = await _mergeEngine.applyEvents(
           incomingEvents,
           clock: _clock,
@@ -536,21 +606,26 @@ class SyncCoordinator {
 
       if (chunks.isNotEmpty) {
         await db.transaction(() async {
-          for (final chunk in chunks) {
-            await db.into(db.syncCursors).insertOnConflictUpdate(
+          await db.batch((b) {
+            b.insertAllOnConflictUpdate(
+              db.syncCursors,
+              <SyncCursorsCompanion>[
+                for (final chunk in chunks)
                   SyncCursorsCompanion.insert(
                     filePath: chunk.relativePath,
                     byteOffset: Value(chunk.newByteOffset),
                     lastModifiedMs: Value(chunk.lastModifiedMs),
                   ),
-                );
-          }
+              ],
+            );
+          });
         });
       }
 
+      _lastSuccessSyncAt = DateTime.now();
       _emitStatus(SyncStatusSnapshot(
         state: SyncConnectionState.synced,
-        lastSyncAt: DateTime.now(),
+        lastSyncAt: _lastSuccessSyncAt,
       ));
     } catch (err) {
       _emitStatus(const SyncStatusSnapshot(
@@ -565,17 +640,42 @@ class SyncCoordinator {
   Future<void> _runWebDavSync(
     WebDavConfig config, {
     bool exportExistingIfNeeded = false,
-  }) {
+  }) async {
     if (_activeWebDavSync != null) {
       _webDavResyncRequested = true;
-      return _activeWebDavSync!;
+      while (_activeWebDavSync != null) {
+        await _activeWebDavSync;
+      }
+      return;
     }
-    final syncFuture = _performWebDavSync(
-      config,
-      exportExistingIfNeeded: exportExistingIfNeeded,
-    );
-    _activeWebDavSync = syncFuture;
-    return syncFuture;
+
+    final completer = Completer<void>();
+    _activeWebDavSync = completer.future;
+    try {
+      var nextConfig = config;
+      var nextExport = exportExistingIfNeeded;
+      while (true) {
+        _webDavResyncRequested = false;
+        await _performWebDavSync(
+          nextConfig,
+          exportExistingIfNeeded: nextExport,
+        );
+        final activeDav = _webDavConfig;
+        if (!_webDavResyncRequested ||
+            _disposed ||
+            activeDav == null ||
+            !activeDav.isValid) {
+          break;
+        }
+        nextConfig = activeDav;
+        nextExport = true;
+      }
+    } finally {
+      _activeWebDavSync = null;
+      if (!completer.isCompleted) {
+        completer.complete();
+      }
+    }
   }
 
   Future<void> _performWebDavSync(
@@ -614,7 +714,15 @@ class SyncCoordinator {
               ownDeviceId: _deviceId!,
               clock: _clock!,
             );
+          } else if (!_spoolReconciled) {
+            await _exporter.exportLocalDatabaseToLog(
+              spoolDir,
+              ownDeviceId: _deviceId!,
+              clock: _clock!,
+              onlyMissingFromOwnLog: true,
+            );
           }
+          _spoolReconciled = true;
         }
 
         final cursors = await db.select(db.syncCursors).get();
@@ -624,6 +732,7 @@ class SyncCoordinator {
 
         final filesToUpload = <String, List<int>>{};
         final pendingPushLengths = <String, int>{};
+        final localSpoolLengths = <String, int>{};
         final ownEventsDir =
             Directory(p.join(spoolDir.path, 'events', _deviceId!));
         if (await ownEventsDir.exists()) {
@@ -636,6 +745,7 @@ class SyncCoordinator {
             if (bytes.isEmpty) continue;
             final fileName = p.basename(entity.path);
             final relPath = 'events/$_deviceId/$fileName';
+            localSpoolLengths[relPath] = bytes.length;
             final pushKey = 'webdav_push:$relPath';
             if (cursorMap[pushKey] == bytes.length) {
               continue;
@@ -645,15 +755,19 @@ class SyncCoordinator {
           }
         }
 
-        final deviceFile =
-            File(p.join(spoolDir.path, 'devices', '$_deviceId.json'));
-        final deviceManifestBytes =
-            await deviceFile.exists() ? await deviceFile.readAsBytes() : null;
+        List<int>? deviceManifestBytes;
+        if (filesToUpload.isNotEmpty || !_manifestUploadedForGen) {
+          final deviceFile =
+              File(p.join(spoolDir.path, 'devices', '$_deviceId.json'));
+          deviceManifestBytes =
+              await deviceFile.exists() ? await deviceFile.readAsBytes() : null;
+        }
 
         return _WebDavSyncSnapshot(
           deviceId: _deviceId!,
           filesToUpload: filesToUpload,
           pendingPushLengths: pendingPushLengths,
+          localSpoolLengths: localSpoolLengths,
           deviceManifestBytes: deviceManifestBytes,
           pullCursors: cursorMap,
         );
@@ -666,79 +780,201 @@ class SyncCoordinator {
         return;
       }
 
-      // Phase 2: pure HTTP network I/O outside _serialQueue.
-      final client = WebDavClient(config);
-      await client.ensureDirectory('devices');
-      await client.ensureDirectory('events/${snapshot.deviceId}');
-
+      // Phase 2: pure HTTP network I/O outside _serialQueue using one persistent session.
+      final client = WebDavClient(config)..openSession();
       final updatedCursors = <String, int>{};
-      for (final entry in snapshot.filesToUpload.entries) {
-        if (_disposed || gen != _webDavGeneration) return;
-        await client.uploadBytes(
-          entry.key,
-          entry.value,
-          contentType: 'application/x-ndjson',
-        );
-        final pushKey = 'webdav_push:${entry.key}';
-        final len = snapshot.pendingPushLengths[pushKey];
-        if (len != null) {
-          updatedCursors[pushKey] = len;
-        }
-      }
-
-      if (snapshot.deviceManifestBytes != null &&
-          !_disposed &&
-          gen == _webDavGeneration) {
-        await client.uploadBytes(
-          'devices/${snapshot.deviceId}.json',
-          snapshot.deviceManifestBytes!,
-          contentType: 'application/json',
-        );
-      }
-
-      final remoteDevices = await client.listDirectory('events');
       final incomingEvents = <SyncEvent>[];
+      String? partialDownloadError;
 
-      for (final devDir in remoteDevices) {
-        if (_disposed || gen != _webDavGeneration) return;
-        if (!devDir.isCollection) continue;
-        final remoteFiles = await client.listDirectory(devDir.relativePath);
-        for (final remoteFile in remoteFiles) {
+      try {
+        Future<void> ensureRemoteDirs() async {
+          await client.ensureDirectory('devices');
+          await client.ensureDirectory('events/${snapshot.deviceId}');
+          _verifiedRemoteDirs
+            ..add('devices')
+            ..add('events/${snapshot.deviceId}');
+        }
+
+        if (!_verifiedRemoteDirs.contains('devices') ||
+            !_verifiedRemoteDirs.contains('events/${snapshot.deviceId}')) {
+          await ensureRemoteDirs();
+        }
+
+        for (final entry in snapshot.filesToUpload.entries) {
+          if (_disposed || gen != _webDavGeneration) return;
+          try {
+            await client.uploadBytes(
+              entry.key,
+              entry.value,
+              contentType: 'application/x-ndjson',
+            );
+          } on WebDavException catch (err) {
+            if (err.statusCode == 404 || err.statusCode == 409) {
+              await ensureRemoteDirs();
+              await client.uploadBytes(
+                entry.key,
+                entry.value,
+                contentType: 'application/x-ndjson',
+              );
+            } else {
+              rethrow;
+            }
+          }
+          final pushKey = 'webdav_push:${entry.key}';
+          final len = snapshot.pendingPushLengths[pushKey];
+          if (len != null) {
+            updatedCursors[pushKey] = len;
+            // Avoid immediately re-downloading the exact bytes we just uploaded.
+            updatedCursors['webdav_pull:${entry.key}'] = len;
+          }
+        }
+
+        if (snapshot.deviceManifestBytes != null &&
+            !_disposed &&
+            gen == _webDavGeneration) {
+          try {
+            await client.uploadBytes(
+              'devices/${snapshot.deviceId}.json',
+              snapshot.deviceManifestBytes!,
+              contentType: 'application/json',
+            );
+          } on WebDavException catch (err) {
+            if (err.statusCode == 404 || err.statusCode == 409) {
+              await ensureRemoteDirs();
+              await client.uploadBytes(
+                'devices/${snapshot.deviceId}.json',
+                snapshot.deviceManifestBytes!,
+                contentType: 'application/json',
+              );
+            } else {
+              rethrow;
+            }
+          }
+          _manifestUploadedForGen = true;
+        }
+
+        final remoteDevices = await client.listDirectory('events');
+        final deviceDirs =
+            remoteDevices.where((d) => d.isCollection).toList();
+        final allRemoteFiles = <WebDavEntry>[];
+
+        const concurrency = 4;
+        for (var i = 0; i < deviceDirs.length; i += concurrency) {
+          if (_disposed || gen != _webDavGeneration) return;
+          final batch = deviceDirs.sublist(
+            i,
+            (i + concurrency < deviceDirs.length)
+                ? i + concurrency
+                : deviceDirs.length,
+          );
+          final listings = await Future.wait(
+            batch.map((d) => client.listDirectory(d.relativePath)),
+          );
+          for (final files in listings) {
+            allRemoteFiles.addAll(files);
+          }
+        }
+
+        final filesToDownload = <({WebDavEntry entry, String pullKey, int prevBytes})>[];
+        for (final remoteFile in allRemoteFiles) {
           if (remoteFile.isCollection ||
               !remoteFile.name.toLowerCase().endsWith('.jsonl')) {
             continue;
           }
           final pullKey = 'webdav_pull:${remoteFile.relativePath}';
-          final prevBytes = snapshot.pullCursors[pullKey] ?? -1;
+          final prevBytes =
+              updatedCursors[pullKey] ?? snapshot.pullCursors[pullKey] ?? -1;
           final remoteLen = remoteFile.contentLength;
           if (remoteLen != null && remoteLen == 0) continue;
+
+          final ownLen = snapshot.localSpoolLengths[remoteFile.relativePath];
+          if (ownLen != null && remoteLen != null && ownLen == remoteLen) {
+            continue;
+          }
           if (remoteLen != null && remoteLen == prevBytes) continue;
-
-          final bytes = await client.downloadFile(remoteFile.relativePath);
-          if (bytes == null || bytes.isEmpty) continue;
-          if (bytes.length == prevBytes) continue;
-
-          var lastNewline = -1;
-          for (var i = bytes.length - 1; i >= 0; i--) {
-            if (bytes[i] == 0x0A) {
-              lastNewline = i;
-              break;
-            }
+          if (remoteLen == null &&
+              remoteFile.etag != null &&
+              prevBytes > 0 &&
+              _remoteEtagCache[remoteFile.relativePath] == remoteFile.etag) {
+            continue;
           }
-          if (lastNewline < 0) continue;
 
-          final offsetStart =
-              (prevBytes >= 0 && prevBytes < lastNewline + 1) ? prevBytes : 0;
-          final slice = bytes.sublist(offsetStart, lastNewline + 1);
-          final decoded = utf8.decode(slice, allowMalformed: true);
-          for (final line in const LineSplitter().convert(decoded)) {
-            final ev = SyncEvent.tryFromJsonLine(line);
-            if (ev != null) {
-              incomingEvents.add(ev);
-            }
-          }
-          updatedCursors[pullKey] = lastNewline + 1;
+          filesToDownload.add((
+            entry: remoteFile,
+            pullKey: pullKey,
+            prevBytes: prevBytes,
+          ));
         }
+
+        for (var i = 0; i < filesToDownload.length; i += concurrency) {
+          if (_disposed || gen != _webDavGeneration) return;
+          final batch = filesToDownload.sublist(
+            i,
+            (i + concurrency < filesToDownload.length)
+                ? i + concurrency
+                : filesToDownload.length,
+          );
+          final results = await Future.wait(
+            batch.map((item) async {
+              try {
+                final bytes = await client.downloadFile(item.entry.relativePath);
+                return (item: item, bytes: bytes, error: null);
+              } on WebDavException catch (err) {
+                if (err.statusCode == 401 || err.statusCode == 403) {
+                  rethrow;
+                }
+                return (item: item, bytes: null, error: err.message);
+              } catch (err) {
+                return (item: item, bytes: null, error: err.toString());
+              }
+            }),
+          );
+
+          for (final res in results) {
+            if (res.error != null) {
+              partialDownloadError ??= res.error;
+              continue;
+            }
+            final bytes = res.bytes;
+            if (bytes == null || bytes.isEmpty) continue;
+            if (bytes.length == res.item.prevBytes) {
+              if (res.item.entry.etag != null) {
+                _remoteEtagCache[res.item.entry.relativePath] =
+                    res.item.entry.etag!;
+              }
+              continue;
+            }
+
+            var lastNewline = -1;
+            for (var j = bytes.length - 1; j >= 0; j--) {
+              if (bytes[j] == 0x0A) {
+                lastNewline = j;
+                break;
+              }
+            }
+            if (lastNewline < 0) continue;
+
+            final offsetStart =
+                (res.item.prevBytes >= 0 && res.item.prevBytes < lastNewline + 1)
+                    ? res.item.prevBytes
+                    : 0;
+            final slice = bytes.sublist(offsetStart, lastNewline + 1);
+            final decoded = utf8.decode(slice, allowMalformed: true);
+            for (final line in const LineSplitter().convert(decoded)) {
+              final ev = SyncEvent.tryFromJsonLine(line);
+              if (ev != null) {
+                incomingEvents.add(ev);
+              }
+            }
+            updatedCursors[res.item.pullKey] = lastNewline + 1;
+            if (res.item.entry.etag != null) {
+              _remoteEtagCache[res.item.entry.relativePath] =
+                  res.item.entry.etag!;
+            }
+          }
+        }
+      } finally {
+        client.closeSession();
       }
 
       // Phase 3: fast local merge & cursor persistence inside _serialQueue.
@@ -747,7 +983,7 @@ class SyncCoordinator {
           return;
         }
         if (incomingEvents.isNotEmpty) {
-          incomingEvents.sort((a, b) => a.hlc.compareTo(b.hlc));
+          incomingEvents.sort(_compareEventsByHlc);
           final result = await _mergeEngine.applyEvents(
             incomingEvents,
             clock: _clock,
@@ -759,21 +995,69 @@ class SyncCoordinator {
         if (updatedCursors.isNotEmpty) {
           final nowMs = DateTime.now().millisecondsSinceEpoch;
           await db.transaction(() async {
-            for (final entry in updatedCursors.entries) {
-              await db.into(db.syncCursors).insertOnConflictUpdate(
+            await db.batch((b) {
+              b.insertAllOnConflictUpdate(
+                db.syncCursors,
+                <SyncCursorsCompanion>[
+                  for (final entry in updatedCursors.entries)
                     SyncCursorsCompanion.insert(
                       filePath: entry.key,
                       byteOffset: Value(entry.value),
                       lastModifiedMs: Value(nowMs),
                     ),
-                  );
-            }
+                ],
+              );
+            });
           });
         }
-        _emitStatus(SyncStatusSnapshot(
-          state: SyncConnectionState.synced,
-          lastSyncAt: DateTime.now(),
-        ));
+
+        // Check whether new local mutations were written while Phase 2 was in flight.
+        var hasUnsentLocalChanges = false;
+        try {
+          final spoolDir = await _resolveSpoolDirectory();
+          final ownEventsDir =
+              Directory(p.join(spoolDir.path, 'events', snapshot.deviceId));
+          if (await ownEventsDir.exists()) {
+            await for (final entity in ownEventsDir.list(followLinks: false)) {
+              if (entity is! File ||
+                  !entity.path.toLowerCase().endsWith('.jsonl')) {
+                continue;
+              }
+              final len = await entity.length();
+              if (len == 0) continue;
+              final relPath =
+                  'events/${snapshot.deviceId}/${p.basename(entity.path)}';
+              final pushedLen =
+                  updatedCursors['webdav_push:$relPath'] ??
+                  snapshot.pullCursors['webdav_push:$relPath'] ??
+                  -1;
+              if (len != pushedLen) {
+                hasUnsentLocalChanges = true;
+                break;
+              }
+            }
+          }
+        } catch (_) {}
+
+        _hasPendingWebDavUpload = hasUnsentLocalChanges;
+        if (hasUnsentLocalChanges) {
+          _webDavResyncRequested = true;
+        }
+
+        if (partialDownloadError != null) {
+          _emitStatus(SyncStatusSnapshot(
+            state: SyncConnectionState.error,
+            lastSyncAt: _lastSuccessSyncAt,
+            errorMessage: 'WebDAV: $partialDownloadError',
+          ));
+        } else {
+          _lastSuccessSyncAt = DateTime.now();
+          _emitStatus(SyncStatusSnapshot(
+            state: SyncConnectionState.synced,
+            lastSyncAt: _lastSuccessSyncAt,
+            hasPendingChanges: hasUnsentLocalChanges,
+          ));
+        }
       });
     } on WebDavException catch (err) {
       if (!_disposed && gen == _webDavGeneration) {
@@ -782,35 +1066,34 @@ class SyncCoordinator {
             : 'WebDAV: ${err.message}';
         _emitStatus(SyncStatusSnapshot(
           state: SyncConnectionState.error,
+          lastSyncAt: _lastSuccessSyncAt,
           errorMessage: msg,
         ));
       }
     } catch (_) {
       if (!_disposed && gen == _webDavGeneration) {
-        _emitStatus(const SyncStatusSnapshot(
+        _emitStatus(SyncStatusSnapshot(
           state: SyncConnectionState.error,
+          lastSyncAt: _lastSuccessSyncAt,
           errorMessage: 'WebDAV: нет подключения к серверу',
         ));
       }
-    } finally {
-      _activeWebDavSync = null;
-      final resync = _webDavResyncRequested;
-      _webDavResyncRequested = false;
-      final activeDav = _webDavConfig;
-      if (resync &&
-          !_disposed &&
-          gen == _webDavGeneration &&
-          activeDav != null &&
-          activeDav.isValid) {
-        unawaited(_runWebDavSync(activeDav, exportExistingIfNeeded: true));
-      }
     }
+  }
+
+  static int _compareEventsByHlc(SyncEvent a, SyncEvent b) {
+    final tsA = HlcTimestamp.tryParse(a.hlc);
+    final tsB = HlcTimestamp.tryParse(b.hlc);
+    if (tsA != null && tsB != null) {
+      return tsA.compareTo(tsB);
+    }
+    return a.hlc.compareTo(b.hlc);
   }
 
   Future<void> _startWebDavPolling() async {
     if (_disposed) return;
     await _stopWatching();
-    _pollTimer = Timer.periodic(const Duration(minutes: 5), (_) {
+    _pollTimer = Timer.periodic(const Duration(seconds: 60), (_) {
       if (!_disposed) {
         syncNow();
       }
@@ -910,6 +1193,7 @@ class _WebDavSyncSnapshot {
   final String deviceId;
   final Map<String, List<int>> filesToUpload;
   final Map<String, int> pendingPushLengths;
+  final Map<String, int> localSpoolLengths;
   final List<int>? deviceManifestBytes;
   final Map<String, int> pullCursors;
 
@@ -917,6 +1201,7 @@ class _WebDavSyncSnapshot {
     required this.deviceId,
     required this.filesToUpload,
     required this.pendingPushLengths,
+    required this.localSpoolLengths,
     required this.deviceManifestBytes,
     required this.pullCursors,
   });

@@ -63,16 +63,37 @@ class FieldLwwMergeEngine {
     HlcTimestamp? maxObserved;
 
     await db.transaction(() async {
+      // Pre-load already applied event IDs in chunks to avoid N+1 SELECTs.
+      final alreadyAppliedIds = <String>{};
+      final uniqueIds = events.map((e) => e.id).toSet().toList();
+      const chunkSize = 400;
+      for (var i = 0; i < uniqueIds.length; i += chunkSize) {
+        final end =
+            (i + chunkSize < uniqueIds.length) ? i + chunkSize : uniqueIds.length;
+        final rows = await (db.select(db.appliedEvents)
+              ..where((t) => t.eventId.isIn(uniqueIds.sublist(i, end))))
+            .get();
+        for (final row in rows) {
+          alreadyAppliedIds.add(row.eventId);
+        }
+      }
+
+      // Cache per-entity field clocks within this transaction.
+      final clockCache = <String, Map<String, HlcTimestamp>>{};
+      final pendingFieldClocks = <String, FieldClocksCompanion>{};
+      final pendingApplied = <AppliedEventsCompanion>[];
+
       for (final event in events) {
-        final alreadyApplied = await (db.select(db.appliedEvents)
-              ..where((t) => t.eventId.equals(event.id)))
-            .getSingleOrNull();
-        if (alreadyApplied != null) {
+        if (!alreadyAppliedIds.add(event.id)) {
           skippedDuplicates++;
           continue;
         }
 
-        final incomingTs = HlcTimestamp.parse(event.hlc);
+        final incomingTs = HlcTimestamp.tryParse(event.hlc);
+        if (incomingTs == null) {
+          ignoredUnknown++;
+          continue;
+        }
         if (maxObserved == null || incomingTs > maxObserved!) {
           maxObserved = incomingTs;
         }
@@ -81,7 +102,12 @@ class FieldLwwMergeEngine {
         }
 
         if (!_knownEntityTypes.contains(event.entityType)) {
-          await _markApplied(event.id, incomingTs.epochMs);
+          pendingApplied.add(
+            AppliedEventsCompanion.insert(
+              eventId: event.id,
+              appliedAt: incomingTs.epochMs,
+            ),
+          );
           ignoredUnknown++;
           continue;
         }
@@ -92,17 +118,22 @@ class FieldLwwMergeEngine {
           normalizedFields['deletedAt'] = incomingTs.epochMs;
         }
 
-        final existingClocks = await (db.select(db.fieldClocks)
-              ..where(
-                (fc) =>
-                    fc.entityType.equals(event.entityType) &
-                    fc.entityId.equals(event.entityId),
-              ))
-            .get();
-        final clockByField = <String, HlcTimestamp>{
-          for (final fc in existingClocks)
-            fc.fieldName: ?HlcTimestamp.tryParse(fc.hlc),
-        };
+        final entityKey = '${event.entityType}|${event.entityId}';
+        var clockByField = clockCache[entityKey];
+        if (clockByField == null) {
+          final existingClocks = await (db.select(db.fieldClocks)
+                ..where(
+                  (fc) =>
+                      fc.entityType.equals(event.entityType) &
+                      fc.entityId.equals(event.entityId),
+                ))
+              .get();
+          clockByField = <String, HlcTimestamp>{
+            for (final fc in existingClocks)
+              fc.fieldName: ?HlcTimestamp.tryParse(fc.hlc),
+          };
+          clockCache[entityKey] = clockByField;
+        }
 
         final winningFields = <String, Object?>{};
         for (final entry in normalizedFields.entries) {
@@ -125,19 +156,42 @@ class FieldLwwMergeEngine {
           );
 
           for (final fieldName in winningFields.keys) {
-            await db.into(db.fieldClocks).insertOnConflictUpdate(
-                  FieldClocksCompanion.insert(
-                    entityType: event.entityType,
-                    entityId: event.entityId,
-                    fieldName: fieldName,
-                    hlc: event.hlc,
-                  ),
-                );
+            clockByField[fieldName] = incomingTs;
+            pendingFieldClocks['$entityKey|$fieldName'] =
+                FieldClocksCompanion.insert(
+              entityType: event.entityType,
+              entityId: event.entityId,
+              fieldName: fieldName,
+              hlc: event.hlc,
+            );
           }
         }
 
-        await _markApplied(event.id, incomingTs.epochMs);
+        pendingApplied.add(
+          AppliedEventsCompanion.insert(
+            eventId: event.id,
+            appliedAt: incomingTs.epochMs,
+          ),
+        );
         appliedCount++;
+      }
+
+      if (pendingFieldClocks.isNotEmpty || pendingApplied.isNotEmpty) {
+        await db.batch((b) {
+          if (pendingFieldClocks.isNotEmpty) {
+            b.insertAllOnConflictUpdate(
+              db.fieldClocks,
+              pendingFieldClocks.values.toList(),
+            );
+          }
+          if (pendingApplied.isNotEmpty) {
+            b.insertAll(
+              db.appliedEvents,
+              pendingApplied,
+              mode: InsertMode.insertOrIgnore,
+            );
+          }
+        });
       }
     });
 
@@ -158,16 +212,6 @@ class FieldLwwMergeEngine {
     'accentColorToken',
     'updatedAt',
   };
-
-  Future<void> _markApplied(String eventId, int appliedAt) async {
-    await db.into(db.appliedEvents).insert(
-          AppliedEventsCompanion.insert(
-            eventId: eventId,
-            appliedAt: appliedAt,
-          ),
-          mode: InsertMode.insertOrIgnore,
-        );
-  }
 
   Future<void> _applyEntityFields({
     required String entityType,

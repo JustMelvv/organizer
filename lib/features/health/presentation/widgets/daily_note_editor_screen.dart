@@ -18,7 +18,9 @@ import '../health_providers.dart';
 /// Opens the Markdown daily note editor for [date] inside the current branch
 /// navigator so the navigation shell and window header remain visible.
 Future<void> openDailyNoteEditor(BuildContext context, LocalDate date) {
-  return Navigator.of(context, rootNavigator: false).push<void>(
+  final isMobile =
+      MediaQuery.sizeOf(context).width < AppSpacing.desktopBreakpoint;
+  return Navigator.of(context, rootNavigator: isMobile).push<void>(
     MaterialPageRoute<void>(
       builder: (_) => DailyNoteEditorScreen(date: date),
     ),

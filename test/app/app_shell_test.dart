@@ -12,6 +12,8 @@ import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/db/database_provider.dart';
 import 'package:personal_os/data/sync/sync_coordinator.dart';
 import 'package:personal_os/data/sync/sync_providers.dart';
+import 'package:personal_os/features/habits/data/habit_repository.dart';
+import 'package:personal_os/features/habits/presentation/analytics/habit_detail_panel.dart';
 import 'package:personal_os/features/tasks/data/task_repository.dart';
 import 'package:personal_os/features/tasks/presentation/widgets/task_detail_panel.dart';
 
@@ -218,6 +220,78 @@ void main() {
       () => (db.select(db.tasks)..where((t) => t.id.equals(taskId))).get(),
     );
     expect(remaining!.first.deletedAt, isNotNull);
+
+    await _unmountAndClose(tester, db);
+  });
+
+  testWidgets(
+      'Mobile system Back closes open task page, bottom sheet, and drawer instead of exiting',
+      (tester) async {
+    late AppDatabase db;
+    late SyncCoordinator sync;
+
+    await tester.runAsync(() async {
+      db = AppDatabase(NativeDatabase.memory());
+      sync = SyncCoordinator(db: db);
+      final taskRepo = TaskRepository(db: db, sync: sync);
+      final habitRepo = HabitRepository(db: db, sync: sync);
+      await taskRepo.createTask(
+        title: 'Проверить кнопку назад',
+        scheduledDate: LocalDate.today(),
+      );
+      await habitRepo.createHabit(
+        name: 'Утренняя зарядка',
+        anchorDate: LocalDate.today(),
+      );
+    });
+
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          databaseProvider.overrideWithValue(db),
+          syncCoordinatorProvider.overrideWithValue(sync),
+        ],
+        child: const PersonalOsApp(),
+      ),
+    );
+    await _pumpFrames(tester);
+
+    // 1. Open Obsidian full-page task -> system Back pops task, keeps app open
+    await tester.tap(find.text('Проверить кнопку назад'));
+    await _pumpFrames(tester);
+    expect(find.byType(TaskDetailPanel), findsOneWidget);
+
+    await tester.runAsync(() => tester.binding.handlePopRoute());
+    await _pumpFrames(tester);
+    expect(find.byType(TaskDetailPanel), findsNothing);
+    expect(find.text('Проверить кнопку назад'), findsOneWidget);
+
+    // 2. Open Drawer -> system Back closes drawer
+    await tester.tap(find.byIcon(Icons.menu_rounded));
+    await _pumpFrames(tester);
+    expect(find.text('СФЕРЫ И ПРОЕКТЫ'), findsOneWidget);
+
+    await tester.runAsync(() => tester.binding.handlePopRoute());
+    await _pumpFrames(tester);
+    expect(find.text('СФЕРЫ И ПРОЕКТЫ'), findsNothing);
+    expect(find.byType(MobileBottomNav), findsOneWidget);
+
+    // 3. Switch to Привычки, open HabitDetailPanel bottom sheet -> system Back closes sheet
+    await tester.tap(find.text('Привычки'));
+    await _pumpFrames(tester);
+    await tester.tap(find.text('Утренняя зарядка'));
+    await _pumpFrames(tester);
+    expect(find.byType(HabitDetailPanel), findsOneWidget);
+
+    await tester.runAsync(() => tester.binding.handlePopRoute());
+    await _pumpFrames(tester);
+    expect(find.byType(HabitDetailPanel), findsNothing);
+    expect(find.text('Утренняя зарядка'), findsOneWidget);
 
     await _unmountAndClose(tester, db);
   });

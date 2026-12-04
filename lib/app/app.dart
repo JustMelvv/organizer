@@ -44,22 +44,28 @@ class _PersonalOsAppState extends ConsumerState<PersonalOsApp>
 
   Future<void> _initServices() async {
     if (!mounted) return;
-    final sync = ref.read(syncCoordinatorProvider);
-    try {
-      await sync.initialize();
-    } catch (_) {}
-    if (!mounted) return;
-
     final isTest = Platform.environment.containsKey('FLUTTER_TEST') ||
         WidgetsBinding.instance.runtimeType.toString().contains('Test');
-    if (isTest) return;
+    final sync = ref.read(syncCoordinatorProvider);
+    final prefs = isTest ? null : ref.read(uiPrefsProvider);
+    final initialDav = (prefs != null &&
+            prefs.webDavEnabled &&
+            prefs.webDavConfig.isValid)
+        ? prefs.webDavConfig
+        : null;
+    try {
+      await sync.initialize(
+        initialWebDavConfig: initialDav,
+        syncWebDavImmediately: false,
+      );
+    } catch (_) {}
+    if (!mounted || isTest) return;
 
     try {
-      final prefs = ref.read(uiPrefsProvider);
-      if (prefs.webDavEnabled && prefs.webDavConfig.isValid) {
-        unawaited(sync.configureWebDav(prefs.webDavConfig));
+      if (initialDav != null) {
+        unawaited(sync.syncNow());
       }
-      if (prefs.autoUpdateEnabled) {
+      if (prefs!.autoUpdateEnabled) {
         Future<void>.delayed(const Duration(seconds: 3), () {
           if (!mounted) return;
           unawaited(
@@ -101,6 +107,7 @@ class _PersonalOsAppState extends ConsumerState<PersonalOsApp>
           ref.read(appShellActionsProvider).openQuickCapture?.call();
         };
         win.onSyncRequested = () => sync.syncNow();
+        win.onFlushSyncRequested = () => sync.flushPendingSync();
         await win.initialize(
           initialMinimizeToTray: settings?.minimizeToTray ?? true,
           initialHotkeyId: settings?.globalHotkey ?? 'ctrl+alt+space',
@@ -162,8 +169,17 @@ class _PersonalOsAppState extends ConsumerState<PersonalOsApp>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.detached) {
+      try {
+        unawaited(ref.read(syncCoordinatorProvider).flushPendingSync());
+      } catch (_) {}
+      return;
+    }
     if (state == AppLifecycleState.resumed) {
       try {
+        ref.read(selectedWeekStartProvider.notifier).refreshForToday();
         ref.read(syncCoordinatorProvider).handleAppResumed();
         unawaited(
           ref

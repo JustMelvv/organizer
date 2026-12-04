@@ -76,6 +76,7 @@ class WindowsDesktopService with WindowListener, TrayListener {
   HotKey? _registeredHotKey;
   VoidCallback? onQuickCaptureTriggered;
   Future<void> Function()? onSyncRequested;
+  Future<void> Function()? onFlushSyncRequested;
 
   static bool get isSupportedRuntime =>
       PlatformInfo.isWindows &&
@@ -167,6 +168,12 @@ class WindowsDesktopService with WindowListener, TrayListener {
   }
 
   Future<void> _exitApp() async {
+    try {
+      await onFlushSyncRequested?.call().timeout(
+            const Duration(seconds: 4),
+            onTimeout: () {},
+          );
+    } catch (_) {}
     await dispose();
     exit(0);
   }
@@ -189,7 +196,19 @@ class WindowsDesktopService with WindowListener, TrayListener {
     if (!isSupportedRuntime) return;
     if (minimizeToTray) {
       await windowManager.hide();
+      try {
+        await onFlushSyncRequested?.call().timeout(
+              const Duration(seconds: 4),
+              onTimeout: () {},
+            );
+      } catch (_) {}
     } else {
+      try {
+        await onFlushSyncRequested?.call().timeout(
+              const Duration(seconds: 4),
+              onTimeout: () {},
+            );
+      } catch (_) {}
       await windowManager.setPreventClose(false);
       await windowManager.close();
     }

@@ -28,7 +28,7 @@ Future<void> openTaskDetailObsidian(
 }) {
   final c = context.colors;
   var popped = false;
-  return Navigator.of(context).push<void>(
+  return Navigator.of(context, rootNavigator: true).push<void>(
     MaterialPageRoute<void>(
       builder: (ctx) => Scaffold(
         backgroundColor: c.bgCanvas,
@@ -59,6 +59,7 @@ Future<void> showTaskDetailBottomSheet(
   bool popped = false;
   return showModalBottomSheet<void>(
     context: context,
+    useRootNavigator: true,
     isScrollControlled: true,
     backgroundColor: c.isLight ? c.bgCanvas : c.bgSurface1,
     builder: (ctx) => DraggableScrollableSheet(

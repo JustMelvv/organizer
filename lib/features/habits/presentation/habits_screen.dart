@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -27,6 +30,32 @@ class HabitsScreen extends ConsumerStatefulWidget {
 
 class _HabitsScreenState extends ConsumerState<HabitsScreen> {
   bool _completedSectionExpanded = true;
+  Timer? _dateRefreshTimer;
+  LocalDate _lastSeenToday = LocalDate.today();
+
+  @override
+  void initState() {
+    super.initState();
+    final isTest = Platform.environment.containsKey('FLUTTER_TEST') ||
+        WidgetsBinding.instance.runtimeType.toString().contains('Test');
+    if (!isTest) {
+      _dateRefreshTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+        if (!mounted) return;
+        final nowToday = LocalDate.today();
+        if (nowToday != _lastSeenToday) {
+          _lastSeenToday = nowToday;
+          ref.read(selectedWeekStartProvider.notifier).refreshForToday();
+          setState(() {});
+        }
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _dateRefreshTimer?.cancel();
+    super.dispose();
+  }
 
   Future<void> _handleDayTap(
     WidgetRef ref,

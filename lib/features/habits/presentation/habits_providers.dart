@@ -44,13 +44,46 @@ final habitLogsMapProvider =
 });
 
 class SelectedWeekStartNotifier extends Notifier<LocalDate> {
-  @override
-  LocalDate build() => LocalDate.today().startOfWeek;
+  bool _pinnedToCurrentWeek = true;
 
-  void previousWeek() => state = state.addWeeks(-1);
-  void nextWeek() => state = state.addWeeks(1);
-  void goToCurrentWeek() => state = LocalDate.today().startOfWeek;
-  void selectWeek(LocalDate monday) => state = monday.startOfWeek;
+  @override
+  LocalDate build() {
+    _pinnedToCurrentWeek = true;
+    return LocalDate.today().startOfWeek;
+  }
+
+  void previousWeek() {
+    final next = state.addWeeks(-1);
+    _pinnedToCurrentWeek = next == LocalDate.today().startOfWeek;
+    state = next;
+  }
+
+  void nextWeek() {
+    final next = state.addWeeks(1);
+    _pinnedToCurrentWeek = next == LocalDate.today().startOfWeek;
+    state = next;
+  }
+
+  void goToCurrentWeek() {
+    _pinnedToCurrentWeek = true;
+    state = LocalDate.today().startOfWeek;
+  }
+
+  void selectWeek(LocalDate monday) {
+    final normalized = monday.startOfWeek;
+    _pinnedToCurrentWeek = normalized == LocalDate.today().startOfWeek;
+    state = normalized;
+  }
+
+  /// Advances the displayed week automatically when midnight / Monday passes
+  /// if the user was viewing the current week.
+  void refreshForToday() {
+    if (!_pinnedToCurrentWeek) return;
+    final currentWeek = LocalDate.today().startOfWeek;
+    if (state != currentWeek) {
+      state = currentWeek;
+    }
+  }
 }
 
 final selectedWeekStartProvider =

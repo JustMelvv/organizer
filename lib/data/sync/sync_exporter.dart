@@ -38,12 +38,49 @@ class SyncExporter {
     this.writer = const EventLogWriter(),
   });
 
-  /// Exports all local records that have not yet been logged to `events/<ownDeviceId>/`.
+  /// Exports local records to `events/<ownDeviceId>/`.
+  ///
+  /// When [onlyMissingFromOwnLog] is `true`, scans existing logs under
+  /// `events/<ownDeviceId>/` and exports only entities that were created or
+  /// modified on [ownDeviceId] after their last logged HLC (recovering any
+  /// local mutations missed by the spool, e.g. from background isolates).
+  ///
+  /// When [forceFreshHlc] is `true` (e.g. after backup import), generates a new
+  /// `clock.now()` HLC per entity and updates `field_clocks` so imported data
+  /// propagates cleanly to peers.
   Future<int> exportLocalDatabaseToLog(
     Directory syncDir, {
     required String ownDeviceId,
     required HlcClock clock,
+    bool onlyMissingFromOwnLog = false,
+    bool forceFreshHlc = false,
   }) async {
+    final loggedMaxHlc = <String, HlcTimestamp>{};
+    if (onlyMissingFromOwnLog) {
+      final ownEventsDir = Directory(p.join(syncDir.path, 'events', ownDeviceId));
+      if (await ownEventsDir.exists()) {
+        await for (final entity in ownEventsDir.list(followLinks: false)) {
+          if (entity is! File || !entity.path.toLowerCase().endsWith('.jsonl')) {
+            continue;
+          }
+          try {
+            final raw = await entity.readAsString();
+            for (final line in const LineSplitter().convert(raw)) {
+              final ev = SyncEvent.tryFromJsonLine(line);
+              if (ev == null) continue;
+              final ts = HlcTimestamp.tryParse(ev.hlc);
+              if (ts == null) continue;
+              final key = '${ev.entityType}|${ev.entityId}';
+              final prev = loggedMaxHlc[key];
+              if (prev == null || ts > prev) {
+                loggedMaxHlc[key] = ts;
+              }
+            }
+          } catch (_) {}
+        }
+      }
+    }
+
     final clocks = await db.select(db.fieldClocks).get();
     final maxHlcByEntity = <String, HlcTimestamp>{};
     for (final fc in clocks) {
@@ -56,58 +93,76 @@ class SyncExporter {
       }
     }
 
-    final events = <SyncEvent>[];
-    String hlcFor(String type, String id) =>
-        (maxHlcByEntity['$type|$id'] ?? clock.now()).toString();
+    bool shouldExport(String type, String id) {
+      if (!onlyMissingFromOwnLog) return true;
+      final key = '$type|$id';
+      final dbTs = maxHlcByEntity[key];
+      final loggedTs = loggedMaxHlc[key];
+      if (loggedTs == null) {
+        return dbTs == null || dbTs.deviceId == ownDeviceId;
+      }
+      return dbTs != null && dbTs.deviceId == ownDeviceId && dbTs > loggedTs;
+    }
 
-    for (final a in await db.select(db.areas).get()) {
+    final events = <SyncEvent>[];
+    String hlcFor(String type, String id) {
+      if (forceFreshHlc) {
+        return clock.now().toString();
+      }
+      return (maxHlcByEntity['$type|$id'] ?? clock.now()).toString();
+    }
+
+    void maybeAdd({
+      required String module,
+      required String entityType,
+      required String entityId,
+      required Map<String, Object?> fields,
+    }) {
+      if (!shouldExport(entityType, entityId)) return;
       events.add(SyncEvent(
         id: UuidV7.generate(),
-        hlc: hlcFor(SyncEntityType.area, a.id),
+        hlc: hlcFor(entityType, entityId),
         deviceId: ownDeviceId,
+        module: module,
+        entityType: entityType,
+        entityId: entityId,
+        op: SyncOp.upsert,
+        fields: fields,
+      ));
+    }
+
+    for (final a in await db.select(db.areas).get()) {
+      maybeAdd(
         module: SyncModule.core,
         entityType: SyncEntityType.area,
         entityId: a.id,
-        op: SyncOp.upsert,
         fields: _areaFields(a),
-      ));
+      );
     }
     for (final t in await db.select(db.tags).get()) {
-      events.add(SyncEvent(
-        id: UuidV7.generate(),
-        hlc: hlcFor(SyncEntityType.tag, t.id),
-        deviceId: ownDeviceId,
+      maybeAdd(
         module: SyncModule.core,
         entityType: SyncEntityType.tag,
         entityId: t.id,
-        op: SyncOp.upsert,
         fields: _tagFields(t),
-      ));
+      );
     }
     for (final l in await db.select(db.entityLinks).get()) {
-      events.add(SyncEvent(
-        id: UuidV7.generate(),
-        hlc: hlcFor(SyncEntityType.entityLink, l.id),
-        deviceId: ownDeviceId,
+      maybeAdd(
         module: SyncModule.core,
         entityType: SyncEntityType.entityLink,
         entityId: l.id,
-        op: SyncOp.upsert,
         fields: _entityLinkFields(l),
-      ));
+      );
     }
     final settings = await (db.select(db.appSettings)
           ..where((s) => s.id.equals('singleton')))
         .getSingleOrNull();
     if (settings != null) {
-      events.add(SyncEvent(
-        id: UuidV7.generate(),
-        hlc: hlcFor(SyncEntityType.appSettings, 'singleton'),
-        deviceId: ownDeviceId,
+      maybeAdd(
         module: SyncModule.core,
         entityType: SyncEntityType.appSettings,
         entityId: 'singleton',
-        op: SyncOp.upsert,
         fields: <String, Object?>{
           'autoUrgentDays': settings.autoUrgentDays,
           'habitAtRiskHour': settings.habitAtRiskHour,
@@ -117,149 +172,105 @@ class SyncExporter {
           'accentColorToken': settings.accentColorToken,
           'updatedAt': settings.updatedAt,
         },
-      ));
+      );
     }
     for (final proj in await db.select(db.projects).get()) {
-      events.add(SyncEvent(
-        id: UuidV7.generate(),
-        hlc: hlcFor(SyncEntityType.project, proj.id),
-        deviceId: ownDeviceId,
+      maybeAdd(
         module: SyncModule.tasks,
         entityType: SyncEntityType.project,
         entityId: proj.id,
-        op: SyncOp.upsert,
         fields: _projectFields(proj),
-      ));
+      );
     }
     for (final sec in await db.select(db.sections).get()) {
-      events.add(SyncEvent(
-        id: UuidV7.generate(),
-        hlc: hlcFor(SyncEntityType.section, sec.id),
-        deviceId: ownDeviceId,
+      maybeAdd(
         module: SyncModule.tasks,
         entityType: SyncEntityType.section,
         entityId: sec.id,
-        op: SyncOp.upsert,
         fields: _sectionFields(sec),
-      ));
+      );
     }
     for (final task in await db.select(db.tasks).get()) {
-      events.add(SyncEvent(
-        id: UuidV7.generate(),
-        hlc: hlcFor(SyncEntityType.task, task.id),
-        deviceId: ownDeviceId,
+      maybeAdd(
         module: SyncModule.tasks,
         entityType: SyncEntityType.task,
         entityId: task.id,
-        op: SyncOp.upsert,
         fields: _taskFields(task),
-      ));
+      );
     }
     for (final sub in await db.select(db.subtasks).get()) {
-      events.add(SyncEvent(
-        id: UuidV7.generate(),
-        hlc: hlcFor(SyncEntityType.subtask, sub.id),
-        deviceId: ownDeviceId,
+      maybeAdd(
         module: SyncModule.tasks,
         entityType: SyncEntityType.subtask,
         entityId: sub.id,
-        op: SyncOp.upsert,
         fields: _subtaskFields(sub),
-      ));
+      );
     }
     for (final tt in await db.select(db.taskTags).get()) {
       final entityId = '${tt.taskId}:${tt.tagId}';
-      events.add(SyncEvent(
-        id: UuidV7.generate(),
-        hlc: hlcFor(SyncEntityType.taskTag, entityId),
-        deviceId: ownDeviceId,
+      maybeAdd(
         module: SyncModule.tasks,
         entityType: SyncEntityType.taskTag,
         entityId: entityId,
-        op: SyncOp.upsert,
         fields: <String, Object?>{
           'taskId': tt.taskId,
           'tagId': tt.tagId,
           'deletedAt': tt.deletedAt,
         },
-      ));
+      );
     }
     for (final sf in await db.select(db.savedFilters).get()) {
-      events.add(SyncEvent(
-        id: UuidV7.generate(),
-        hlc: hlcFor(SyncEntityType.savedFilter, sf.id),
-        deviceId: ownDeviceId,
+      maybeAdd(
         module: SyncModule.tasks,
         entityType: SyncEntityType.savedFilter,
         entityId: sf.id,
-        op: SyncOp.upsert,
         fields: <String, Object?>{
           'name': sf.name,
           'filterConfigJson': sf.filterConfigJson,
           'sortOrder': sf.sortOrder,
           'deletedAt': sf.deletedAt,
         },
-      ));
+      );
     }
     for (final h in await db.select(db.habits).get()) {
-      events.add(SyncEvent(
-        id: UuidV7.generate(),
-        hlc: hlcFor(SyncEntityType.habit, h.id),
-        deviceId: ownDeviceId,
+      maybeAdd(
         module: SyncModule.habits,
         entityType: SyncEntityType.habit,
         entityId: h.id,
-        op: SyncOp.upsert,
         fields: _habitFields(h),
-      ));
+      );
     }
     for (final log in await db.select(db.habitLogs).get()) {
-      events.add(SyncEvent(
-        id: UuidV7.generate(),
-        hlc: hlcFor(SyncEntityType.habitLog, log.id),
-        deviceId: ownDeviceId,
+      maybeAdd(
         module: SyncModule.habits,
         entityType: SyncEntityType.habitLog,
         entityId: log.id,
-        op: SyncOp.upsert,
         fields: _habitLogFields(log),
-      ));
+      );
     }
     for (final g in await db.select(db.goals).get()) {
-      events.add(SyncEvent(
-        id: UuidV7.generate(),
-        hlc: hlcFor(SyncEntityType.goal, g.id),
-        deviceId: ownDeviceId,
+      maybeAdd(
         module: SyncModule.goals,
         entityType: SyncEntityType.goal,
         entityId: g.id,
-        op: SyncOp.upsert,
         fields: _goalFields(g),
-      ));
+      );
     }
     for (final r in await db.select(db.reviews).get()) {
-      events.add(SyncEvent(
-        id: UuidV7.generate(),
-        hlc: hlcFor(SyncEntityType.review, r.id),
-        deviceId: ownDeviceId,
+      maybeAdd(
         module: SyncModule.goals,
         entityType: SyncEntityType.review,
         entityId: r.id,
-        op: SyncOp.upsert,
         fields: _reviewFields(r),
-      ));
+      );
     }
     for (final hl in await db.select(db.healthDailyLogs).get()) {
-      events.add(SyncEvent(
-        id: UuidV7.generate(),
-        hlc: hlcFor(SyncEntityType.healthDailyLog, hl.dateKey),
-        deviceId: ownDeviceId,
+      maybeAdd(
         module: SyncModule.health,
         entityType: SyncEntityType.healthDailyLog,
         entityId: hl.dateKey,
-        op: SyncOp.upsert,
         fields: _healthDailyLogFields(hl),
-      ));
+      );
     }
 
     if (events.isEmpty) return 0;
@@ -267,12 +278,34 @@ class SyncExporter {
     await writer.appendEventsBatch(syncDir, events);
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     await db.transaction(() async {
-      for (final e in events) {
-        await db.into(db.appliedEvents).insert(
+      await db.batch((b) {
+        b.insertAll(
+          db.appliedEvents,
+          <AppliedEventsCompanion>[
+            for (final e in events)
               AppliedEventsCompanion.insert(eventId: e.id, appliedAt: nowMs),
-              mode: InsertMode.insertOrIgnore,
-            );
-      }
+          ],
+          mode: InsertMode.insertOrIgnore,
+        );
+        if (forceFreshHlc) {
+          final clockRows = <FieldClocksCompanion>[];
+          for (final e in events) {
+            for (final fieldName in e.fields.keys) {
+              clockRows.add(
+                FieldClocksCompanion.insert(
+                  entityType: e.entityType,
+                  entityId: e.entityId,
+                  fieldName: fieldName,
+                  hlc: e.hlc,
+                ),
+              );
+            }
+          }
+          if (clockRows.isNotEmpty) {
+            b.insertAllOnConflictUpdate(db.fieldClocks, clockRows);
+          }
+        }
+      });
     });
     return events.length;
   }
