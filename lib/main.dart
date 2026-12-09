@@ -5,12 +5,11 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'app/app.dart';
-import 'app/scaled_binding.dart';
 import 'app/state/ui_prefs_provider.dart';
 import 'app/theme/app_colors.dart';
 
 Future<void> main() async {
-  ScaledWidgetsFlutterBinding.ensureInitialized();
+  WidgetsFlutterBinding.ensureInitialized();
   FlutterError.onError = (details) {
     FlutterError.presentError(details);
   };
@@ -22,7 +21,6 @@ Future<void> main() async {
   try {
     initialPrefs = await UiPrefsStorage.load();
   } catch (_) {}
-  ScaledWidgetsFlutterBinding.setScale(initialPrefs.uiScale);
 
   final initialColors = AppColors.fromAccent(
     AccentPreset.monochrome,

@@ -7,7 +7,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
-import '../../app/scaled_binding.dart';
 import '../../app/theme/app_colors.dart';
 import '../../data/sync/webdav_client.dart';
 import '../../features/goals/domain/goal_models.dart';
@@ -748,7 +747,6 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
 
   void setUiScale(double scale) {
     final clamped = (scale.clamp(0.85, 1.25) * 100).round() / 100.0;
-    ScaledWidgetsFlutterBinding.setScale(clamped);
     if ((state.uiScale - clamped).abs() < 0.001) return;
     _commit(state.copyWith(uiScale: clamped));
   }
@@ -770,7 +768,6 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
   }
 
   void resetAll() {
-    ScaledWidgetsFlutterBinding.setScale(1.0);
     _commit(const UiPrefsState());
   }
 }

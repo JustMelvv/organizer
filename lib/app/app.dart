@@ -16,7 +16,6 @@ import '../platform/platform_info.dart';
 import '../platform/updates/update_providers.dart';
 import '../platform/windows/windows_desktop_service.dart';
 import 'router.dart';
-import 'scaled_binding.dart';
 import 'shell/app_shell.dart';
 import 'state/ui_prefs_provider.dart';
 import 'theme/app_colors.dart';
@@ -249,28 +248,44 @@ class _PersonalOsAppState extends ConsumerState<PersonalOsApp>
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
         builder: (context, child) {
           final mq = MediaQuery.of(context);
-          final scaledByBinding =
-              uiScale != 1.0 &&
-              WidgetsBinding.instance is ScaledWidgetsFlutterBinding;
-          final scaledMq = scaledByBinding
-              ? mq.copyWith(
-                  size: mq.size / uiScale,
-                  devicePixelRatio: mq.devicePixelRatio * uiScale,
-                  padding: mq.padding / uiScale,
-                  viewInsets: mq.viewInsets / uiScale,
-                  viewPadding: mq.viewPadding / uiScale,
-                  systemGestureInsets: mq.systemGestureInsets / uiScale,
-                )
-              : mq;
-          return MediaQuery(
-            data: scaledMq.copyWith(
+          final scaledSize = uiScale == 1.0 ? mq.size : mq.size / uiScale;
+          Widget content = MediaQuery(
+            data: mq.copyWith(
               alwaysUse24HourFormat: true,
+              size: scaledSize,
+              padding: uiScale == 1.0 ? mq.padding : mq.padding / uiScale,
+              viewInsets:
+                  uiScale == 1.0 ? mq.viewInsets : mq.viewInsets / uiScale,
+              viewPadding:
+                  uiScale == 1.0 ? mq.viewPadding : mq.viewPadding / uiScale,
+              systemGestureInsets: uiScale == 1.0
+                  ? mq.systemGestureInsets
+                  : mq.systemGestureInsets / uiScale,
               textScaler: TextScaler.linear(
-                scaledMq.textScaler.scale(1.0) * fontSizeScale,
+                mq.textScaler.scale(1.0) * fontSizeScale,
               ),
             ),
             child: child ?? const SizedBox.shrink(),
           );
+          if (uiScale != 1.0) {
+            content = SizedBox(
+              width: mq.size.width,
+              height: mq.size.height,
+              child: OverflowBox(
+                alignment: Alignment.topLeft,
+                minWidth: scaledSize.width,
+                maxWidth: scaledSize.width,
+                minHeight: scaledSize.height,
+                maxHeight: scaledSize.height,
+                child: Transform.scale(
+                  scale: uiScale,
+                  alignment: Alignment.topLeft,
+                  child: content,
+                ),
+              ),
+            );
+          }
+          return content;
         },
         scrollBehavior: const _AppScrollBehavior(),
         theme: buildAppTheme(

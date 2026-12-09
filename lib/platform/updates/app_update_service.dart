@@ -60,7 +60,7 @@ class UpdateCheckResult {
 /// Checks GitHub Releases (`releases/latest`), downloads the matching platform
 /// installer/package, and triggers in-place update on Windows & Android.
 abstract final class AppUpdateService {
-  static const String currentVersion = '1.5.3';
+  static const String currentVersion = '1.5.4';
   static const String defaultGitHubRepo = String.fromEnvironment(
     'GITHUB_REPO',
     defaultValue: 'JustMelvv/organizer',

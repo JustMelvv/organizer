@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:personal_os/app/app.dart';
 import 'package:personal_os/app/shell/desktop_sidebar.dart';
 import 'package:personal_os/app/shell/mobile_bottom_nav.dart';
+import 'package:personal_os/app/state/ui_prefs_provider.dart';
 import 'package:personal_os/app/theme/app_colors.dart';
 import 'package:personal_os/app/theme/app_spacing.dart';
 import 'package:personal_os/core/date/local_date.dart';
@@ -485,6 +486,69 @@ void main() {
     await tester.enterText(find.byType(TextField).last, '> Новая с >');
     await _pumpFrames(tester);
     expect(find.text('Добавить: «Новая с >»'), findsOneWidget);
+
+    await _unmountAndClose(tester, db);
+  });
+
+  testWidgets('UI scale and font size scale preserve accurate button hit-testing',
+      (tester) async {
+    final db = AppDatabase(NativeDatabase.memory());
+
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          databaseProvider.overrideWithValue(db),
+          initialUiPrefsProvider.overrideWithValue(
+            const UiPrefsState(uiScale: 1.20, fontSizeScale: 1.15),
+          ),
+        ],
+        child: const PersonalOsApp(),
+      ),
+    );
+    await _pumpFrames(tester);
+
+    await tester.tap(
+      find.descendant(
+        of: find.byType(DesktopSidebar),
+        matching: find.text('Задачи'),
+      ),
+    );
+    await _pumpFrames(tester);
+    expect(find.text('Нет задач в разделе «Входящие»'), findsOneWidget);
+
+    await tester.tap(
+      find.descendant(
+        of: find.byType(DesktopSidebar),
+        matching: find.text('Настройки'),
+      ),
+    );
+    await _pumpFrames(tester);
+    expect(find.text('Масштаб интерфейса'), findsOneWidget);
+
+    // Dynamically switch UI scale to 85% via Settings chip and verify hit-testing still works.
+    await tester.tap(find.text('Оформление').first);
+    await _pumpFrames(tester);
+    await tester.scrollUntilVisible(
+      find.text('85%').last,
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.tap(find.text('85%').last);
+    await _pumpFrames(tester);
+
+    await tester.tap(
+      find.descendant(
+        of: find.byType(DesktopSidebar),
+        matching: find.text('Привычки'),
+      ),
+    );
+    await _pumpFrames(tester);
+    expect(find.text('Нет активных привычек'), findsOneWidget);
 
     await _unmountAndClose(tester, db);
   });
