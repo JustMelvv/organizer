@@ -5,13 +5,15 @@ import 'package:window_manager/legacy.dart';
 
 import '../../core/widgets/app_brand_mark.dart';
 import '../theme/app_colors.dart';
+import '../theme/app_spacing.dart';
 import '../theme/app_typography.dart';
 
 /// Custom obsidian window title bar for Windows desktop (hides native Win32 chrome).
 class WindowTitleBar extends StatefulWidget {
-  const WindowTitleBar({super.key});
+  final bool sidebarCollapsed;
+  const WindowTitleBar({super.key, this.sidebarCollapsed = false});
 
-  static const double height = 34.0;
+  static const double height = 36.0;
 
   @override
   State<WindowTitleBar> createState() => _WindowTitleBarState();
@@ -70,55 +72,68 @@ class _WindowTitleBarState extends State<WindowTitleBar> with WindowListener {
 
     return Container(
       height: WindowTitleBar.height,
-      decoration: BoxDecoration(
-        color: c.bgSurface1,
-        border: Border(
-          bottom: BorderSide(color: c.borderSubtle, width: 1),
-        ),
-      ),
-      child: Row(
-        children: <Widget>[
-          const SizedBox(width: 12),
-          const AppBrandMark(size: 16),
-          const SizedBox(width: 8),
-          Text(
-            'Organizer',
-            style: TextStyle(
-              fontFamily: AppTypography.fontFamily,
-              fontSize: 12,
-              fontWeight: FontWeight.w500,
-              color: c.textSecondary,
+      color: c.bgSurface1,
+      child: Stack(
+        children: [
+          AnimatedPositioned(
+            duration: AppSpacing.anim(context, AppSpacing.animStandard),
+            curve: AppSpacing.animCurve,
+            left: (widget.sidebarCollapsed
+                    ? AppSpacing.sidebarCollapsedWidth
+                    : AppSpacing.sidebarWidth) -
+                1,
+            right: 0,
+            bottom: 0,
+            child: ColoredBox(
+              color: c.borderSubtle,
+              child: const SizedBox(height: 1),
             ),
           ),
-          Expanded(
-            child: DragToMoveArea(
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onDoubleTap: _toggleMaximize,
-                child: const SizedBox.expand(),
+          Row(
+            children: <Widget>[
+              const SizedBox(width: 12),
+              const AppBrandMark(size: 16),
+              const SizedBox(width: 8),
+              Text(
+                'Organizer',
+                style: TextStyle(
+                  fontFamily: AppTypography.fontFamily,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                  color: c.textSecondary,
+                ),
               ),
-            ),
-          ),
-          _WindowCaptionBtn(
-            tooltip: 'Свернуть',
-            icon: Icons.remove_rounded,
-            iconSize: 15,
-            onTap: () => windowManager.minimize(),
-          ),
-          _WindowCaptionBtn(
-            tooltip: _isMaximized ? 'Восстановить' : 'Развернуть',
-            icon: _isMaximized
-                ? Icons.filter_none_rounded
-                : Icons.crop_square_rounded,
-            iconSize: 12.5,
-            onTap: _toggleMaximize,
-          ),
-          _WindowCaptionBtn(
-            tooltip: 'Закрыть',
-            icon: Icons.close_rounded,
-            iconSize: 15,
-            isClose: true,
-            onTap: () => windowManager.close(),
+              Expanded(
+                child: DragToMoveArea(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onDoubleTap: _toggleMaximize,
+                    child: const SizedBox.expand(),
+                  ),
+                ),
+              ),
+              _WindowCaptionBtn(
+                tooltip: 'Свернуть',
+                icon: Icons.remove_rounded,
+                iconSize: 15,
+                onTap: () => windowManager.minimize(),
+              ),
+              _WindowCaptionBtn(
+                tooltip: _isMaximized ? 'Восстановить' : 'Развернуть',
+                icon: _isMaximized
+                    ? Icons.filter_none_rounded
+                    : Icons.crop_square_rounded,
+                iconSize: 12.5,
+                onTap: _toggleMaximize,
+              ),
+              _WindowCaptionBtn(
+                tooltip: 'Закрыть',
+                icon: Icons.close_rounded,
+                iconSize: 15,
+                isClose: true,
+                onTap: () => windowManager.close(),
+              ),
+            ],
           ),
         ],
       ),

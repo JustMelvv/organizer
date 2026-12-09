@@ -5987,6 +5987,17 @@ class $HabitsTable extends Habits with TableInfo<$HabitsTable, Habit> {
     type: DriftSqlType.int,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _descriptionMeta = const VerificationMeta(
+    'description',
+  );
+  @override
+  late final GeneratedColumn<String> description = GeneratedColumn<String>(
+    'description',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _sortOrderMeta = const VerificationMeta(
     'sortOrder',
   );
@@ -6068,6 +6079,7 @@ class $HabitsTable extends Habits with TableInfo<$HabitsTable, Habit> {
     reminderDate,
     courseStartDate,
     courseDurationDays,
+    description,
     sortOrder,
     isArchived,
     createdAt,
@@ -6239,6 +6251,15 @@ class $HabitsTable extends Habits with TableInfo<$HabitsTable, Habit> {
         ),
       );
     }
+    if (data.containsKey('description')) {
+      context.handle(
+        _descriptionMeta,
+        description.isAcceptableOrUnknown(
+          data['description']!,
+          _descriptionMeta,
+        ),
+      );
+    }
     if (data.containsKey('sort_order')) {
       context.handle(
         _sortOrderMeta,
@@ -6364,6 +6385,10 @@ class $HabitsTable extends Habits with TableInfo<$HabitsTable, Habit> {
         DriftSqlType.int,
         data['${effectivePrefix}course_duration_days'],
       ),
+      description: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}description'],
+      ),
       sortOrder: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}sort_order'],
@@ -6414,6 +6439,7 @@ class Habit extends DataClass implements Insertable<Habit> {
   final String? reminderDate;
   final String? courseStartDate;
   final int? courseDurationDays;
+  final String? description;
   final String sortOrder;
   final bool isArchived;
   final int createdAt;
@@ -6440,6 +6466,7 @@ class Habit extends DataClass implements Insertable<Habit> {
     this.reminderDate,
     this.courseStartDate,
     this.courseDurationDays,
+    this.description,
     required this.sortOrder,
     required this.isArchived,
     required this.createdAt,
@@ -6492,6 +6519,9 @@ class Habit extends DataClass implements Insertable<Habit> {
     }
     if (!nullToAbsent || courseDurationDays != null) {
       map['course_duration_days'] = Variable<int>(courseDurationDays);
+    }
+    if (!nullToAbsent || description != null) {
+      map['description'] = Variable<String>(description);
     }
     map['sort_order'] = Variable<String>(sortOrder);
     map['is_archived'] = Variable<bool>(isArchived);
@@ -6547,6 +6577,9 @@ class Habit extends DataClass implements Insertable<Habit> {
       courseDurationDays: courseDurationDays == null && nullToAbsent
           ? const Value.absent()
           : Value(courseDurationDays),
+      description: description == null && nullToAbsent
+          ? const Value.absent()
+          : Value(description),
       sortOrder: Value(sortOrder),
       isArchived: Value(isArchived),
       createdAt: Value(createdAt),
@@ -6585,6 +6618,7 @@ class Habit extends DataClass implements Insertable<Habit> {
       reminderDate: serializer.fromJson<String?>(json['reminderDate']),
       courseStartDate: serializer.fromJson<String?>(json['courseStartDate']),
       courseDurationDays: serializer.fromJson<int?>(json['courseDurationDays']),
+      description: serializer.fromJson<String?>(json['description']),
       sortOrder: serializer.fromJson<String>(json['sortOrder']),
       isArchived: serializer.fromJson<bool>(json['isArchived']),
       createdAt: serializer.fromJson<int>(json['createdAt']),
@@ -6616,6 +6650,7 @@ class Habit extends DataClass implements Insertable<Habit> {
       'reminderDate': serializer.toJson<String?>(reminderDate),
       'courseStartDate': serializer.toJson<String?>(courseStartDate),
       'courseDurationDays': serializer.toJson<int?>(courseDurationDays),
+      'description': serializer.toJson<String?>(description),
       'sortOrder': serializer.toJson<String>(sortOrder),
       'isArchived': serializer.toJson<bool>(isArchived),
       'createdAt': serializer.toJson<int>(createdAt),
@@ -6645,6 +6680,7 @@ class Habit extends DataClass implements Insertable<Habit> {
     Value<String?> reminderDate = const Value.absent(),
     Value<String?> courseStartDate = const Value.absent(),
     Value<int?> courseDurationDays = const Value.absent(),
+    Value<String?> description = const Value.absent(),
     String? sortOrder,
     bool? isArchived,
     int? createdAt,
@@ -6679,6 +6715,7 @@ class Habit extends DataClass implements Insertable<Habit> {
     courseDurationDays: courseDurationDays.present
         ? courseDurationDays.value
         : this.courseDurationDays,
+    description: description.present ? description.value : this.description,
     sortOrder: sortOrder ?? this.sortOrder,
     isArchived: isArchived ?? this.isArchived,
     createdAt: createdAt ?? this.createdAt,
@@ -6731,6 +6768,9 @@ class Habit extends DataClass implements Insertable<Habit> {
       courseDurationDays: data.courseDurationDays.present
           ? data.courseDurationDays.value
           : this.courseDurationDays,
+      description: data.description.present
+          ? data.description.value
+          : this.description,
       sortOrder: data.sortOrder.present ? data.sortOrder.value : this.sortOrder,
       isArchived: data.isArchived.present
           ? data.isArchived.value
@@ -6764,6 +6804,7 @@ class Habit extends DataClass implements Insertable<Habit> {
           ..write('reminderDate: $reminderDate, ')
           ..write('courseStartDate: $courseStartDate, ')
           ..write('courseDurationDays: $courseDurationDays, ')
+          ..write('description: $description, ')
           ..write('sortOrder: $sortOrder, ')
           ..write('isArchived: $isArchived, ')
           ..write('createdAt: $createdAt, ')
@@ -6795,6 +6836,7 @@ class Habit extends DataClass implements Insertable<Habit> {
     reminderDate,
     courseStartDate,
     courseDurationDays,
+    description,
     sortOrder,
     isArchived,
     createdAt,
@@ -6825,6 +6867,7 @@ class Habit extends DataClass implements Insertable<Habit> {
           other.reminderDate == this.reminderDate &&
           other.courseStartDate == this.courseStartDate &&
           other.courseDurationDays == this.courseDurationDays &&
+          other.description == this.description &&
           other.sortOrder == this.sortOrder &&
           other.isArchived == this.isArchived &&
           other.createdAt == this.createdAt &&
@@ -6853,6 +6896,7 @@ class HabitsCompanion extends UpdateCompanion<Habit> {
   final Value<String?> reminderDate;
   final Value<String?> courseStartDate;
   final Value<int?> courseDurationDays;
+  final Value<String?> description;
   final Value<String> sortOrder;
   final Value<bool> isArchived;
   final Value<int> createdAt;
@@ -6880,6 +6924,7 @@ class HabitsCompanion extends UpdateCompanion<Habit> {
     this.reminderDate = const Value.absent(),
     this.courseStartDate = const Value.absent(),
     this.courseDurationDays = const Value.absent(),
+    this.description = const Value.absent(),
     this.sortOrder = const Value.absent(),
     this.isArchived = const Value.absent(),
     this.createdAt = const Value.absent(),
@@ -6908,6 +6953,7 @@ class HabitsCompanion extends UpdateCompanion<Habit> {
     this.reminderDate = const Value.absent(),
     this.courseStartDate = const Value.absent(),
     this.courseDurationDays = const Value.absent(),
+    this.description = const Value.absent(),
     required String sortOrder,
     this.isArchived = const Value.absent(),
     required int createdAt,
@@ -6941,6 +6987,7 @@ class HabitsCompanion extends UpdateCompanion<Habit> {
     Expression<String>? reminderDate,
     Expression<String>? courseStartDate,
     Expression<int>? courseDurationDays,
+    Expression<String>? description,
     Expression<String>? sortOrder,
     Expression<bool>? isArchived,
     Expression<int>? createdAt,
@@ -6971,6 +7018,7 @@ class HabitsCompanion extends UpdateCompanion<Habit> {
       if (courseStartDate != null) 'course_start_date': courseStartDate,
       if (courseDurationDays != null)
         'course_duration_days': courseDurationDays,
+      if (description != null) 'description': description,
       if (sortOrder != null) 'sort_order': sortOrder,
       if (isArchived != null) 'is_archived': isArchived,
       if (createdAt != null) 'created_at': createdAt,
@@ -7001,6 +7049,7 @@ class HabitsCompanion extends UpdateCompanion<Habit> {
     Value<String?>? reminderDate,
     Value<String?>? courseStartDate,
     Value<int?>? courseDurationDays,
+    Value<String?>? description,
     Value<String>? sortOrder,
     Value<bool>? isArchived,
     Value<int>? createdAt,
@@ -7029,6 +7078,7 @@ class HabitsCompanion extends UpdateCompanion<Habit> {
       reminderDate: reminderDate ?? this.reminderDate,
       courseStartDate: courseStartDate ?? this.courseStartDate,
       courseDurationDays: courseDurationDays ?? this.courseDurationDays,
+      description: description ?? this.description,
       sortOrder: sortOrder ?? this.sortOrder,
       isArchived: isArchived ?? this.isArchived,
       createdAt: createdAt ?? this.createdAt,
@@ -7101,6 +7151,9 @@ class HabitsCompanion extends UpdateCompanion<Habit> {
     if (courseDurationDays.present) {
       map['course_duration_days'] = Variable<int>(courseDurationDays.value);
     }
+    if (description.present) {
+      map['description'] = Variable<String>(description.value);
+    }
     if (sortOrder.present) {
       map['sort_order'] = Variable<String>(sortOrder.value);
     }
@@ -7145,6 +7198,7 @@ class HabitsCompanion extends UpdateCompanion<Habit> {
           ..write('reminderDate: $reminderDate, ')
           ..write('courseStartDate: $courseStartDate, ')
           ..write('courseDurationDays: $courseDurationDays, ')
+          ..write('description: $description, ')
           ..write('sortOrder: $sortOrder, ')
           ..write('isArchived: $isArchived, ')
           ..write('createdAt: $createdAt, ')
@@ -13994,6 +14048,7 @@ typedef $$HabitsTableCreateCompanionBuilder = HabitsCompanion Function({
   Value<String?> reminderDate,
   Value<String?> courseStartDate,
   Value<int?> courseDurationDays,
+  Value<String?> description,
   required String sortOrder,
   Value<bool> isArchived,
   required int createdAt,
@@ -14022,6 +14077,7 @@ typedef $$HabitsTableUpdateCompanionBuilder = HabitsCompanion Function({
   Value<String?> reminderDate,
   Value<String?> courseStartDate,
   Value<int?> courseDurationDays,
+  Value<String?> description,
   Value<String> sortOrder,
   Value<bool> isArchived,
   Value<int> createdAt,
@@ -14136,6 +14192,11 @@ class $$HabitsTableFilterComposer
 
   ColumnFilters<int> get courseDurationDays => $composableBuilder(
     column: $table.courseDurationDays,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get description => $composableBuilder(
+    column: $table.description,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -14274,6 +14335,11 @@ class $$HabitsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get description => $composableBuilder(
+    column: $table.description,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get sortOrder => $composableBuilder(
     column: $table.sortOrder,
     builder: (column) => ColumnOrderings(column),
@@ -14393,6 +14459,11 @@ class $$HabitsTableAnnotationComposer
     builder: (column) => column,
   );
 
+  GeneratedColumn<String> get description => $composableBuilder(
+    column: $table.description,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<String> get sortOrder =>
       $composableBuilder(column: $table.sortOrder, builder: (column) => column);
 
@@ -14459,6 +14530,7 @@ class $$HabitsTableTableManager
                 Value<String?> reminderDate = const Value.absent(),
                 Value<String?> courseStartDate = const Value.absent(),
                 Value<int?> courseDurationDays = const Value.absent(),
+                Value<String?> description = const Value.absent(),
                 Value<String> sortOrder = const Value.absent(),
                 Value<bool> isArchived = const Value.absent(),
                 Value<int> createdAt = const Value.absent(),
@@ -14486,6 +14558,7 @@ class $$HabitsTableTableManager
                 reminderDate: reminderDate,
                 courseStartDate: courseStartDate,
                 courseDurationDays: courseDurationDays,
+                description: description,
                 sortOrder: sortOrder,
                 isArchived: isArchived,
                 createdAt: createdAt,
@@ -14515,6 +14588,7 @@ class $$HabitsTableTableManager
                 Value<String?> reminderDate = const Value.absent(),
                 Value<String?> courseStartDate = const Value.absent(),
                 Value<int?> courseDurationDays = const Value.absent(),
+                Value<String?> description = const Value.absent(),
                 required String sortOrder,
                 Value<bool> isArchived = const Value.absent(),
                 required int createdAt,
@@ -14542,6 +14616,7 @@ class $$HabitsTableTableManager
                 reminderDate: reminderDate,
                 courseStartDate: courseStartDate,
                 courseDurationDays: courseDurationDays,
+                description: description,
                 sortOrder: sortOrder,
                 isArchived: isArchived,
                 createdAt: createdAt,

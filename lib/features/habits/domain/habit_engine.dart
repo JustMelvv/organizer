@@ -59,12 +59,20 @@ abstract final class HabitEngine {
     );
   }
 
+  static int riskPriority(HabitRiskState state) => switch (state) {
+        HabitRiskState.atRisk => 0,
+        HabitRiskState.weekFailed => 1,
+        HabitRiskState.onTrack => 2,
+        HabitRiskState.completedToday => 3,
+      };
+
   static HabitEvaluation evaluate({
     required Habit habit,
     required Map<LocalDate, HabitLog> logsByDate,
     required LocalDate today,
     int? currentMinutesOfDay,
     int defaultAtRiskHour = 19,
+    bool isPastWeek = false,
   }) {
     final type = HabitType.fromValue(habit.habitType);
     final schedule = HabitScheduleType.fromValue(habit.scheduleType);
@@ -113,6 +121,8 @@ abstract final class HabitEngine {
 
       if (relapsesThisWeek > allowed) {
         riskState = HabitRiskState.weekFailed;
+      } else if (isPastWeek) {
+        riskState = HabitRiskState.onTrack;
       } else if (todayCompleted) {
         riskState = HabitRiskState.completedToday;
       } else if (relapsesThisWeek == allowed) {
@@ -143,7 +153,11 @@ abstract final class HabitEngine {
       final daysLeft =
           remainingDaysAfterToday + (todayCompleted ? 0 : 1);
 
-      if (remainingNeeded > daysLeft) {
+      if (isPastWeek) {
+        riskState = doneThisWeek < target
+            ? HabitRiskState.weekFailed
+            : HabitRiskState.onTrack;
+      } else if (remainingNeeded > daysLeft) {
         riskState = HabitRiskState.weekFailed;
       } else if (todayCompleted) {
         riskState = HabitRiskState.completedToday;
@@ -170,7 +184,9 @@ abstract final class HabitEngine {
       isAntiWeeklyLimit = false;
       unitLabel = 'дн';
 
-      if (todayCompleted) {
+      if (isPastWeek) {
+        riskState = HabitRiskState.onTrack;
+      } else if (todayCompleted) {
         riskState = HabitRiskState.completedToday;
       } else if (isDue) {
         final thresholdMin = _resolveRiskMinutes(

@@ -385,9 +385,13 @@ void main() {
       );
       await tester.pump();
 
-      expect(find.text('Без сладкого'), findsOneWidget);
+      expect(find.text('Без сладкого'), findsNothing);
       expect(find.text('Лимит исчерпан'), findsNothing);
-      expect(find.byIcon(Icons.warning_amber_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.warning_amber_rounded), findsNothing);
+      await tester.tap(find.text('Выполнено сегодня'));
+      await tester.pump();
+      expect(find.text('Без сладкого'), findsOneWidget);
+      expect(find.text('Срыв'), findsOneWidget);
       expect(find.text('Сон и энергия'), findsNothing);
       expect(find.text('Заметка на сегодня'), findsOneWidget);
     } finally {
@@ -458,7 +462,7 @@ void main() {
       await tester.pump();
 
       expect(find.text('Задач: 1'), findsOneWidget);
-      expect(find.text('Вид'), findsOneWidget);
+      expect(find.text('Вид'), findsNothing);
       expect(find.text('Фильтры'), findsNothing);
       expect(find.text('Проект'), findsNothing);
       expect(find.text('Входящая задача'), findsOneWidget);

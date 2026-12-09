@@ -41,7 +41,8 @@ Future<void> _unmountAndClose(WidgetTester tester, AppDatabase db) async {
 void main() {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
 
-  test('Untimed multi-dose medications support 3 intakes/day without clock times',
+  test(
+      'Untimed multi-dose medications support 3 intakes/day without clock times',
       () async {
     final db = AppDatabase(NativeDatabase.memory());
     final tempDir = await Directory.systemTemp.createTemp('untimed_med_test_');
@@ -158,7 +159,7 @@ void main() {
     );
     await tester.pump();
 
-    expect(find.text('Под угрозой'), findsNothing);
+    expect(find.text('Под угрозой'), findsOneWidget);
     final iconFinder = find.byIcon(Icons.warning_amber_rounded);
     expect(iconFinder, findsOneWidget);
 
@@ -327,7 +328,8 @@ void main() {
 
     final activeTimed = Task(
       id: 't-timed',
-      title: 'Длинное название задачи на календарной линии которое должно переноситься полностью без обрезки',
+      title:
+          'Длинное название задачи на календарной линии которое должно переноситься полностью без обрезки',
       descriptionMd: null,
       areaId: null,
       projectId: null,
@@ -443,7 +445,8 @@ void main() {
     await _unmountAndClose(tester, db);
   });
 
-  testWidgets('TasksScreen has no Таймлайн tab and keeps По секциям in Filters menu',
+  testWidgets(
+      'TasksScreen has no Таймлайн tab and keeps По секциям in Filters menu',
       (tester) async {
     late AppDatabase db;
     late Directory tempDir;
@@ -699,7 +702,8 @@ void main() {
     expect(report.perHabit[2].sleepCorrelation, isNull);
   });
 
-  test('LocalBackupService rotates 2 daily slots and importBackupFile restores data',
+  test(
+      'LocalBackupService rotates 2 daily slots and importBackupFile restores data',
       () async {
     final db = AppDatabase(NativeDatabase.memory());
     final backupDir = await Directory.systemTemp.createTemp('local_bak_');
@@ -753,7 +757,8 @@ void main() {
     }
   });
 
-  testWidgets('Archive Trash tab restores items and TrashService purges after 7 days',
+  testWidgets(
+      'Archive Trash tab restores items and TrashService purges after 7 days',
       (tester) async {
     late AppDatabase db;
     late Directory tempDir;
@@ -920,10 +925,12 @@ void main() {
       // Double-click on task row opens full-window Obsidian mode immediately
       container.read(fullWindowTaskIdProvider.notifier).select(null);
       await tester.pump();
-      final listTitle = find.descendant(
-        of: find.byType(TasksScreen),
-        matching: find.text('Глубокая заметка'),
-      ).first;
+      final listTitle = find
+          .descendant(
+            of: find.byType(TasksScreen),
+            matching: find.text('Глубокая заметка'),
+          )
+          .first;
       await tester.tap(listTitle);
       await tester.pump(const Duration(milliseconds: 50));
       await tester.tap(listTitle);
@@ -943,7 +950,8 @@ void main() {
       // Obsidian order: Title above Свойства above Markdown editor
       final titleRect = tester.getRect(find.text('Глубокая заметка'));
       final propsRect = tester.getRect(find.text('Свойства'));
-      final descRect = tester.getRect(find.text('# Раздел\nСодержимое в Markdown'));
+      final descRect =
+          tester.getRect(find.text('# Раздел\nСодержимое в Markdown'));
       expect(titleRect.bottom, lessThanOrEqualTo(propsRect.top));
       expect(propsRect.bottom, lessThanOrEqualTo(descRect.top));
 
@@ -953,7 +961,8 @@ void main() {
       await tester.pumpAndSettle();
       final deadlineRect = tester.getRect(find.text('Дедлайн'));
       final planRect = tester.getRect(find.text('План'));
-      expect((deadlineRect.center.dy - planRect.center.dy).abs(), lessThan(8.0));
+      expect(
+          (deadlineRect.center.dy - planRect.center.dy).abs(), lessThan(8.0));
       expect(planRect.left, greaterThan(deadlineRect.right));
     } finally {
       await _unmountAndClose(tester, db);

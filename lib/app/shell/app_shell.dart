@@ -44,10 +44,7 @@ final appShellActionsProvider = Provider<AppShellActions>((ref) {
 class AppShell extends ConsumerStatefulWidget {
   final StatefulNavigationShell navigationShell;
 
-  const AppShell({
-    super.key,
-    required this.navigationShell,
-  });
+  const AppShell({super.key, required this.navigationShell});
 
   @override
   ConsumerState<AppShell> createState() => _AppShellState();
@@ -59,9 +56,12 @@ class _AppShellState extends ConsumerState<AppShell> {
   int _lastMainBranch = 0;
   bool _gChordPending = false;
   Timer? _gChordTimer;
-  final FocusNode _shortcutFocusNode = FocusNode(debugLabel: 'AppShellShortcuts');
-  final GlobalKey<ScaffoldState> _mobileScaffoldKey =
-      GlobalKey<ScaffoldState>(debugLabel: 'MobileAppScaffold');
+  final FocusNode _shortcutFocusNode = FocusNode(
+    debugLabel: 'AppShellShortcuts',
+  );
+  final GlobalKey<ScaffoldState> _mobileScaffoldKey = GlobalKey<ScaffoldState>(
+    debugLabel: 'MobileAppScaffold',
+  );
   double? _mobileSwipeDelta;
   late final AppShellActions _actions;
 
@@ -110,10 +110,7 @@ class _AppShellState extends ConsumerState<AppShell> {
       }
     }
     ref.read(uiPrefsProvider.notifier).setLastBranchIndex(index);
-    widget.navigationShell.goBranch(
-      index,
-      initialLocation: isReselect,
-    );
+    widget.navigationShell.goBranch(index, initialLocation: isReselect);
   }
 
   void _openCommandPalette() {
@@ -246,9 +243,17 @@ class _AppShellState extends ConsumerState<AppShell> {
     final c = context.colors;
     final width = MediaQuery.sizeOf(context).width;
     final isDesktop = width >= AppSpacing.desktopBreakpoint;
+    final useDesktopShell = isDesktop || WindowsDesktopService.isSupportedRuntime;
     final currentIndex = widget.navigationShell.currentIndex;
     final updateState = ref.watch(updateControllerProvider);
     final fullWindowTaskId = ref.watch(fullWindowTaskIdProvider);
+    final isCompactDesktop = width <
+        AppSpacing.sidebarWidth +
+            AppSpacing.detailPanelWidth +
+            AppSpacing.minContentWidthWithInspector;
+    final effectiveSidebarCollapsed = _sidebarCollapsed ||
+        width < AppSpacing.desktopBreakpoint ||
+        (fullWindowTaskId != null && isCompactDesktop);
 
     if (currentIndex != DesktopSidebar.settingsBranchIndex &&
         currentIndex != DesktopSidebar.archiveBranchIndex) {
@@ -260,14 +265,15 @@ class _AppShellState extends ConsumerState<AppShell> {
         if (updateState.bannerVisible && updateState.release != null)
           _UpdateBanner(
             state: updateState,
-            isDesktop: isDesktop,
-            onUpdate: () =>
-                ref.read(updateControllerProvider.notifier).downloadAndInstall(),
+            isDesktop: useDesktopShell,
+            onUpdate: () => ref
+                .read(updateControllerProvider.notifier)
+                .downloadAndInstall(),
             onDismiss: () =>
                 ref.read(updateControllerProvider.notifier).dismissBanner(),
           ),
         Expanded(
-          child: isDesktop && fullWindowTaskId != null
+          child: useDesktopShell && fullWindowTaskId != null
               ? TaskDetailPanel(
                   taskId: fullWindowTaskId,
                   fullPage: true,
@@ -280,43 +286,43 @@ class _AppShellState extends ConsumerState<AppShell> {
     );
 
     final Widget shellBody;
-    if (isDesktop) {
+    if (useDesktopShell) {
       shellBody = Scaffold(
         backgroundColor: c.bgCanvas,
-        body: Column(
-          children: <Widget>[
-            if (WindowsDesktopService.isSupportedRuntime)
-              const WindowTitleBar(),
-            Expanded(
-              child: Row(
-                children: <Widget>[
-                  DesktopSidebar(
-                    currentBranchIndex: currentIndex,
-                    collapsed: _sidebarCollapsed,
-                    onSelectBranch: _selectBranch,
-                    onToggleCollapse: () {
-                      setState(() => _sidebarCollapsed = !_sidebarCollapsed);
-                      ref
-                          .read(uiPrefsProvider.notifier)
-                          .setSidebarCollapsed(_sidebarCollapsed);
-                    },
-                    onOpenSettings: () =>
-                        _selectBranch(DesktopSidebar.settingsBranchIndex),
-                    onOpenArchive: () =>
-                        _selectBranch(DesktopSidebar.archiveBranchIndex),
-                    onOpenCommandPalette: _openCommandPalette,
-                    onOpenQuickCapture: _openQuickCapture,
-                  ),
-                  Expanded(
-                    child: ColoredBox(
-                      color: c.bgCanvas,
-                      child: contentArea,
+        body: ColoredBox(
+          color: c.bgSurface1,
+          child: Column(
+            children: <Widget>[
+              if (WindowsDesktopService.isSupportedRuntime)
+                WindowTitleBar(sidebarCollapsed: effectiveSidebarCollapsed),
+              Expanded(
+                child: Row(
+                  children: <Widget>[
+                    DesktopSidebar(
+                      currentBranchIndex: currentIndex,
+                      collapsed: effectiveSidebarCollapsed,
+                      onSelectBranch: _selectBranch,
+                      onToggleCollapse: () {
+                        setState(() => _sidebarCollapsed = !_sidebarCollapsed);
+                        ref
+                            .read(uiPrefsProvider.notifier)
+                            .setSidebarCollapsed(_sidebarCollapsed);
+                      },
+                      onOpenSettings: () =>
+                          _selectBranch(DesktopSidebar.settingsBranchIndex),
+                      onOpenArchive: () =>
+                          _selectBranch(DesktopSidebar.archiveBranchIndex),
+                      onOpenCommandPalette: _openCommandPalette,
+                      onOpenQuickCapture: _openQuickCapture,
                     ),
-                  ),
-                ],
+                    Expanded(
+                      child: ColoredBox(color: c.bgCanvas, child: contentArea),
+                    ),
+                  ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       );
     } else {
@@ -368,9 +374,8 @@ class _AppShellState extends ConsumerState<AppShell> {
           ),
           body: GestureDetector(
             behavior: HitTestBehavior.translucent,
-            onHorizontalDragStart: isHorizontalTaskBoard
-                ? null
-                : (_) => _mobileSwipeDelta = 0.0,
+            onHorizontalDragStart:
+                isHorizontalTaskBoard ? null : (_) => _mobileSwipeDelta = 0.0,
             onHorizontalDragUpdate: isHorizontalTaskBoard
                 ? null
                 : (details) {
@@ -509,10 +514,9 @@ class _UpdateBanner extends StatelessWidget {
                     : 'Доступно обновление v${rel.version}',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: AppTypography.meta(c).copyWith(
-                  color: c.textPrimary,
-                  fontWeight: FontWeight.w500,
-                ),
+                style: AppTypography.meta(
+                  c,
+                ).copyWith(color: c.textPrimary, fontWeight: FontWeight.w500),
               ),
             ),
             if (!isDownloading) ...<Widget>[
@@ -525,11 +529,7 @@ class _UpdateBanner extends StatelessWidget {
               const SizedBox(width: 4),
               IconButton(
                 onPressed: onDismiss,
-                icon: Icon(
-                  Icons.close_rounded,
-                  size: 16,
-                  color: c.textMuted,
-                ),
+                icon: Icon(Icons.close_rounded, size: 16, color: c.textMuted),
                 padding: EdgeInsets.zero,
                 constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
               ),

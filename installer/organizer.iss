@@ -1,6 +1,6 @@
 ; Inno Setup 6 script for Organizer (personal_os) Windows x64 installer
 #ifndef MyAppVersion
-  #define MyAppVersion "1.4.0"
+  #define MyAppVersion "1.5.0"
 #endif
 
 [Setup]
@@ -34,8 +34,11 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Source: "..\build\windows\x64\runner\Release\*"; DestDir: "{app}"; Excludes: "*.zip"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\Organizer"; Filename: "{app}\personal_os.exe"; AppUserModelID: "dev.personal.Organizer"
-Name: "{autodesktop}\Organizer"; Filename: "{app}\personal_os.exe"; AppUserModelID: "dev.personal.Organizer"; Tasks: desktopicon
+Name: "{group}\Organizer"; Filename: "{app}\personal_os.exe"; AppUserModelID: "dev.personal.Organizer"; AppUserModelToastActivatorCLSID: "d49b0314-ee7a-4626-bf79-97cdb8a991bb"
+Name: "{autodesktop}\Organizer"; Filename: "{app}\personal_os.exe"; AppUserModelID: "dev.personal.Organizer"; AppUserModelToastActivatorCLSID: "d49b0314-ee7a-4626-bf79-97cdb8a991bb"; Tasks: desktopicon
+
+[Registry]
+Root: HKCU; Subkey: "Software\Classes\CLSID\{{d49b0314-ee7a-4626-bf79-97cdb8a991bb}\LocalServer32"; ValueType: string; ValueData: """{app}\personal_os.exe"" -ToastActivated"; Flags: uninsdeletekey
 
 [Run]
 Filename: "{app}\personal_os.exe"; Description: "{cm:LaunchProgram,Organizer}"; Flags: nowait postinstall skipifsilent

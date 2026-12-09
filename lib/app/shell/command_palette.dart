@@ -19,6 +19,7 @@ import '../../features/health/presentation/health_providers.dart';
 import '../../features/tasks/domain/task_models.dart';
 import '../../features/tasks/presentation/tasks_providers.dart';
 import '../../features/tasks/presentation/widgets/task_detail_panel.dart';
+import '../../platform/windows/windows_desktop_service.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_spacing.dart';
 import '../theme/app_typography.dart';
@@ -321,6 +322,9 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog> {
                 );
             if (canSide) {
               ref.read(selectedTaskIdProvider.notifier).select(t.id);
+            } else if (width >= AppSpacing.desktopBreakpoint ||
+                WindowsDesktopService.isSupportedRuntime) {
+              ref.read(fullWindowTaskIdProvider.notifier).select(t.id);
             } else {
               final host = widget.hostContext;
               WidgetsBinding.instance.addPostFrameCallback((_) {

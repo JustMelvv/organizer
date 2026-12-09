@@ -1,6 +1,8 @@
 #include "flutter_window.h"
 
 #include <optional>
+#include <flutter/standard_method_codec.h>
+#include <winrt/Windows.UI.Notifications.h>
 
 #include "flutter/generated_plugin_registrant.h"
 
@@ -25,6 +27,40 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
+  notification_channel_ =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          flutter_controller_->engine()->messenger(),
+          "organizer/windows_notifications",
+          &flutter::StandardMethodCodec::GetInstance());
+  notification_channel_->SetMethodCallHandler(
+      [](const flutter::MethodCall<flutter::EncodableValue>& call,
+         std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result) {
+        if (call.method_name() != "status") {
+          result->NotImplemented();
+          return;
+        }
+        try {
+          using namespace winrt::Windows::UI::Notifications;
+          const auto notifier = ToastNotificationManager::CreateToastNotifier(
+              L"dev.personal.Organizer");
+          std::string status;
+          switch (notifier.Setting()) {
+            case NotificationSetting::Enabled: status = "enabled"; break;
+            case NotificationSetting::DisabledForApplication:
+              status = "disabledForApplication"; break;
+            case NotificationSetting::DisabledForUser:
+              status = "disabledForUser"; break;
+            case NotificationSetting::DisabledByGroupPolicy:
+              status = "disabledByGroupPolicy"; break;
+            case NotificationSetting::DisabledByManifest:
+              status = "disabledByManifest"; break;
+            default: status = "unavailable";
+          }
+          result->Success(flutter::EncodableValue(status));
+        } catch (const winrt::hresult_error& error) {
+          result->Error("windows_notifications", winrt::to_string(error.message()));
+        }
+      });
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
@@ -40,6 +76,7 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  notification_channel_.reset();
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }

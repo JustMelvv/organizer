@@ -38,7 +38,7 @@ class AppDatabase extends _$AppDatabase {
       : super(executor ?? _openDefaultConnection());
 
   @override
-  int get schemaVersion => 8;
+  int get schemaVersion => 9;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -146,6 +146,9 @@ class AppDatabase extends _$AppDatabase {
               habits,
               habits.courseDurationDays,
             );
+          }
+          if (from < 9) {
+            await addColumnIfMissing('habits', habits, habits.description);
           }
         },
         beforeOpen: (details) async {

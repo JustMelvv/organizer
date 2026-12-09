@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:drift/drift.dart';
 import 'package:flutter/widgets.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
@@ -70,11 +71,16 @@ class NotificationService {
 
   final FlutterLocalNotificationsPlugin _plugin =
       FlutterLocalNotificationsPlugin();
-  final List<ScheduledReminder> _pendingWindowsReminders = <ScheduledReminder>[];
+  final List<ScheduledReminder> _pendingWindowsReminders =
+      <ScheduledReminder>[];
   final Set<String> _windowsNativelyScheduledKeys = <String>{};
   final Set<String> _firedWindowsKeys = <String>{};
   Timer? _windowsWallClockTimer;
   Timer? _windowsRefreshTimer;
+  bool _checkingWindowsDue = false;
+  String? lastError;
+  static const _windowsChannel =
+      MethodChannel('organizer/windows_notifications');
   Future<void>? _initFuture;
   bool _initialized = false;
   bool _tzInitialized = false;
@@ -114,15 +120,19 @@ class NotificationService {
         const initSettings = InitializationSettings(
           android: AndroidInitializationSettings('ic_stat_organizer'),
         );
-        await _plugin.initialize(
+        final ready = await _plugin.initialize(
           settings: initSettings,
           onDidReceiveNotificationResponse: _onForegroundResponse,
           onDidReceiveBackgroundNotificationResponse: notificationTapBackground,
         );
+        if (ready != true) {
+          throw StateError('Не удалось включить уведомления Android');
+        }
       } else if (PlatformInfo.isWindows) {
         final exeDir = p.dirname(Platform.resolvedExecutable);
         final candidateIcon = p.join(exeDir, 'data', 'organizer_app.ico');
-        final iconPath = File(candidateIcon).existsSync() ? candidateIcon : null;
+        final iconPath =
+            File(candidateIcon).existsSync() ? candidateIcon : null;
         final initSettings = InitializationSettings(
           windows: WindowsInitializationSettings(
             appName: 'Organizer',
@@ -131,13 +141,19 @@ class NotificationService {
             iconPath: iconPath,
           ),
         );
-        await _plugin.initialize(
+        final ready = await _plugin.initialize(
           settings: initSettings,
           onDidReceiveNotificationResponse: _onForegroundResponse,
         );
+        if (ready != true) {
+          throw StateError('Не удалось зарегистрировать уведомления Windows');
+        }
       }
       _initialized = true;
-    } catch (_) {
+      lastError = null;
+    } catch (error) {
+      lastError = 'Не удалось включить уведомления: $error';
+      debugPrint(lastError);
       _initFuture = null;
     }
   }
@@ -150,7 +166,8 @@ class NotificationService {
       final androidImpl = _plugin.resolvePlatformSpecificImplementation<
           AndroidFlutterLocalNotificationsPlugin>();
       await androidImpl?.requestNotificationsPermission();
-      final canExact = await androidImpl?.canScheduleExactNotifications() ?? false;
+      final canExact =
+          await androidImpl?.canScheduleExactNotifications() ?? false;
       if (!canExact) {
         await androidImpl?.requestExactAlarmsPermission();
       }
@@ -246,9 +263,8 @@ class NotificationService {
       await initialize();
       if (!_initialized) return;
 
-      final tasks = await (db.select(db.tasks)
-            ..where((t) => t.deletedAt.isNull()))
-          .get();
+      final tasks =
+          await (db.select(db.tasks)..where((t) => t.deletedAt.isNull())).get();
       final habits = await (db.select(db.habits)
             ..where((h) => h.deletedAt.isNull() & h.isArchived.equals(false)))
           .get();
@@ -276,6 +292,9 @@ class NotificationService {
         habits: habits,
         logsByHabit: logsByHabit,
         now: DateTime.now(),
+        catchUpWindow: PlatformInfo.isWindows
+            ? const Duration(minutes: 15)
+            : Duration.zero,
         horizonDays: PlatformInfo.isAndroid ? 30 : 7,
         defaultTaskReminderOffsets: defaultTaskReminders,
         dailyHabitsReminderEnabled:
@@ -288,7 +307,9 @@ class NotificationService {
       } else if (PlatformInfo.isWindows) {
         await _rescheduleWindows(reminders);
       }
-    } catch (_) {
+    } catch (error) {
+      lastError = 'Не удалось обновить напоминания: $error';
+      debugPrint(lastError);
       // Never crash app startup or background sync on notification failures.
     }
   }
@@ -307,8 +328,8 @@ class NotificationService {
       for (final r in reminders.take(48)) {
         final isTask = r.kind == ReminderTargetKind.task;
         final isEvent = r.kind == ReminderTargetKind.event;
-        final allowMarkDone =
-            r.kind == ReminderTargetKind.task || r.kind == ReminderTargetKind.habit;
+        final allowMarkDone = r.kind == ReminderTargetKind.task ||
+            r.kind == ReminderTargetKind.habit;
 
         final channelId = switch (r.kind) {
           ReminderTargetKind.task => 'tasks_reminders_v2',
@@ -401,7 +422,7 @@ class NotificationService {
   }
 
   String _windowsReminderKey(ScheduledReminder r) =>
-      '${r.kind.name}:${r.entityId}:${r.date.toIsoString()}:${r.hour}:${r.minute}';
+      '${r.notificationId}:${r.localDateTime.millisecondsSinceEpoch}';
 
   WindowsNotificationDetails _windowsDetailsFor(ScheduledReminder r) {
     final allowMarkDone =
@@ -419,22 +440,45 @@ class NotificationService {
   }
 
   Future<void> _rescheduleWindows(List<ScheduledReminder> reminders) async {
+    // Preserve due native reminders across syncs; cancelling all at the firing
+    // boundary used to silently discard them before Windows displayed them.
+    final previousNativeKeys = Set<String>.of(_windowsNativelyScheduledKeys);
     _clearWindowsScheduled();
-    try {
-      await _plugin.cancelAll();
-    } catch (_) {}
-
     final now = DateTime.now();
     final cutoff = now.add(const Duration(hours: 48));
+    final eligible = reminders
+        .where((r) =>
+            !r.localDateTime.isAfter(cutoff) &&
+            !r.localDateTime
+                .isBefore(now.subtract(const Duration(minutes: 15))))
+        .toList();
+    final desiredIds = eligible.map((r) => r.notificationId).toSet();
+    final pending = await _plugin.pendingNotificationRequests();
+    final nativeIds = pending.map((r) => r.id).toSet();
+    for (final staleId in nativeIds.difference(desiredIds)) {
+      await _plugin.cancel(id: staleId);
+    }
 
-    for (final r in reminders) {
+    for (final r in eligible) {
       final fireAt = r.localDateTime;
-      if (fireAt.isAfter(cutoff)) continue;
-      // Skip items more than 15 minutes in the past, keep short catch-up window.
-      if (fireAt.isBefore(now.subtract(const Duration(minutes: 15)))) continue;
-
       final key = _windowsReminderKey(r);
       _pendingWindowsReminders.add(r);
+      if (_firedWindowsKeys.contains(key)) continue;
+      if (!fireAt.isAfter(now) &&
+          previousNativeKeys.contains(key) &&
+          !nativeIds.contains(r.notificationId)) {
+        // A previously accepted native notification has left the OS queue.
+        _firedWindowsKeys.add(key);
+        continue;
+      }
+      if (nativeIds.contains(r.notificationId)) {
+        if (previousNativeKeys.contains(key) || !fireAt.isAfter(now)) {
+          _windowsNativelyScheduledKeys.add(key);
+          continue;
+        }
+        // The same task can move to another time without changing its ID.
+        await _plugin.cancel(id: r.notificationId);
+      }
 
       if (fireAt.isAfter(now.add(const Duration(seconds: 2))) &&
           !_firedWindowsKeys.contains(key)) {
@@ -450,18 +494,27 @@ class NotificationService {
             body: r.body,
             payload: r.payload,
           );
-          _windowsNativelyScheduledKeys.add(key);
         } catch (_) {
           // Will be handled by the wall-clock fallback ticker below.
         }
       }
     }
 
+    // The Windows FFI plugin does not propagate a false schedule result. Verify
+    // the actual OS queue before treating any notification as natively queued.
+    final acceptedIds =
+        (await _plugin.pendingNotificationRequests()).map((r) => r.id).toSet();
+    for (final r in _pendingWindowsReminders) {
+      if (acceptedIds.contains(r.notificationId)) {
+        _windowsNativelyScheduledKeys.add(_windowsReminderKey(r));
+      }
+    }
+
     if (_pendingWindowsReminders.isNotEmpty) {
-      _checkWindowsWallClockDue();
+      unawaited(_checkWindowsWallClockDue());
       _windowsWallClockTimer = Timer.periodic(
-        const Duration(seconds: 20),
-        (_) => _checkWindowsWallClockDue(),
+        const Duration(seconds: 5),
+        (_) => unawaited(_checkWindowsWallClockDue()),
       );
     }
 
@@ -473,32 +526,54 @@ class NotificationService {
     }
   }
 
-  void _checkWindowsWallClockDue() {
-    if (!PlatformInfo.isWindows || !_initialized) return;
-    final now = DateTime.now();
-    for (final r in _pendingWindowsReminders) {
-      final key = _windowsReminderKey(r);
-      if (_windowsNativelyScheduledKeys.contains(key)) continue;
-      if (_firedWindowsKeys.contains(key)) continue;
+  Future<void> _checkWindowsWallClockDue() async {
+    if (!PlatformInfo.isWindows || !_initialized || _checkingWindowsDue) return;
+    _checkingWindowsDue = true;
+    try {
+      final now = DateTime.now();
+      Set<int>? nativeIds;
+      for (final r in List<ScheduledReminder>.of(_pendingWindowsReminders)) {
+        final key = _windowsReminderKey(r);
+        if (_firedWindowsKeys.contains(key)) continue;
 
-      final fireAt = r.localDateTime;
-      final diff = now.difference(fireAt);
-      if (diff >= Duration.zero && diff <= const Duration(minutes: 15)) {
-        _firedWindowsKeys.add(key);
-        unawaited(
-          _plugin
-              .show(
-                id: r.notificationId,
-                title: r.title,
-                body: r.body,
-                notificationDetails: NotificationDetails(
-                  windows: _windowsDetailsFor(r),
-                ),
-                payload: r.payload,
-              )
-              .catchError((_) {}),
-        );
+        final fireAt = r.localDateTime;
+        final diff = now.difference(fireAt);
+        if (diff >= Duration.zero && diff <= const Duration(minutes: 15)) {
+          if (_windowsNativelyScheduledKeys.contains(key)) {
+            nativeIds ??= (await _plugin.pendingNotificationRequests())
+                .map((r) => r.id)
+                .toSet();
+            if (!nativeIds.contains(r.notificationId)) {
+              _firedWindowsKeys.add(key);
+              continue;
+            }
+            if (diff < const Duration(seconds: 20)) continue;
+            // A native toast stuck in the queue is retried by the running app.
+            await _plugin.cancel(id: r.notificationId);
+            _windowsNativelyScheduledKeys.remove(key);
+          }
+          try {
+            await _plugin.show(
+              id: r.notificationId,
+              title: r.title,
+              body: r.body,
+              notificationDetails: NotificationDetails(
+                windows: _windowsDetailsFor(r),
+              ),
+              payload: r.payload,
+            );
+            _firedWindowsKeys.add(key);
+          } catch (error) {
+            lastError = 'Не удалось показать напоминание: $error';
+            debugPrint(lastError);
+          }
+        }
       }
+    } catch (error) {
+      lastError = 'Не удалось проверить напоминания: $error';
+      debugPrint(lastError);
+    } finally {
+      _checkingWindowsDue = false;
     }
   }
 
@@ -508,6 +583,21 @@ class NotificationService {
     try {
       await initialize();
       if (!_initialized) return false;
+      if (PlatformInfo.isWindows) {
+        final status = await _windowsChannel.invokeMethod<String>('status');
+        if (status != 'enabled') {
+          lastError = switch (status) {
+            'disabledForApplication' =>
+              'Разрешите уведомления Organizer в параметрах Windows',
+            'disabledForUser' => 'Включите уведомления в параметрах Windows',
+            'disabledByGroupPolicy' ||
+            'disabledByManifest' =>
+              'Уведомления запрещены политикой Windows',
+            _ => 'Windows не разрешила уведомления Organizer',
+          };
+          return false;
+        }
+      }
       const details = NotificationDetails(
         android: AndroidNotificationDetails(
           'tasks_reminders_v2',
@@ -526,8 +616,10 @@ class NotificationService {
         notificationDetails: details,
         payload: 'test:notification',
       );
+      lastError = null;
       return true;
-    } catch (_) {
+    } catch (error) {
+      lastError = 'Не удалось отправить уведомление: $error';
       return false;
     }
   }

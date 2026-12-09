@@ -52,7 +52,7 @@ class _AppSurfaceState extends State<AppSurface> {
     return switch (widget.level) {
       AppSurfaceLevel.canvas => c.bgCanvas,
       AppSurfaceLevel.surface1 => c.bgSurface1,
-      AppSurfaceLevel.surface2 => c.isLight ? c.bgCanvas : c.bgSurface2,
+      AppSurfaceLevel.surface2 => c.bgSurface2,
       AppSurfaceLevel.surface3 => c.bgSurface3,
     };
   }

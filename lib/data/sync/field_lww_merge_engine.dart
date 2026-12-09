@@ -583,6 +583,7 @@ class FieldLwwMergeEngine {
       reminderDate: _nullableStr(f, 'reminderDate'),
       courseStartDate: _nullableStr(f, 'courseStartDate'),
       courseDurationDays: _nullableInt(f, 'courseDurationDays'),
+      description: _nullableStr(f, 'description'),
       sortOrder: _str(f, 'sortOrder', fallback: existing == null ? 'V' : null),
       isArchived: _bool(f, 'isArchived'),
       createdAt: _int(f, 'createdAt', fallback: existing == null ? epochMs : null),

@@ -10,6 +10,7 @@ import '../../domain/habit_analytics.dart';
 /// CustomPainter GitHub-style Heatmap (3–12 months, 4px cell radius, 5 intensity levels).
 class HabitHeatmapWidget extends StatefulWidget {
   final List<HeatmapCellData> Function(int weeks) cellsBuilder;
+  final List<HeatmapCellData> Function(LocalDate month) monthCellsBuilder;
   final String title;
   final int initialMonths;
   final bool isIndividual;
@@ -18,6 +19,7 @@ class HabitHeatmapWidget extends StatefulWidget {
   const HabitHeatmapWidget({
     super.key,
     required this.cellsBuilder,
+    required this.monthCellsBuilder,
     required this.title,
     this.initialMonths = 6,
     this.isIndividual = false,
@@ -30,6 +32,7 @@ class HabitHeatmapWidget extends StatefulWidget {
 
 class _HabitHeatmapWidgetState extends State<HabitHeatmapWidget> {
   late int _months;
+  LocalDate _calendarMonth = LocalDate.today().startOfMonth;
   int? _hoveredIndex;
   final ScrollController _scrollController = ScrollController();
 
@@ -58,12 +61,20 @@ class _HabitHeatmapWidgetState extends State<HabitHeatmapWidget> {
   }
 
   int get _weeksCount => switch (_months) {
+        1 => (_calendarMonth.endOfMonth.endOfWeek
+                    .differenceInDays(_calendarMonth.startOfWeek) ~/ 7) +
+            1,
         3 => 13,
         6 => 26,
         _ => 52,
       };
 
-  int? _hitTestCell(Offset localPos, int weeks, int cellCount) {
+  int? _hitTestCell(
+    Offset localPos,
+    int weeks,
+    List<HeatmapCellData> cells,
+    int? activeMonth,
+  ) {
     final dx = localPos.dx - _leftLabelWidth;
     final dy = localPos.dy - _topLabelHeight;
     if (dx < 0 || dy < 0) return null;
@@ -73,7 +84,10 @@ class _HabitHeatmapWidgetState extends State<HabitHeatmapWidget> {
     if (col < 0 || col >= weeks || row < 0 || row >= 7) return null;
     if ((dx % step) > _cellSize || (dy % step) > _cellSize) return null;
     final idx = col * 7 + row;
-    if (idx < 0 || idx >= cellCount) return null;
+    if (idx < 0 || idx >= cells.length) return null;
+    if (activeMonth != null && cells[idx].date.month != activeMonth) {
+      return null;
+    }
     return idx;
   }
 
@@ -85,8 +99,9 @@ class _HabitHeatmapWidgetState extends State<HabitHeatmapWidget> {
     if (widget.isIndividual) {
       if (cell.quantValue != null) {
         final v = cell.quantValue!;
-        final valStr =
-            v == v.roundToDouble() ? v.toInt().toString() : v.toStringAsFixed(1);
+        final valStr = v == v.roundToDouble()
+            ? v.toInt().toString()
+            : v.toStringAsFixed(1);
         final unit = widget.quantUnit != null && widget.quantUnit!.isNotEmpty
             ? ' ${widget.quantUnit}'
             : '';
@@ -104,7 +119,9 @@ class _HabitHeatmapWidgetState extends State<HabitHeatmapWidget> {
   Widget build(BuildContext context) {
     final c = context.colors;
     final weeks = _weeksCount;
-    final cells = widget.cellsBuilder(weeks);
+    final cells = _months == 1
+        ? widget.monthCellsBuilder(_calendarMonth)
+        : widget.cellsBuilder(weeks);
     final step = _cellSize + _cellGap;
     final canvasWidth = _leftLabelWidth + weeks * step;
     final canvasHeight = _topLabelHeight + 7 * step;
@@ -114,57 +131,68 @@ class _HabitHeatmapWidgetState extends State<HabitHeatmapWidget> {
 
     return AppSurface(
       level: AppSurfaceLevel.surface2,
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: Text(
-                  widget.title,
-                  style: AppTypography.sectionTitle(c).copyWith(
-                    color: c.textPrimary,
-                  ),
-                ),
+          Wrap(
+            spacing: 16,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(widget.title, style: AppTypography.sectionTitle(c)),
+              AppSegmentedControl<int>(
+                items: const [
+                  (value: 1, label: 'Месяц'),
+                  (value: 3, label: '3 мес'),
+                  (value: 6, label: '6 мес'),
+                  (value: 12, label: 'Год'),
+                ],
+                selected: _months,
+                onChanged: (months) {
+                  setState(() {
+                    _months = months;
+                    _hoveredIndex = null;
+                  });
+                  WidgetsBinding.instance
+                      .addPostFrameCallback((_) => _scrollToEnd());
+                },
               ),
-              for (final m in <int>[3, 6, 12]) ...<Widget>[
-                const SizedBox(width: 4),
-                GestureDetector(
-                  onTap: () {
-                    setState(() {
-                      _months = m;
-                      _hoveredIndex = null;
-                    });
-                    WidgetsBinding.instance
-                        .addPostFrameCallback((_) => _scrollToEnd());
-                  },
-                  child: Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: _months == m ? c.selectedSurface : Colors.transparent,
-                      borderRadius: BorderRadius.circular(5),
-                      border: Border.all(
-                        color:
-                            _months == m ? c.borderStrong : c.borderSubtle,
-                        width: 1,
-                      ),
-                    ),
-                    child: Text(
-                      '$m мес',
-                      style: AppTypography.meta(c).copyWith(
-                        fontSize: 11,
-                        color:
-                            _months == m ? c.textPrimary : c.textSecondary,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
             ],
           ),
           const SizedBox(height: 12),
+          if (_months == 1) ...<Widget>[
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                AppIconButton(
+                  icon: Icons.chevron_left_rounded,
+                  tooltip: 'Предыдущий месяц',
+                  onPressed: () => setState(() {
+                    _calendarMonth = _calendarMonth.addMonths(-1);
+                    _hoveredIndex = null;
+                  }),
+                ),
+                const SizedBox(width: 4),
+                Text(
+                  _calendarMonth.formatMonthYearRussian(),
+                  style: AppTypography.meta(c).copyWith(color: c.textPrimary),
+                ),
+                const SizedBox(width: 4),
+                AppIconButton(
+                  icon: Icons.chevron_right_rounded,
+                  tooltip: 'Следующий месяц',
+                  onPressed: _calendarMonth < LocalDate.today().startOfMonth
+                      ? () => setState(() {
+                            _calendarMonth = _calendarMonth.addMonths(1);
+                            _hoveredIndex = null;
+                          })
+                      : null,
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+          ],
           Scrollbar(
             controller: _scrollController,
             child: SingleChildScrollView(
@@ -172,7 +200,12 @@ class _HabitHeatmapWidgetState extends State<HabitHeatmapWidget> {
               scrollDirection: Axis.horizontal,
               child: MouseRegion(
                 onHover: (ev) {
-                  final idx = _hitTestCell(ev.localPosition, weeks, cells.length);
+                  final idx = _hitTestCell(
+                    ev.localPosition,
+                    weeks,
+                    cells,
+                    _months == 1 ? _calendarMonth.month : null,
+                  );
                   if (idx != _hoveredIndex) {
                     setState(() => _hoveredIndex = idx);
                   }
@@ -183,7 +216,8 @@ class _HabitHeatmapWidgetState extends State<HabitHeatmapWidget> {
                     final idx = _hitTestCell(
                       details.localPosition,
                       weeks,
-                      cells.length,
+                      cells,
+                      _months == 1 ? _calendarMonth.month : null,
                     );
                     setState(() => _hoveredIndex = idx);
                   },
@@ -205,6 +239,8 @@ class _HabitHeatmapWidgetState extends State<HabitHeatmapWidget> {
                           cellGap: _cellGap,
                           leftLabelWidth: _leftLabelWidth,
                           topLabelHeight: _topLabelHeight,
+                          activeMonth:
+                              _months == 1 ? _calendarMonth.month : null,
                         ),
                       ),
                     ),
@@ -230,9 +266,12 @@ class _HabitHeatmapWidgetState extends State<HabitHeatmapWidget> {
                     : const SizedBox.shrink(),
               ),
               const SizedBox(width: 8),
-              Text('Меньше', style: AppTypography.meta(c).copyWith(fontSize: 10.5)),
+              Text('Меньше',
+                  style: AppTypography.meta(c).copyWith(fontSize: 10.5)),
               const SizedBox(width: 5),
-              for (var lvl = 0; lvl < c.heatmapLevels.length; lvl++) ...<Widget>[
+              for (var lvl = 0;
+                  lvl < c.heatmapLevels.length;
+                  lvl++) ...<Widget>[
                 Container(
                   width: 10,
                   height: 10,
@@ -247,7 +286,8 @@ class _HabitHeatmapWidgetState extends State<HabitHeatmapWidget> {
                 ),
               ],
               const SizedBox(width: 3),
-              Text('Больше', style: AppTypography.meta(c).copyWith(fontSize: 10.5)),
+              Text('Больше',
+                  style: AppTypography.meta(c).copyWith(fontSize: 10.5)),
             ],
           ),
         ],
@@ -266,6 +306,7 @@ class _HeatmapPainter extends CustomPainter {
   final double cellGap;
   final double leftLabelWidth;
   final double topLabelHeight;
+  final int? activeMonth;
 
   static const List<String> _shortMonths = <String>[
     'Янв',
@@ -292,6 +333,7 @@ class _HeatmapPainter extends CustomPainter {
     required this.cellGap,
     required this.leftLabelWidth,
     required this.topLabelHeight,
+    this.activeMonth,
   });
 
   @override
@@ -307,7 +349,8 @@ class _HeatmapPainter extends CustomPainter {
     // Draw weekday labels (Пн, Ср, Пт)
     for (final row in <int>[0, 2, 4]) {
       final tp = TextPainter(
-        text: TextSpan(text: LocalDate.shortWeekdayNames[row], style: textStyle),
+        text:
+            TextSpan(text: LocalDate.shortWeekdayNames[row], style: textStyle),
         textDirection: TextDirection.ltr,
       )..layout();
       tp.paint(
@@ -317,18 +360,26 @@ class _HeatmapPainter extends CustomPainter {
     }
 
     // Draw month labels along top edge
-    int? lastLabeledMonth;
-    for (var col = 0; col < weeks; col++) {
-      final firstCellIdx = col * 7;
-      if (firstCellIdx >= cells.length) break;
-      final d = cells[firstCellIdx].date;
-      if (lastLabeledMonth != d.month && (col == 0 || d.day <= 7)) {
-        lastLabeledMonth = d.month;
-        final tp = TextPainter(
-          text: TextSpan(text: _shortMonths[d.month - 1], style: textStyle),
-          textDirection: TextDirection.ltr,
-        )..layout();
-        tp.paint(canvas, Offset(leftLabelWidth + col * step, 0));
+    if (activeMonth != null) {
+      final tp = TextPainter(
+        text: TextSpan(text: _shortMonths[activeMonth! - 1], style: textStyle),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      tp.paint(canvas, Offset(leftLabelWidth, 0));
+    } else {
+      int? lastLabeledMonth;
+      for (var col = 0; col < weeks; col++) {
+        final firstCellIdx = col * 7;
+        if (firstCellIdx >= cells.length) break;
+        final d = cells[firstCellIdx].date;
+        if (lastLabeledMonth != d.month && (col == 0 || d.day <= 7)) {
+          lastLabeledMonth = d.month;
+          final tp = TextPainter(
+            text: TextSpan(text: _shortMonths[d.month - 1], style: textStyle),
+            textDirection: TextDirection.ltr,
+          )..layout();
+          tp.paint(canvas, Offset(leftLabelWidth + col * step, 0));
+        }
       }
     }
 
@@ -339,6 +390,7 @@ class _HeatmapPainter extends CustomPainter {
 
     for (var i = 0; i < cells.length; i++) {
       final cell = cells[i];
+      if (activeMonth != null && cell.date.month != activeMonth) continue;
       final col = i ~/ 7;
       final row = i % 7;
       final rect = Rect.fromLTWH(
@@ -384,6 +436,7 @@ class _HeatmapPainter extends CustomPainter {
     return oldDelegate.cells != cells ||
         oldDelegate.hoveredIndex != hoveredIndex ||
         oldDelegate.weeks != weeks ||
+        oldDelegate.activeMonth != activeMonth ||
         oldDelegate.colors != colors;
   }
 }

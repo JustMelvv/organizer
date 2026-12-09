@@ -10,7 +10,9 @@ ThemeData buildAppTheme({
   AccentPreset accent = AccentPreset.monochrome,
   Brightness? brightness,
   AppThemePreset? theme,
+  String? fontFamily = 'GoogleSans',
 }) {
+  AppTypography.setFontFamily(fontFamily);
   final resolvedTheme = theme ??
       ((brightness ?? Brightness.dark) == Brightness.light
           ? AppThemePreset.light
@@ -25,12 +27,18 @@ ThemeData buildAppTheme({
           brightness: Brightness.light,
           primary: colors.accentPrimary,
           onPrimary: colors.accentForeground,
+          inversePrimary: colors.accentPrimary,
+          primaryContainer: colors.selectedSurface,
+          onPrimaryContainer: colors.textPrimary,
           secondary: colors.accentPrimary,
           onSecondary: colors.accentForeground,
+          secondaryContainer: colors.selectedSurface,
+          onSecondaryContainer: colors.textPrimary,
           error: colors.semanticDanger,
           onError: Colors.white,
           surface: colors.bgSurface1,
           onSurface: colors.textPrimary,
+          onSurfaceVariant: colors.textSecondary,
           surfaceContainerLowest: colors.bgCanvas,
           surfaceContainerLow: colors.bgSurface1,
           surfaceContainer: colors.bgSurface2,
@@ -42,12 +50,18 @@ ThemeData buildAppTheme({
           brightness: Brightness.dark,
           primary: colors.accentPrimary,
           onPrimary: colors.accentForeground,
+          inversePrimary: colors.accentPrimary,
+          primaryContainer: colors.selectedSurface,
+          onPrimaryContainer: colors.textPrimary,
           secondary: colors.accentPrimary,
           onSecondary: colors.accentForeground,
+          secondaryContainer: colors.selectedSurface,
+          onSecondaryContainer: colors.textPrimary,
           error: colors.semanticDanger,
           onError: colors.textPrimary,
           surface: colors.bgSurface1,
           onSurface: colors.textPrimary,
+          onSurfaceVariant: colors.textSecondary,
           surfaceContainerLowest: colors.bgCanvas,
           surfaceContainerLow: colors.bgSurface1,
           surfaceContainer: colors.bgSurface2,
@@ -64,15 +78,16 @@ ThemeData buildAppTheme({
     scaffoldBackgroundColor: colors.bgCanvas,
     canvasColor: colors.bgCanvas,
     splashFactory: NoSplash.splashFactory,
-    highlightColor: isLight
-        ? colors.hoverFill
-        : colors.bgSurface3.withValues(alpha: 0.4),
+    highlightColor:
+        isLight ? colors.hoverFill : colors.bgSurface3.withValues(alpha: 0.4),
     hoverColor: isLight ? colors.hoverFill : colors.bgSurface3,
     focusColor: colors.accentPrimary.withValues(alpha: isLight ? 0.14 : 0.24),
     dividerColor: colors.borderSubtle,
     textSelectionTheme: TextSelectionThemeData(
       cursorColor: colors.accentPrimary,
-      selectionColor: colors.accentPrimary.withValues(alpha: isLight ? 0.18 : 0.28),
+      selectionColor: colors.accentPrimary.withValues(
+        alpha: isLight ? 0.18 : 0.28,
+      ),
       selectionHandleColor: colors.accentPrimary,
     ),
     textTheme: textTheme,
@@ -83,7 +98,7 @@ ThemeData buildAppTheme({
       space: 1,
     ),
     cardTheme: CardThemeData(
-      color: isLight ? colors.bgCanvas : colors.bgSurface2,
+      color: colors.cardSurface,
       elevation: 0,
       surfaceTintColor: Colors.transparent,
       margin: EdgeInsets.zero,
@@ -93,7 +108,7 @@ ThemeData buildAppTheme({
       ),
     ),
     dialogTheme: DialogThemeData(
-      backgroundColor: isLight ? colors.bgCanvas : colors.bgSurface2,
+      backgroundColor: colors.cardSurface,
       elevation: 0,
       surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(
@@ -120,7 +135,12 @@ ThemeData buildAppTheme({
     ),
     snackBarTheme: SnackBarThemeData(
       backgroundColor: isLight ? colors.bgCanvas : colors.bgSurface2,
-      contentTextStyle: AppTypography.bodyDesktop(colors),
+      contentTextStyle: AppTypography.bodyDesktop(colors).copyWith(
+        color: colors.textPrimary,
+      ),
+      actionTextColor: colors.accentPrimary,
+      disabledActionTextColor: colors.textMuted,
+      closeIconColor: colors.textSecondary,
       elevation: 0,
       behavior: SnackBarBehavior.floating,
       shape: RoundedRectangleBorder(
@@ -129,6 +149,8 @@ ThemeData buildAppTheme({
       ),
     ),
     tooltipTheme: TooltipThemeData(
+      waitDuration: const Duration(milliseconds: 350),
+      verticalOffset: 14,
       decoration: BoxDecoration(
         color: isLight ? colors.bgCanvas : colors.bgSurface3,
         borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
@@ -209,7 +231,7 @@ ThemeData buildAppTheme({
       ),
     ),
     popupMenuTheme: PopupMenuThemeData(
-      color: isLight ? colors.bgCanvas : colors.bgSurface3,
+      color: colors.cardSurface,
       surfaceTintColor: Colors.transparent,
       elevation: 0,
       shape: RoundedRectangleBorder(

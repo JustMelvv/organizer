@@ -2,9 +2,21 @@ import 'package:material_ui/material_ui.dart';
 
 import 'app_colors.dart';
 
-/// Typography scale built around Google Sans with tabular numerals.
+/// Typography scale built around Google Sans (or user-selected font) with tabular numerals.
 abstract final class AppTypography {
-  static const String fontFamily = 'GoogleSans';
+  static String? _fontFamily = 'GoogleSans';
+
+  static String? get fontFamily => _fontFamily;
+
+  static void setFontFamily(String? value) {
+    _fontFamily = value;
+  }
+
+  static String? resolveFontFamily(String token) {
+    final trimmed = token.trim();
+    if (trimmed.isEmpty || trimmed == 'system') return null;
+    return trimmed;
+  }
 
   static TextStyle tabular(TextStyle base) => base.copyWith(
         fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],

@@ -63,12 +63,14 @@ abstract final class NotificationPlanner {
     required List<Habit> habits,
     required Map<String, Map<LocalDate, HabitLog>> logsByHabit,
     required DateTime now,
+    Duration catchUpWindow = Duration.zero,
     int horizonDays = 7,
     List<int> defaultTaskReminderOffsets = const <int>[0],
     bool dailyHabitsReminderEnabled = false,
     String? dailyHabitsReminderTime,
   }) {
     final today = LocalDate.fromDateTime(now);
+    final earliest = now.subtract(catchUpWindow);
     final endDay = today.addDays(horizonDays - 1);
     final result = <ScheduledReminder>[];
 
@@ -100,7 +102,7 @@ abstract final class NotificationPlanner {
 
       for (final offsetMin in offsets) {
         final fireAt = anchorAt.subtract(Duration(minutes: offsetMin));
-        if (!fireAt.isAfter(now)) continue;
+        if (!fireAt.isAfter(earliest)) continue;
         final fireDate = LocalDate.fromDateTime(fireAt);
         if (fireDate > endDay) continue;
 
@@ -169,11 +171,14 @@ abstract final class NotificationPlanner {
             time.hour,
             time.minute,
           );
-          if (!fireAt.isAfter(now)) continue;
+          if (!fireAt.isAfter(earliest)) continue;
 
           // Smart cancellation: skip if today's habit (or specific dose) is done.
           if (day == today) {
-            if (HabitEngine.isDayCompleted(h, logs[today])) continue;
+            if (HabitEngine.isDayCompleted(h, logs[today]) ||
+                HabitEngine.isDayRelapse(h, logs[today])) {
+              continue;
+            }
             if (type == HabitType.medication &&
                 parsedTimes.length > 1 &&
                 HabitEngine.isMedicationDoseDone(h, logs[today], doseIdx)) {
@@ -238,9 +243,8 @@ abstract final class NotificationPlanner {
     }
 
     // 3. Daily unfinished habits digest (excludes weekly quota habits like N/week)
-    final digestTime = dailyHabitsReminderEnabled
-        ? parseTime(dailyHabitsReminderTime)
-        : null;
+    final digestTime =
+        dailyHabitsReminderEnabled ? parseTime(dailyHabitsReminderTime) : null;
     if (digestTime != null) {
       final eligibleHabits = habits.where((h) {
         if (h.deletedAt != null || h.isArchived) return false;
@@ -260,7 +264,7 @@ abstract final class NotificationPlanner {
           digestTime.hour,
           digestTime.minute,
         );
-        if (!fireAt.isAfter(now)) continue;
+        if (!fireAt.isAfter(earliest)) continue;
 
         final unfinished = <Habit>[];
         for (final h in eligibleHabits) {
@@ -270,7 +274,9 @@ abstract final class NotificationPlanner {
             date: day,
             logsByDate: logs,
           );
-          if (isDue && !HabitEngine.isDayCompleted(h, logs[day])) {
+          if (isDue &&
+              !HabitEngine.isDayCompleted(h, logs[day]) &&
+              !HabitEngine.isDayRelapse(h, logs[day])) {
             unfinished.add(h);
           }
         }

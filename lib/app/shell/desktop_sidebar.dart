@@ -47,9 +47,8 @@ class DesktopSidebar extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.colors;
-    final width = collapsed
-        ? AppSpacing.sidebarCollapsedWidth
-        : AppSpacing.sidebarWidth;
+    final width =
+        collapsed ? AppSpacing.sidebarCollapsedWidth : AppSpacing.sidebarWidth;
 
     final inboxCount = ref.watch(inboxCountProvider);
     final areas = ref.watch(areasProvider).asData?.value ?? const <Area>[];
@@ -92,9 +91,7 @@ class DesktopSidebar extends ConsumerWidget {
       width: width,
       decoration: BoxDecoration(
         color: c.bgSurface1,
-        border: Border(
-          right: BorderSide(color: c.borderSubtle, width: 1),
-        ),
+        border: Border(right: BorderSide(color: c.borderSubtle, width: 1)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -136,10 +133,10 @@ class DesktopSidebar extends ConsumerWidget {
                     icon: module.icon,
                     activeIcon: module.activeIcon,
                     label: module.label,
-                    badgeCount: module.branchIndex == tasksBranchIndex &&
-                            inboxCount > 0
-                        ? inboxCount
-                        : null,
+                    badgeCount:
+                        module.branchIndex == tasksBranchIndex && inboxCount > 0
+                            ? inboxCount
+                            : null,
                     selected: currentBranchIndex == module.branchIndex,
                     collapsed: collapsed,
                     onTap: () => onSelectBranch(module.branchIndex),
@@ -168,8 +165,9 @@ class DesktopSidebar extends ConsumerWidget {
                         final areaKey = 'area:$areaId';
                         final childProjects =
                             projectsByArea[areaId] ?? const <Project>[];
-                        final isAreaCollapsed =
-                            collapsedAreaIds.contains(areaId);
+                        final isAreaCollapsed = collapsedAreaIds.contains(
+                          areaId,
+                        );
                         final areaScope = TaskListScope.area(areaId);
                         final isAreaSelected =
                             currentBranchIndex == tasksBranchIndex &&
@@ -271,7 +269,7 @@ class DesktopSidebar extends ConsumerWidget {
                             return _SidebarSubItem(
                               label: proj.name,
                               colorToken: proj.colorToken,
-                              indent: 26,
+                              indent: 46,
                               selected: isProjSelected,
                               highlightDrop: highlightDrop,
                               onTap: () {
@@ -326,8 +324,10 @@ class DesktopSidebar extends ConsumerWidget {
                                     ),
                                   ),
                                 ),
-                                childWhenDragging:
-                                    Opacity(opacity: 0.35, child: item),
+                                childWhenDragging: Opacity(
+                                  opacity: 0.35,
+                                  child: item,
+                                ),
                                 child: item,
                               );
                             },
@@ -410,8 +410,10 @@ class DesktopSidebar extends ConsumerWidget {
                                       ),
                                     ),
                                   ),
-                                  childWhenDragging:
-                                      Opacity(opacity: 0.35, child: item),
+                                  childWhenDragging: Opacity(
+                                    opacity: 0.35,
+                                    child: item,
+                                  ),
                                   child: item,
                                 );
                               },
@@ -448,8 +450,12 @@ class DesktopSidebar extends ConsumerWidget {
                             if (orderedAreaIds.isNotEmpty &&
                                 (unassignedProjects.isNotEmpty || highlighted))
                               Padding(
-                                padding:
-                                    const EdgeInsets.fromLTRB(10, 8, 10, 4),
+                                padding: const EdgeInsets.fromLTRB(
+                                  10,
+                                  8,
+                                  10,
+                                  4,
+                                ),
                                 child: Text(
                                   highlighted
                                       ? 'Открепить от сферы'
@@ -466,8 +472,9 @@ class DesktopSidebar extends ConsumerWidget {
                               Builder(
                                 builder: (_) {
                                   final projKey = 'project:${proj.id}';
-                                  final projScope =
-                                      TaskListScope.project(proj.id);
+                                  final projScope = TaskListScope.project(
+                                    proj.id,
+                                  );
                                   final isProjSelected =
                                       currentBranchIndex == tasksBranchIndex &&
                                           activeScope == projScope;
@@ -493,11 +500,8 @@ class DesktopSidebar extends ConsumerWidget {
                                         ctx,
                                         project: proj,
                                         areas: areas,
-                                        onSubmit: (
-                                          name,
-                                          color,
-                                          nextAreaId,
-                                        ) async {
+                                        onSubmit:
+                                            (name, color, nextAreaId) async {
                                           await repo.updateProject(
                                             proj.id,
                                             name: name,
@@ -507,7 +511,9 @@ class DesktopSidebar extends ConsumerWidget {
                                           );
                                           if (nextAreaId != null) {
                                             ref
-                                                .read(uiPrefsProvider.notifier)
+                                                .read(
+                                                  uiPrefsProvider.notifier,
+                                                )
                                                 .setAreaCollapsed(
                                                   nextAreaId,
                                                   false,
@@ -527,7 +533,8 @@ class DesktopSidebar extends ConsumerWidget {
                                           if (activeScope == projScope) {
                                             ref
                                                 .read(
-                                                  taskListScopeProvider.notifier,
+                                                  taskListScopeProvider
+                                                      .notifier,
                                                 )
                                                 .setScope(
                                                   const TaskListScope.inbox(),
@@ -573,15 +580,15 @@ class DesktopSidebar extends ConsumerWidget {
                                       );
                                       return LongPressDraggable<String>(
                                         data: projKey,
-                                        delay:
-                                            const Duration(milliseconds: 280),
+                                        delay: const Duration(
+                                          milliseconds: 280,
+                                        ),
                                         onDragStarted: () =>
                                             HapticFeedback.selectionClick(),
                                         feedback: Material(
                                           color: Colors.transparent,
                                           child: SizedBox(
-                                            width:
-                                                AppSpacing.sidebarWidth - 20,
+                                            width: AppSpacing.sidebarWidth - 20,
                                             child: Opacity(
                                               opacity: 0.9,
                                               child: buildItem(),
@@ -608,7 +615,8 @@ class DesktopSidebar extends ConsumerWidget {
                     padding: const EdgeInsets.symmetric(vertical: 8),
                     child: Divider(color: c.borderSubtle, height: 1),
                   ),
-                  for (final module in AppModuleRegistry.extensionModules) ...<Widget>[
+                  for (final module
+                      in AppModuleRegistry.extensionModules) ...<Widget>[
                     _SidebarNavItem(
                       icon: module.icon,
                       activeIcon: module.activeIcon,
@@ -632,10 +640,7 @@ class DesktopSidebar extends ConsumerWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
-                SyncStatusIndicator(
-                  compact: collapsed,
-                  onTap: onOpenSettings,
-                ),
+                SyncStatusIndicator(compact: collapsed, onTap: onOpenSettings),
                 const SizedBox(height: 2),
                 _SidebarNavItem(
                   icon: Icons.archive_outlined,
@@ -806,10 +811,8 @@ class _NewTaskActionButtonState extends State<_NewTaskActionButton> {
                     ),
                     Text(
                       'Ctrl+N',
-                      style: AppTypography.meta(c).copyWith(
-                        fontSize: 10.5,
-                        color: c.textMuted,
-                      ),
+                      style: AppTypography.meta(c)
+                          .copyWith(fontSize: 10.5, color: c.textMuted),
                     ),
                   ],
                 ],
@@ -826,10 +829,7 @@ class _CollapseIconButton extends StatefulWidget {
   final bool collapsed;
   final VoidCallback onPressed;
 
-  const _CollapseIconButton({
-    required this.collapsed,
-    required this.onPressed,
-  });
+  const _CollapseIconButton({required this.collapsed, required this.onPressed});
 
   @override
   State<_CollapseIconButton> createState() => _CollapseIconButtonState();
@@ -876,7 +876,8 @@ class _CollapseIconButtonState extends State<_CollapseIconButton> {
               width: 28,
               height: 28,
               decoration: BoxDecoration(
-                color: _hovered ? c.hoverFill : c.bgSurface3.withValues(alpha: 0),
+                color:
+                    _hovered ? c.hoverFill : c.bgSurface3.withValues(alpha: 0),
                 borderRadius: BorderRadius.circular(6),
                 border: _focused
                     ? Border.all(color: c.accentPrimary, width: 1.5)
@@ -977,10 +978,8 @@ class _SearchTriggerButtonState extends State<_SearchTriggerButton> {
                     Expanded(
                       child: Text(
                         'Поиск...',
-                        style: AppTypography.bodyDesktop(c).copyWith(
-                          fontSize: 13,
-                          color: c.textMuted,
-                        ),
+                        style: AppTypography.bodyDesktop(c)
+                            .copyWith(fontSize: 13, color: c.textMuted),
                       ),
                     ),
                     Container(
@@ -995,10 +994,8 @@ class _SearchTriggerButtonState extends State<_SearchTriggerButton> {
                       ),
                       child: Text(
                         'Ctrl+K',
-                        style: AppTypography.meta(c).copyWith(
-                          fontSize: 10.5,
-                          color: c.textMuted,
-                        ),
+                        style: AppTypography.meta(c)
+                            .copyWith(fontSize: 10.5, color: c.textMuted),
                       ),
                     ),
                   ],
@@ -1062,7 +1059,8 @@ class _SidebarNavItemState extends State<_SidebarNavItem> {
         color: bg,
         borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
         border: Border.all(
-          color: _focused ? c.accentPrimary : c.borderSubtle.withValues(alpha: 0),
+          color:
+              _focused ? c.accentPrimary : c.borderSubtle.withValues(alpha: 0),
           width: _focused ? 1.5 : 1,
         ),
       ),
@@ -1095,9 +1093,7 @@ class _SidebarNavItemState extends State<_SidebarNavItem> {
             if (widget.badgeCount != null)
               Text(
                 '${widget.badgeCount}',
-                style: AppTypography.meta(c).copyWith(
-                  color: c.textSecondary,
-                ),
+                style: AppTypography.meta(c).copyWith(color: c.textSecondary),
               ),
           ],
         ],
@@ -1249,10 +1245,8 @@ class _SidebarSubItemState extends State<_SidebarSubItem> {
               if (widget.trailingCount != null && !_hovered)
                 Text(
                   '${widget.trailingCount}',
-                  style: AppTypography.meta(c).copyWith(
-                    fontSize: 11,
-                    color: c.textMuted,
-                  ),
+                  style: AppTypography.meta(c)
+                      .copyWith(fontSize: 11, color: c.textMuted),
                 ),
               if (_hovered && widget.onEdit != null)
                 Tooltip(

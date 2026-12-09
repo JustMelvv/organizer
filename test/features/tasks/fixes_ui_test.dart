@@ -951,9 +951,9 @@ void main() {
       );
       await tester.pump();
 
-      expect(find.text('Привычки на сегодня'), findsOneWidget);
+      expect(find.text('Привычки'), findsOneWidget);
       expect(find.text('Зарядка'), findsOneWidget);
-      expect(find.text('Недельные цели'), findsOneWidget);
+      expect(find.text('На неделе'), findsOneWidget);
       expect(find.text('Спортзал'), findsOneWidget);
       // Target already fulfilled this week -> hidden on TodayScreen.
       expect(find.text('Бассейн'), findsNothing);
@@ -1226,7 +1226,8 @@ void main() {
 
       // Limit exceeded, not marked today -> must stay in active group, NOT in bottom section.
       expect(find.text('Сладкое'), findsOneWidget);
-      expect(find.text('Лимит превышен'), findsOneWidget);
+      expect(find.text('Лимит превышен'), findsNothing);
+      expect(find.text('Случаев: 2/1'), findsOneWidget);
       expect(find.text('Выполненные'), findsNothing);
     } finally {
       await tester.pumpWidget(const SizedBox.shrink());
@@ -1383,9 +1384,9 @@ void main() {
       );
       await tester.pump();
 
-      expect(find.text('События и по времени'), findsOneWidget);
-      expect(find.text('В фокусе'), findsOneWidget);
-      expect(find.text('План на сегодня'), findsOneWidget);
+      expect(find.text('События и по времени'), findsNothing);
+      expect(find.text('В фокусе'), findsNothing);
+      expect(find.text('План на сегодня'), findsNothing);
       expect(find.text('Выполнено сегодня'), findsOneWidget);
       // Tasks due today hide the redundant 'Сегодня' chip (UX User Task #6)
       expect(find.text('Сегодня'), findsNothing);
@@ -1921,20 +1922,21 @@ void main() {
       );
       await tester.pump();
 
-      expect(find.text('Лекарства'), findsOneWidget);
+      expect(find.text('Лекарства'), findsNothing);
+      expect(find.text('Привычки'), findsOneWidget);
       // Only 1 active daily habit (<= 3), so no redundant time-of-day subgroup header
-      expect(find.text('Вечер'), findsNothing);
+      expect(find.text('Вечер'), findsOneWidget);
       expect(find.text('ВЕЧЕР'), findsNothing);
       // Completed habits section is collapsed by default
-      expect(find.text('Выполнено'), findsOneWidget);
+      expect(find.text('Выполнено сегодня'), findsOneWidget);
       expect(find.text('Вода утром'), findsNothing);
-      expect(find.text('Недельные цели'), findsOneWidget);
+      expect(find.text('На неделе'), findsOneWidget);
       expect(find.text('Витамин D'), findsOneWidget);
-      expect(find.text('День 1/10'), findsOneWidget);
-      expect(find.text('Здоровье'), findsAtLeastNWidgets(1));
+      expect(find.text('День 1/10'), findsNothing);
+      expect(find.text('Здоровье'), findsNothing);
       expect(find.text('Растяжка'), findsOneWidget);
       expect(find.text('Пробежка'), findsOneWidget);
-      await tester.tap(find.text('Выполнено'));
+      await tester.tap(find.text('Выполнено сегодня'));
       await tester.pump();
       expect(find.text('Вода утром'), findsOneWidget);
       expect(tester.takeException(), isNull);

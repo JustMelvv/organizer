@@ -98,6 +98,31 @@ void main() {
   final today = LocalDate(2026, 11, 26);
 
   group('NotificationPlanner', () {
+    test('Windows catch-up retains due reminders when sync rebuilds the plan', () {
+      final tasks = [
+        _task(id: 'due', title: 'Только что наступила',
+          scheduledDate: '2026-11-26', scheduledTime: '09:59'),
+        _task(id: 'old', title: 'Давно прошла',
+          scheduledDate: '2026-11-26', scheduledTime: '09:40'),
+      ];
+      final planned = NotificationPlanner.planUpcoming(
+        tasks: tasks, habits: const [], logsByHabit: const {}, now: now,
+        catchUpWindow: const Duration(minutes: 15),
+      );
+      expect(planned.map((r) => r.entityId), ['due']);
+    });
+
+    test('A recorded anti-habit relapse cancels reminder and daily digest', () {
+      final habit = _habit(id: 'anti', name: 'Без сладкого', habitType: 'anti');
+      final planned = NotificationPlanner.planUpcoming(
+        tasks: const [], habits: [habit],
+        logsByHabit: {'anti': {today: _log('anti', today, status: 'relapse')}},
+        now: now, horizonDays: 1,
+        dailyHabitsReminderEnabled: true, dailyHabitsReminderTime: '21:00',
+      );
+      expect(planned, isEmpty);
+    });
+
     test('plans open tasks within 7 days and skips closed/past/out-of-window tasks',
         () {
       final tasks = <Task>[

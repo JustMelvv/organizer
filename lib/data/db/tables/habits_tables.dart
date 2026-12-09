@@ -27,6 +27,7 @@ class Habits extends Table {
   TextColumn get reminderDate => text().nullable()();
   TextColumn get courseStartDate => text().nullable()();
   IntColumn get courseDurationDays => integer().nullable()();
+  TextColumn get description => text().nullable()();
   TextColumn get sortOrder => text()();
   BoolColumn get isArchived =>
       boolean().withDefault(const Constant(false))();

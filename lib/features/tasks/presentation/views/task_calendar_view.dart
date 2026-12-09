@@ -32,6 +32,7 @@ class TaskCalendarView extends ConsumerStatefulWidget {
   final int autoUrgentDays;
   final String? selectedTaskId;
   final bool isDesktop;
+  final bool showCompleted;
   final ValueChanged<String> onOpenTask;
   final ValueChanged<String>? onOpenTaskFullScreen;
 
@@ -46,6 +47,7 @@ class TaskCalendarView extends ConsumerStatefulWidget {
     required this.autoUrgentDays,
     required this.selectedTaskId,
     required this.isDesktop,
+    this.showCompleted = false,
     required this.onOpenTask,
     this.onOpenTaskFullScreen,
   });
@@ -79,10 +81,7 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
   }
 
   Future<void> _openCreateTaskForDate(LocalDate date) {
-    return showTaskEditorDialog(
-      context,
-      initialScheduledDate: date,
-    );
+    return showTaskEditorDialog(context, initialScheduledDate: date);
   }
 
   void _stepPeriod(int delta) {
@@ -94,8 +93,11 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
       _lastStepDirection = delta > 0 ? 1 : -1;
       switch (_span) {
         case _CalendarSpan.month:
-          _anchorDate =
-              LocalDate(_anchorDate.year, _anchorDate.month, 1).addMonths(delta);
+          _anchorDate = LocalDate(
+            _anchorDate.year,
+            _anchorDate.month,
+            1,
+          ).addMonths(delta);
           if (_anchorDate.year == widget.today.year &&
               _anchorDate.month == widget.today.month) {
             _selectedDate = widget.today;
@@ -198,10 +200,7 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
                 child: fade,
               );
             },
-            child: KeyedSubtree(
-              key: periodKey,
-              child: child,
-            ),
+            child: KeyedSubtree(key: periodKey, child: child),
           ),
         ),
       ),
@@ -229,9 +228,10 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
   }
 
   Future<void> _scheduleTask(Task task, LocalDate? date) {
-    return ref.read(taskRepositoryProvider).patchTask(task.id, <String, Object?>{
-      'scheduledDate': date?.toIsoString(),
-    });
+    return ref.read(taskRepositoryProvider).patchTask(
+      task.id,
+      <String, Object?>{'scheduledDate': date?.toIsoString()},
+    );
   }
 
   @override
@@ -249,7 +249,10 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
     final c = context.colors;
     final activeTasks = widget.tasks
         .where(
-          (t) => t.deletedAt == null && !TaskStatus.fromValue(t.status).isClosed,
+          (t) =>
+              t.deletedAt == null &&
+              (widget.showCompleted ||
+                  !TaskStatus.fromValue(t.status).isClosed),
         )
         .toList(growable: false);
 
@@ -282,9 +285,10 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
       _CalendarSpan.day => _anchorDate != widget.today,
       _CalendarSpan.week =>
         !dates.contains(widget.today) || _selectedDate != widget.today,
-      _CalendarSpan.month => _anchorDate.year != widget.today.year ||
-          _anchorDate.month != widget.today.month ||
-          _selectedDate != widget.today,
+      _CalendarSpan.month =>
+        _anchorDate.year != widget.today.year ||
+            _anchorDate.month != widget.today.month ||
+            _selectedDate != widget.today,
     };
 
     return Column(
@@ -318,7 +322,9 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
                       _anchorDate = _selectedDate;
                     }
                   });
-                  ref.read(uiPrefsProvider.notifier).setCalendarPrefs(
+                  ref
+                      .read(uiPrefsProvider.notifier)
+                      .setCalendarPrefs(
                         span: switch (nextSpan) {
                           _CalendarSpan.month => 'month',
                           _CalendarSpan.week => 'week',
@@ -356,14 +362,14 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
                   height: widget.isDesktop ? 26.0 : 34.0,
                   onZoomOut: _dayZoom > 1.0
                       ? () => setState(
-                            () => _dayZoom = (_dayZoom - 0.25).clamp(1.0, 3.0),
-                          )
+                          () => _dayZoom = (_dayZoom - 0.25).clamp(1.0, 3.0),
+                        )
                       : null,
                   onReset: () => setState(() => _dayZoom = 1.0),
                   onZoomIn: _dayZoom < 3.0
                       ? () => setState(
-                            () => _dayZoom = (_dayZoom + 0.25).clamp(1.0, 3.0),
-                          )
+                          () => _dayZoom = (_dayZoom + 0.25).clamp(1.0, 3.0),
+                        )
                       : null,
                 ),
               ] else if (widget.isDesktop)
@@ -392,8 +398,8 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
                         border: Border.all(
                           color: _showUnscheduledPanel
                               ? (c.isLight
-                                  ? c.accentPrimary.withValues(alpha: 0.38)
-                                  : c.borderStrong)
+                                    ? c.accentPrimary.withValues(alpha: 0.38)
+                                    : c.borderStrong)
                               : c.borderSubtle,
                         ),
                       ),
@@ -413,68 +419,70 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
         Expanded(
           child: switch (_span) {
             _CalendarSpan.day => _buildDayTimelineView(
-                c: c,
-                activeTasks: activeTasks,
-              ),
-            _CalendarSpan.week => widget.isDesktop
-                ? Row(
-                    children: <Widget>[
-                      Expanded(
-                        child: _buildWeekStripAndList(
-                          c: c,
-                          weekDays: dates,
-                          scheduledByDate: scheduledByDate,
-                          deadlinesByDate: deadlinesByDate,
-                          unscheduledTasks: const <Task>[],
+              c: c,
+              activeTasks: activeTasks,
+            ),
+            _CalendarSpan.week =>
+              widget.isDesktop
+                  ? Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: _buildWeekStripAndList(
+                            c: c,
+                            weekDays: dates,
+                            scheduledByDate: scheduledByDate,
+                            deadlinesByDate: deadlinesByDate,
+                            unscheduledTasks: const <Task>[],
+                          ),
                         ),
-                      ),
-                      if (_showUnscheduledPanel)
-                        _UnscheduledDesktopSidebar(
-                          tasks: unscheduledTasks,
-                          projectById: widget.projectById,
-                          areaById: widget.areaById,
-                          onOpenTask: widget.onOpenTask,
-                          onOpenTaskFullScreen: widget.onOpenTaskFullScreen,
-                          onClearDateAccept: (t) => _scheduleTask(t, null),
+                        if (_showUnscheduledPanel)
+                          _UnscheduledDesktopSidebar(
+                            tasks: unscheduledTasks,
+                            projectById: widget.projectById,
+                            areaById: widget.areaById,
+                            onOpenTask: widget.onOpenTask,
+                            onOpenTaskFullScreen: widget.onOpenTaskFullScreen,
+                            onClearDateAccept: (t) => _scheduleTask(t, null),
+                          ),
+                      ],
+                    )
+                  : _buildWeekStripAndList(
+                      c: c,
+                      weekDays: dates,
+                      scheduledByDate: scheduledByDate,
+                      deadlinesByDate: deadlinesByDate,
+                      unscheduledTasks: unscheduledTasks,
+                    ),
+            _CalendarSpan.month =>
+              widget.isDesktop
+                  ? Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: _buildDesktopMonthGrid(
+                            c: c,
+                            dates: dates,
+                            scheduledByDate: scheduledByDate,
+                            deadlinesByDate: deadlinesByDate,
+                          ),
                         ),
-                    ],
-                  )
-                : _buildWeekStripAndList(
-                    c: c,
-                    weekDays: dates,
-                    scheduledByDate: scheduledByDate,
-                    deadlinesByDate: deadlinesByDate,
-                    unscheduledTasks: unscheduledTasks,
-                  ),
-            _CalendarSpan.month => widget.isDesktop
-                ? Row(
-                    children: <Widget>[
-                      Expanded(
-                        child: _buildDesktopMonthGrid(
-                          c: c,
-                          dates: dates,
-                          scheduledByDate: scheduledByDate,
-                          deadlinesByDate: deadlinesByDate,
-                        ),
-                      ),
-                      if (_showUnscheduledPanel)
-                        _UnscheduledDesktopSidebar(
-                          tasks: unscheduledTasks,
-                          projectById: widget.projectById,
-                          areaById: widget.areaById,
-                          onOpenTask: widget.onOpenTask,
-                          onOpenTaskFullScreen: widget.onOpenTaskFullScreen,
-                          onClearDateAccept: (t) => _scheduleTask(t, null),
-                        ),
-                    ],
-                  )
-                : _buildMobileMonthCalendar(
-                    c: c,
-                    dates: dates,
-                    scheduledByDate: scheduledByDate,
-                    deadlinesByDate: deadlinesByDate,
-                    unscheduledTasks: unscheduledTasks,
-                  ),
+                        if (_showUnscheduledPanel)
+                          _UnscheduledDesktopSidebar(
+                            tasks: unscheduledTasks,
+                            projectById: widget.projectById,
+                            areaById: widget.areaById,
+                            onOpenTask: widget.onOpenTask,
+                            onOpenTaskFullScreen: widget.onOpenTaskFullScreen,
+                            onClearDateAccept: (t) => _scheduleTask(t, null),
+                          ),
+                      ],
+                    )
+                  : _buildMobileMonthCalendar(
+                      c: c,
+                      dates: dates,
+                      scheduledByDate: scheduledByDate,
+                      deadlinesByDate: deadlinesByDate,
+                      unscheduledTasks: unscheduledTasks,
+                    ),
           },
         ),
       ],
@@ -555,9 +563,7 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
         final hPad = AppSpacing.pagePadding(widget.isDesktop);
         final availWidth = math.max(200.0, constraints.maxWidth - hPad * 2);
         final canvasWidth = availWidth * _dayZoom;
-        final hourStep = _dayZoom >= 2.0
-            ? 1
-            : (widget.isDesktop ? 2 : 4);
+        final hourStep = _dayZoom >= 2.0 ? 1 : (widget.isDesktop ? 2 : 4);
         final innerHeight = math.max(120.0, constraints.maxHeight - 24);
         final titleStyle = AppTypography.bodyDesktop(c).copyWith(
           fontSize: 13,
@@ -596,17 +602,17 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
                           child: Text(
                             h.toString().padLeft(2, '0'),
                             style: AppTypography.tabular(
-                              AppTypography.meta(c).copyWith(
-                                fontSize: 10.5,
-                                color: c.textMuted,
-                              ),
+                              AppTypography.meta(c)
+                                  .copyWith(fontSize: 10.5, color: c.textMuted),
                             ),
                           ),
                         ),
                       if (nowFraction != null && nowLabel != null)
                         Positioned(
-                          left: (nowFraction * canvasWidth - 18)
-                              .clamp(0.0, math.max(0.0, canvasWidth - 36)),
+                          left: (nowFraction * canvasWidth - 18).clamp(
+                            0.0,
+                            math.max(0.0, canvasWidth - 36),
+                          ),
                           top: 1,
                           child: Container(
                             padding: const EdgeInsets.symmetric(
@@ -657,8 +663,9 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
                                 bottom: 0,
                                 child: Container(
                                   width: 1.5,
-                                  color:
-                                      c.semanticDanger.withValues(alpha: 0.75),
+                                  color: c.semanticDanger.withValues(
+                                    alpha: 0.75,
+                                  ),
                                 ),
                               ),
                           ],
@@ -707,8 +714,10 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
                                 0.0,
                                 math.max(0.0, canvasWidth - minTimedW),
                               );
-                              final remaining =
-                                  math.max(minTimedW, canvasWidth - left);
+                              final remaining = math.max(
+                                minTimedW,
+                                canvasWidth - left,
+                              );
                               maxAvailWidth = math.min(canvasWidth, remaining);
                               if (task.isEvent) {
                                 fixedWidth = null;
@@ -728,8 +737,9 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
                             final Color tint = item.isDeadlineStyle
                                 ? c.semanticDanger
                                 : c.accentPrimary;
-                            final timeText =
-                                isTimed ? task.scheduledTime : null;
+                            final timeText = isTimed
+                                ? task.scheduledTime
+                                : null;
 
                             // Check if time + title fit cleanly on one line; if not,
                             // render time on line 1 and wrap the title below.
@@ -771,8 +781,8 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
                               item.isDeadlineStyle
                                   ? Icons.flag_rounded
                                   : (task.isEvent
-                                      ? Icons.event_rounded
-                                      : Icons.radio_button_unchecked_rounded),
+                                        ? Icons.event_rounded
+                                        : Icons.radio_button_unchecked_rounded),
                               size: 13,
                               color: tint,
                             );
@@ -983,9 +993,8 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
             Expanded(
               child: Text(
                 _selectedDate.formatFullRussian(),
-                style: AppTypography.sectionTitle(c).copyWith(
-                  color: c.textPrimary,
-                ),
+                style: AppTypography.sectionTitle(c)
+                    .copyWith(color: c.textPrimary),
               ),
             ),
             Text(
@@ -1019,10 +1028,8 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
           const SizedBox(height: 8),
           Text(
             'ДЕДЛАЙНЫ В ЭТОТ ДЕНЬ',
-            style: AppTypography.meta(c).copyWith(
-              fontSize: 11,
-              color: c.semanticDanger,
-            ),
+            style: AppTypography.meta(c)
+                .copyWith(fontSize: 11, color: c.semanticDanger),
           ),
           const SizedBox(height: 6),
           for (final t in dayDeadlines) ...<Widget>[
@@ -1065,15 +1072,15 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
                               child: _DesktopDayCell(
                                 date: dates[w * 7 + d],
                                 today: widget.today,
-                                inFocusedMonth: dates[w * 7 + d].month ==
-                                    _anchorDate.month,
+                                inFocusedMonth:
+                                    dates[w * 7 + d].month == _anchorDate.month,
                                 selected: dates[w * 7 + d] == _selectedDate,
                                 scheduledTasks:
                                     scheduledByDate[dates[w * 7 + d]] ??
-                                        const <Task>[],
+                                    const <Task>[],
                                 deadlineTasks:
                                     deadlinesByDate[dates[w * 7 + d]] ??
-                                        const <Task>[],
+                                    const <Task>[],
                                 projectById: widget.projectById,
                                 onSelectDay: () {
                                   final clicked = dates[w * 7 + d];
@@ -1132,8 +1139,7 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
                           date: dates[w * 7 + d],
                           today: widget.today,
                           selected: dates[w * 7 + d] == _selectedDate,
-                          inMonth:
-                              dates[w * 7 + d].month == _anchorDate.month,
+                          inMonth: dates[w * 7 + d].month == _anchorDate.month,
                           scheduledCount:
                               (scheduledByDate[dates[w * 7 + d]] ??
                                       const <Task>[])
@@ -1163,9 +1169,8 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
             Expanded(
               child: Text(
                 _selectedDate.formatFullRussian(),
-                style: AppTypography.sectionTitle(c).copyWith(
-                  color: c.textPrimary,
-                ),
+                style: AppTypography.sectionTitle(c)
+                    .copyWith(color: c.textPrimary),
               ),
             ),
             Text(
@@ -1199,10 +1204,8 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
           const SizedBox(height: 8),
           Text(
             'ДЕДЛАЙНЫ В ЭТОТ ДЕНЬ',
-            style: AppTypography.meta(c).copyWith(
-              fontSize: 11,
-              color: c.semanticDanger,
-            ),
+            style: AppTypography.meta(c)
+                .copyWith(fontSize: 11, color: c.semanticDanger),
           ),
           const SizedBox(height: 6),
           for (final t in dayDeadlines) ...<Widget>[
@@ -1241,10 +1244,8 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
               const SizedBox(width: 4),
               Text(
                 'БЕЗ ДАТЫ (${unscheduledTasks.length})',
-                style: AppTypography.meta(c).copyWith(
-                  fontSize: 11,
-                  color: c.textMuted,
-                ),
+                style: AppTypography.meta(c)
+                    .copyWith(fontSize: 11, color: c.textMuted),
               ),
             ],
           ),
@@ -1302,8 +1303,7 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
       subtaskTotal: subs.length,
       autoUrgentDays: widget.autoUrgentDays,
       today: widget.today,
-      onToggleComplete: () =>
-          repo.toggleTaskCompletion(t, today: widget.today),
+      onToggleComplete: () => repo.toggleTaskCompletion(t, today: widget.today),
       onTap: () => widget.onOpenTask(t.id),
       onDoubleTap: widget.onOpenTaskFullScreen != null
           ? () => widget.onOpenTaskFullScreen!(t.id)
@@ -1314,7 +1314,7 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
     return Row(
       children: <Widget>[
         Expanded(child: row),
-        PopupMenuButton<String>(
+        AppPopupMenuButton<String>(
           color: c.bgSurface2,
           tooltip: 'Перенести',
           onSelected: (choice) async {
@@ -1344,8 +1344,7 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
             ),
             PopupMenuItem<String>(
               value: 'pick',
-              child:
-                  Text('Выбрать дату…', style: AppTypography.bodyDesktop(c)),
+              child: Text('Выбрать дату…', style: AppTypography.bodyDesktop(c)),
             ),
           ],
           child: Semantics(
@@ -1477,10 +1476,8 @@ class _WeekStripDayTile extends StatelessWidget {
                   if (overflowCount > 0)
                     Text(
                       '+$overflowCount',
-                      style: AppTypography.meta(c).copyWith(
-                        fontSize: 9,
-                        color: c.textMuted,
-                      ),
+                      style: AppTypography.meta(c)
+                          .copyWith(fontSize: 9, color: c.textMuted),
                     ),
                 ],
               )
@@ -1565,15 +1562,15 @@ class _DesktopDayCell extends StatelessWidget {
               color: targeted
                   ? c.selectedSurface
                   : (inFocusedMonth
-                      ? c.cardSurface
-                      : (c.isLight ? c.bgSurface2 : c.bgSurface1)),
+                        ? c.cardSurface
+                        : (c.isLight ? c.bgSurface2 : c.bgSurface1)),
               borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
               border: Border.all(
                 color: targeted
                     ? c.accentPrimary
                     : (isToday
-                        ? c.accentPrimary.withValues(alpha: 0.75)
-                        : (selected ? c.borderStrong : c.borderSubtle)),
+                          ? c.accentPrimary.withValues(alpha: 0.75)
+                          : (selected ? c.borderStrong : c.borderSubtle)),
                 width: 1,
               ),
             ),
@@ -1591,17 +1588,6 @@ class _DesktopDayCell extends StatelessWidget {
                             : (inFocusedMonth ? c.textPrimary : c.textMuted),
                       ),
                     ),
-                    const Spacer(),
-                    if (deadlineTasks.isNotEmpty)
-                      Tooltip(
-                        message:
-                            'Дедлайн (${deadlineTasks.length}): ${deadlineTasks.map((e) => e.title).join(', ')}',
-                        child: Icon(
-                          Icons.flag_rounded,
-                          size: 11,
-                          color: c.semanticDanger,
-                        ),
-                      ),
                   ],
                 ),
                 const SizedBox(height: 4),
@@ -1671,17 +1657,14 @@ class _CalendarTaskChip extends StatelessWidget {
     final closed = !task.isEvent && TaskStatus.fromValue(task.status).isClosed;
     final timePrefix =
         task.scheduledTime != null && task.scheduledTime!.isNotEmpty
-            ? '${task.scheduledTime} '
-            : '';
+        ? '${task.scheduledTime} '
+        : '';
 
     final Color bgColor;
     final Color borderColor;
     if (task.isEvent) {
       bgColor = c.accentPrimary.withValues(alpha: 0.14);
       borderColor = c.accentPrimary.withValues(alpha: 0.55);
-    } else if (isDeadlineOnly) {
-      bgColor = c.semanticDanger.withValues(alpha: 0.10);
-      borderColor = c.semanticDanger.withValues(alpha: 0.45);
     } else {
       bgColor = c.subtleBadgeSurface;
       borderColor = c.borderSubtle;
@@ -1696,20 +1679,17 @@ class _CalendarTaskChip extends StatelessWidget {
         decoration: BoxDecoration(
           color: bgColor,
           borderRadius: BorderRadius.circular(5),
-          border: Border.all(
-            color: borderColor,
-            width: 1,
-          ),
+          border: Border.all(color: borderColor, width: 1),
         ),
         child: Row(
           children: <Widget>[
-            if (task.isEvent)
-              Icon(Icons.event_rounded, size: 10, color: c.accentPrimary)
-            else if (isDeadlineOnly)
-              Icon(Icons.flag_rounded, size: 10, color: c.semanticDanger)
-            else
-              ColorDot(token: project?.colorToken ?? 'slate', size: 5),
-            const SizedBox(width: 5),
+            if (task.isEvent) ...<Widget>[
+              Icon(Icons.event_rounded, size: 10, color: c.accentPrimary),
+              const SizedBox(width: 5),
+            ] else if (isDeadlineOnly) ...<Widget>[
+              Icon(Icons.flag_rounded, size: 10, color: c.semanticDanger),
+              const SizedBox(width: 5),
+            ],
             Expanded(
               child: Text(
                 '$timePrefix${task.title}',
@@ -1722,18 +1702,32 @@ class _CalendarTaskChip extends StatelessWidget {
                 ),
               ),
             ),
-            if (hasDeadlineToday && !isDeadlineOnly && !task.isEvent)
+            if (hasDeadlineToday && !isDeadlineOnly && !task.isEvent) ...<Widget>[
+              const SizedBox(width: 4),
               Icon(Icons.flag_rounded, size: 10, color: c.semanticDanger),
+            ],
           ],
         ),
       ),
     );
 
-    if (isDeadlineOnly) return chip;
+    final deadlineLabel = LocalDate.tryParse(task.deadline)?.formatShortRussian();
+    final tooltipLines = <String>[
+      '$timePrefix${task.title}',
+      if (project != null) project!.name,
+      if (deadlineLabel != null) 'Дедлайн: $deadlineLabel',
+    ];
+    final tooltipChip = Tooltip(
+      message: tooltipLines.join('\n'),
+      waitDuration: const Duration(milliseconds: 350),
+      child: chip,
+    );
+
+    if (isDeadlineOnly) return tooltipChip;
     return TaskDraggableWrapper(
       task: task,
       feedbackWidth: 180,
-      child: chip,
+      child: tooltipChip,
     );
   }
 }
@@ -1785,9 +1779,8 @@ class _UnscheduledDesktopSidebar extends StatelessWidget {
                   children: <Widget>[
                     Text(
                       'Без даты',
-                      style: AppTypography.sectionTitle(c).copyWith(
-                        color: c.textPrimary,
-                      ),
+                      style: AppTypography.sectionTitle(c)
+                          .copyWith(color: c.textPrimary),
                     ),
                     const SizedBox(width: 6),
                     Text(
@@ -1819,8 +1812,9 @@ class _UnscheduledDesktopSidebar extends StatelessWidget {
                           final proj = t.projectId != null
                               ? projectById[t.projectId]
                               : null;
-                          final area =
-                              t.areaId != null ? areaById[t.areaId] : null;
+                          final area = t.areaId != null
+                              ? areaById[t.areaId]
+                              : null;
                           return TaskDraggableWrapper(
                             task: t,
                             feedbackWidth: 210,

@@ -87,8 +87,17 @@ class _HealthCorrelationChartState extends State<HealthCorrelationChart> {
                 final width = constraints.maxWidth;
                 int? indexAt(Offset pos) {
                   if (widget.points.isEmpty || width <= 0) return null;
-                  final step = width / widget.points.length;
-                  return (pos.dx / step)
+                  const plotLeft = _CorrelationPainter.leftAxisWidth;
+                  final plotWidth = math.max(
+                    24.0,
+                    width -
+                        _CorrelationPainter.leftAxisWidth -
+                        _CorrelationPainter.rightAxisWidth,
+                  );
+                  final localX = pos.dx - plotLeft;
+                  if (localX < 0 || localX > plotWidth) return null;
+                  final step = plotWidth / widget.points.length;
+                  return (localX / step)
                       .floor()
                       .clamp(0, widget.points.length - 1);
                 }
@@ -167,6 +176,9 @@ class _HealthCorrelationChartState extends State<HealthCorrelationChart> {
 }
 
 class _CorrelationPainter extends CustomPainter {
+  static const double leftAxisWidth = 34.0;
+  static const double rightAxisWidth = 36.0;
+
   final List<HealthDailyPoint> points;
   final HealthMetricKind metricKind;
   final int? hoveredIndex;
@@ -185,9 +197,7 @@ class _CorrelationPainter extends CustomPainter {
 
     const topPad = 12.0;
     const bottomPad = 20.0;
-    const leftAxisWidth = 34.0;
-    const rightAxisWidth = 36.0;
-    final plotLeft = leftAxisWidth;
+    const plotLeft = leftAxisWidth;
     final plotWidth =
         math.max(24.0, size.width - leftAxisWidth - rightAxisWidth);
     final chartHeight = math.max(12.0, size.height - topPad - bottomPad);

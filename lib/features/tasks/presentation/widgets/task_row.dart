@@ -19,6 +19,7 @@ class TaskRow extends StatefulWidget {
   final int autoUrgentDays;
   final LocalDate today;
   final bool selected;
+  final bool showUrgency;
   final LocalDate? hideScheduledDateIf;
   final String? hideProjectId;
   final String? hideAreaId;
@@ -41,6 +42,7 @@ class TaskRow extends StatefulWidget {
     this.subtaskTotal = 0,
     this.autoUrgentDays = 2,
     this.selected = false,
+    this.showUrgency = true,
     this.hideScheduledDateIf,
     this.hideProjectId,
     this.hideAreaId,
@@ -72,22 +74,21 @@ class _TaskRowState extends State<TaskRow> {
         ? scheduled
         : null;
     final deadline = LocalDate.tryParse(widget.task.deadline);
-    final isOverdueNow = TaskViewPredicates.isOverdue(widget.task, widget.today);
+    final isOverdueNow = TaskViewPredicates.isOverdue(
+      widget.task,
+      widget.today,
+    );
     final hasRecurrence =
         RecurrenceRule.tryParse(widget.task.recurrenceJson) != null;
 
-    final String? dotToken;
     final String? contextLabel;
     if (widget.project != null) {
       final hidden = widget.hideProjectId == widget.project!.id;
-      dotToken = hidden ? null : widget.project!.colorToken;
       contextLabel = hidden ? null : widget.project!.name;
     } else if (widget.area != null) {
       final hidden = widget.hideAreaId == widget.area!.id;
-      dotToken = hidden ? null : widget.area!.colorToken;
       contextLabel = hidden ? null : widget.area!.name;
     } else {
-      dotToken = null;
       contextLabel = null;
     }
 
@@ -166,23 +167,12 @@ class _TaskRowState extends State<TaskRow> {
                             color: c.semanticImportant,
                           ),
                         ],
-                        if (effectiveUrgent) ...<Widget>[
+                        if (widget.showUrgency && effectiveUrgent) ...<Widget>[
                           const SizedBox(width: 5),
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: <Widget>[
-                              Icon(
-                                Icons.bolt_rounded,
-                                size: 15,
-                                color: c.semanticDanger,
-                              ),
-                              if (autoUrgent && !widget.task.isUrgent)
-                                Icon(
-                                  Icons.schedule_rounded,
-                                  size: 11,
-                                  color: c.semanticWarning,
-                                ),
-                            ],
+                          Icon(
+                            Icons.bolt_rounded,
+                            size: 15,
+                            color: c.semanticDanger,
                           ),
                         ],
                       ],
@@ -200,47 +190,40 @@ class _TaskRowState extends State<TaskRow> {
                         crossAxisAlignment: WrapCrossAlignment.center,
                         children: <Widget>[
                           if (contextLabel != null)
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: <Widget>[
-                                ColorDot(token: dotToken, size: 6),
-                                const SizedBox(width: 5),
-                                Text(
-                                  contextLabel,
-                                  style: AppTypography.meta(c),
-                                ),
-                              ],
-                            ),
+                            Text(contextLabel, style: AppTypography.meta(c)),
                           if (visibleScheduled != null)
                             _DateChip(
                               icon: Icons.event_outlined,
                               label: visibleScheduled.formatRelativeRussian(
                                 relativeTo: widget.today,
                               ),
-                              color: !widget.task.isEvent &&
-                                      !isClosed &&
-                                      (visibleScheduled < widget.today ||
-                                          (visibleScheduled == widget.today &&
-                                              isOverdueNow))
-                                  ? c.semanticDanger
-                                  : c.textSecondary,
+                              color: c.textSecondary,
                             ),
                           if (widget.task.scheduledTime != null)
                             _DateChip(
                               icon: Icons.access_time_rounded,
                               label: widget.task.scheduledTime!,
-                              color: isOverdueNow
-                                  ? c.semanticDanger
-                                  : c.textSecondary,
+                              color: c.textSecondary,
                             ),
                           if (deadline != null)
                             _DateChip(
                               icon: Icons.flag_rounded,
-                              label:
-                                  'До ${deadline.formatRelativeRussian(relativeTo: widget.today)}',
-                              color: !isClosed
+                              label: deadline.formatRelativeRussian(
+                                relativeTo: widget.today,
+                              ),
+                              color: TaskUrgencyHelper.isDeadlineNear(
+                                widget.task,
+                                widget.today,
+                                thresholdDays: widget.autoUrgentDays,
+                              )
                                   ? c.semanticDanger
                                   : c.textSecondary,
+                            ),
+                          if (isOverdueNow)
+                            _DateChip(
+                              icon: Icons.warning_amber_rounded,
+                              label: 'Просрочено',
+                              color: c.textMuted,
                             ),
                           if (widget.subtaskTotal > 0)
                             Row(
@@ -273,9 +256,9 @@ class _TaskRowState extends State<TaskRow> {
                           for (final tag in widget.tags.take(3))
                             Text(
                               '#${tag.name}',
-                              style: AppTypography.meta(c).copyWith(
-                                color: c.dotTextColor(tag.colorToken),
-                              ),
+                              style: AppTypography.meta(
+                                c,
+                              ).copyWith(color: c.dotTextColor(tag.colorToken)),
                             ),
                         ],
                       ),
@@ -326,10 +309,7 @@ class _DateChip extends StatelessWidget {
       children: <Widget>[
         Icon(icon, size: 12, color: color),
         const SizedBox(width: 4),
-        Text(
-          label,
-          style: AppTypography.meta(c).copyWith(color: color),
-        ),
+        Text(label, style: AppTypography.meta(c).copyWith(color: color)),
       ],
     );
   }

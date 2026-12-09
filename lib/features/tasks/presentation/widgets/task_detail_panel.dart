@@ -208,9 +208,10 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
     final nextNormalized = next ?? '';
     if (nextNormalized == _lastSyncedDesc && _descSaveError == null) return;
     try {
-      await ref.read(taskRepositoryProvider).patchTask(taskId, <String, Object?>{
-        'descriptionMd': next,
-      });
+      await ref.read(taskRepositoryProvider).patchTask(
+        taskId,
+        <String, Object?>{'descriptionMd': next},
+      );
       _lastSyncedDesc = nextNormalized;
       if (mounted && _descSaveError != null) {
         setState(() => _descSaveError = null);
@@ -321,8 +322,9 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
     final defaultReminderOffsets = TaskReminderHelper.parseDefaultOffsets(
       settings?.defaultTaskRemindersJson,
     );
-    final taskCustomReminders =
-        TaskReminderHelper.parseOffsets(task.reminderOffsetsJson);
+    final taskCustomReminders = TaskReminderHelper.parseOffsets(
+      task.reminderOffsetsJson,
+    );
     final effectiveReminders = taskCustomReminders ?? defaultReminderOffsets;
 
     final today = LocalDate.today();
@@ -336,8 +338,7 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
         .where((tt) => tt.taskId == task.id)
         .map((tt) => tt.tagId)
         .toSet();
-    final taskSubtasks =
-        allSubtasks.where((s) => s.taskId == task.id).toList();
+    final taskSubtasks = allSubtasks.where((s) => s.taskId == task.id).toList();
     final projectSections = task.projectId == null
         ? const <Section>[]
         : sections.where((s) => s.projectId == task.projectId).toList();
@@ -363,9 +364,7 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
         color: widget.fullPage ? c.bgCanvas : c.bgSurface1,
         border: widget.fullPage
             ? null
-            : Border(
-                left: BorderSide(color: c.borderSubtle, width: 1),
-              ),
+            : Border(left: BorderSide(color: c.borderSubtle, width: 1)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -416,8 +415,9 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
                     ),
                   )
                 else
-                  PopupMenuButton<TaskStatus>(
+                  AppPopupMenuButton<TaskStatus>(
                     color: c.cardSurface,
+                    borderRadius: BorderRadius.circular(6),
                     onSelected: (s) {
                       if (s == TaskStatus.done) {
                         repo.toggleTaskCompletion(task, today: today);
@@ -434,7 +434,10 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
                       for (final s in TaskStatus.values)
                         PopupMenuItem<TaskStatus>(
                           value: s,
-                          child: Text(s.label, style: AppTypography.bodyDesktop(c)),
+                          child: Text(
+                            s.label,
+                            style: AppTypography.bodyDesktop(c),
+                          ),
                         ),
                     ],
                     child: Container(
@@ -452,9 +455,8 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
                         children: <Widget>[
                           Text(
                             taskStatus.label,
-                            style: AppTypography.meta(c).copyWith(
-                              color: c.textPrimary,
-                            ),
+                            style: AppTypography.meta(c)
+                                .copyWith(color: c.textPrimary),
                           ),
                           const SizedBox(width: 4),
                           Icon(
@@ -493,7 +495,7 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
                       }
                     },
                   ),
-                PopupMenuButton<String>(
+                AppPopupMenuButton<String>(
                   color: c.bgSurface2,
                   tooltip: 'Ещё',
                   onSelected: (action) async {
@@ -635,10 +637,8 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
                           children: <Widget>[
                             Text(
                               'Подзадачи',
-                              style: AppTypography.meta(c).copyWith(
-                                fontSize: 11.5,
-                                color: c.textMuted,
-                              ),
+                              style: AppTypography.meta(c)
+                                  .copyWith(fontSize: 11.5, color: c.textMuted),
                             ),
                             if (taskSubtasks.isNotEmpty) ...<Widget>[
                               const SizedBox(width: 6),
@@ -676,8 +676,10 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
                               final nextKey = newIndex < list.length - 1
                                   ? list[newIndex + 1].sortOrder
                                   : null;
-                              final newKey =
-                                  FractionalIndex.between(prevKey, nextKey);
+                              final newKey = FractionalIndex.between(
+                                prevKey,
+                                nextKey,
+                              );
                               await repo.reorderSubtask(
                                 subtaskId: moved.id,
                                 newSortOrder: newKey,
@@ -813,8 +815,9 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
                     return Container(
                       decoration: BoxDecoration(
                         color: c.cardSurface,
-                        borderRadius:
-                            BorderRadius.circular(AppSpacing.radiusCard),
+                        borderRadius: BorderRadius.circular(
+                          AppSpacing.radiusCard,
+                        ),
                         border: Border.all(color: c.borderSubtle, width: 1),
                       ),
                       child: Column(
@@ -878,8 +881,9 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
                   return Container(
                     decoration: BoxDecoration(
                       color: c.cardSurface,
-                      borderRadius:
-                          BorderRadius.circular(AppSpacing.radiusCard),
+                      borderRadius: BorderRadius.circular(
+                        AppSpacing.radiusCard,
+                      ),
                       border: Border.all(color: c.borderSubtle, width: 1),
                     ),
                     child: Column(
@@ -890,342 +894,283 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
                 }
 
                 final propertyRows = <Widget>[
-                      if (!task.isEvent) ...<Widget>[
-                        _PropertyRow(
-                          icon: Icons.timer_outlined,
-                          label: 'Дедлайн',
-                          child: _DateInlineValue(
-                            date: deadline,
-                            today: today,
-                            emptyLabel: '—',
-                            accentColor: deadline != null &&
-                                    deadline <= today &&
-                                    !taskStatus.isClosed
-                                ? c.semanticDanger
-                                : null,
-                            onPick: () => _pickDate(
-                              task,
-                              field: 'deadline',
-                              current: deadline,
+                  if (!task.isEvent) ...<Widget>[
+                    _PropertyRow(
+                      icon: Icons.timer_outlined,
+                      label: 'Дедлайн',
+                      child: _DateInlineValue(
+                        date: deadline,
+                        today: today,
+                        emptyLabel: '—',
+                        accentColor: deadline != null &&
+                                deadline <= today &&
+                                !taskStatus.isClosed
+                            ? c.semanticDanger
+                            : null,
+                        onPick: () => _pickDate(
+                          task,
+                          field: 'deadline',
+                          current: deadline,
+                        ),
+                        onToday: () =>
+                            repo.patchTask(task.id, <String, Object?>{
+                          'deadline': today.toIsoString(),
+                          'suppressAutoUrgent': false,
+                        }),
+                        onTomorrow: () =>
+                            repo.patchTask(task.id, <String, Object?>{
+                          'deadline': today.addDays(1).toIsoString(),
+                          'suppressAutoUrgent': false,
+                        }),
+                        onClear: deadline == null
+                            ? null
+                            : () => repo.patchTask(
+                                  task.id,
+                                  const <String, Object?>{
+                                    'deadline': null,
+                                    'suppressAutoUrgent': false,
+                                  },
+                                ),
+                      ),
+                    ),
+                    Divider(color: c.borderSubtle, height: 1),
+                  ],
+                  _PropertyRow(
+                    icon: Icons.event_outlined,
+                    label: task.isEvent ? 'Дата' : 'План',
+                    child: _DateInlineValue(
+                      date: scheduled,
+                      today: today,
+                      emptyLabel: '—',
+                      onPick: () => _pickDate(
+                        task,
+                        field: 'scheduledDate',
+                        current: scheduled,
+                      ),
+                      onToday: () => repo.patchTask(task.id, <String, Object?>{
+                        'scheduledDate': today.toIsoString(),
+                      }),
+                      onTomorrow: () =>
+                          repo.patchTask(task.id, <String, Object?>{
+                        'scheduledDate': today.addDays(1).toIsoString(),
+                      }),
+                      onClear: scheduled == null
+                          ? null
+                          : () => repo.patchTask(
+                                task.id,
+                                const <String, Object?>{'scheduledDate': null},
+                              ),
+                    ),
+                  ),
+                  Divider(color: c.borderSubtle, height: 1),
+                  _PropertyRow(
+                    icon: Icons.access_time_rounded,
+                    label: 'Время',
+                    child: AppPopupMenuButton<String>(
+                      color: c.cardSurface,
+                      onSelected: (choice) {
+                        if (choice == 'pick') {
+                          _pickTime(task);
+                        } else if (choice == 'clear') {
+                          repo.patchTask(task.id, const <String, Object?>{
+                            'scheduledTime': null,
+                          });
+                        } else {
+                          repo.patchTask(task.id, <String, Object?>{
+                            'scheduledTime': choice,
+                          });
+                        }
+                      },
+                      itemBuilder: (_) => <PopupMenuEntry<String>>[
+                        for (final preset in const <String>[
+                          '09:00',
+                          '12:00',
+                          '15:00',
+                          '18:00',
+                        ])
+                          PopupMenuItem<String>(
+                            value: preset,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                Icon(
+                                  task.scheduledTime == preset
+                                      ? Icons.check_rounded
+                                      : Icons.access_time_rounded,
+                                  size: 15,
+                                  color: task.scheduledTime == preset
+                                      ? c.accentPrimary
+                                      : c.textMuted,
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  preset,
+                                  style: AppTypography.bodyDesktop(c),
+                                ),
+                              ],
                             ),
-                            onToday: () => repo.patchTask(
-                              task.id,
-                              <String, Object?>{
-                                'deadline': today.toIsoString(),
-                                'suppressAutoUrgent': false,
-                              },
-                            ),
-                            onTomorrow: () => repo.patchTask(
-                              task.id,
-                              <String, Object?>{
-                                'deadline': today.addDays(1).toIsoString(),
-                                'suppressAutoUrgent': false,
-                              },
-                            ),
-                            onClear: deadline == null
-                                ? null
-                                : () => repo.patchTask(
-                                      task.id,
-                                      const <String, Object?>{
-                                        'deadline': null,
-                                        'suppressAutoUrgent': false,
-                                      },
-                                    ),
+                          ),
+                        const PopupMenuDivider(),
+                        PopupMenuItem<String>(
+                          value: 'pick',
+                          child: Text(
+                            'Выбрать время…',
+                            style: AppTypography.bodyDesktop(c),
                           ),
                         ),
-                        Divider(color: c.borderSubtle, height: 1),
+                        if (task.scheduledTime != null)
+                          PopupMenuItem<String>(
+                            value: 'clear',
+                            child: Text(
+                              'Очистить',
+                              style: AppTypography.bodyDesktop(c)
+                                  .copyWith(color: c.semanticDanger),
+                            ),
+                          ),
                       ],
-                      _PropertyRow(
-                        icon: Icons.event_outlined,
-                        label: task.isEvent ? 'Дата' : 'План',
-                        child: _DateInlineValue(
-                          date: scheduled,
-                          today: today,
-                          emptyLabel: '—',
-                          onPick: () => _pickDate(
-                            task,
-                            field: 'scheduledDate',
-                            current: scheduled,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Text(
+                            task.scheduledTime ?? '—',
+                            style: AppTypography.meta(c).copyWith(
+                              color: task.scheduledTime != null
+                                  ? c.textPrimary
+                                  : c.textSecondary,
+                            ),
                           ),
-                          onToday: () => repo.patchTask(
-                            task.id,
-                            <String, Object?>{'scheduledDate': today.toIsoString()},
+                          const SizedBox(width: 4),
+                          Icon(
+                            Icons.keyboard_arrow_down_rounded,
+                            size: 14,
+                            color: c.textMuted,
                           ),
-                          onTomorrow: () => repo.patchTask(
-                            task.id,
-                            <String, Object?>{
-                              'scheduledDate': today.addDays(1).toIsoString(),
-                            },
+                        ],
+                      ),
+                    ),
+                  ),
+                  if (taskCustomReminders != null ||
+                      _remindersExpanded ||
+                      _showExtraProperties) ...<Widget>[
+                    Divider(color: c.borderSubtle, height: 1),
+                    _PropertyRow(
+                      icon: Icons.notifications_none_rounded,
+                      label: 'Напоминания',
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => setState(
+                          () => _remindersExpanded = !_remindersExpanded,
+                        ),
+                        child: Row(
+                          children: <Widget>[
+                            Expanded(
+                              child: Text(
+                                taskCustomReminders == null
+                                    ? 'По умолч.: ${TaskReminderHelper.formatSummary(defaultReminderOffsets)}'
+                                    : TaskReminderHelper.formatSummary(
+                                        effectiveReminders,
+                                      ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: AppTypography.meta(c).copyWith(
+                                  color: effectiveReminders.isNotEmpty
+                                      ? c.accentPrimary
+                                      : c.textMuted,
+                                ),
+                              ),
+                            ),
+                            Icon(
+                              _remindersExpanded
+                                  ? Icons.keyboard_arrow_up_rounded
+                                  : Icons.keyboard_arrow_down_rounded,
+                              size: 15,
+                              color: c.textMuted,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    if (_remindersExpanded &&
+                        (taskCustomReminders != null ||
+                            _remindersExpanded ||
+                            _showExtraProperties))
+                      Container(
+                        padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+                        decoration: BoxDecoration(
+                          color: c.isLight
+                              ? c.bgSurface2
+                              : c.bgSurface1.withValues(alpha: 0.65),
+                          border: Border(
+                            top: BorderSide(color: c.borderSubtle, width: 1),
                           ),
-                          onClear: scheduled == null
-                              ? null
-                              : () => repo.patchTask(
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: <Widget>[
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: <Widget>[
+                                _MiniChoiceChip(
+                                  label: 'По умолчанию',
+                                  selected: taskCustomReminders == null,
+                                  onTap: () => repo.patchTask(
                                     task.id,
                                     const <String, Object?>{
-                                      'scheduledDate': null,
+                                      'reminderOffsetsJson': null,
                                     },
                                   ),
-                        ),
-                      ),
-                      Divider(color: c.borderSubtle, height: 1),
-                      _PropertyRow(
-                        icon: Icons.access_time_rounded,
-                        label: 'Время',
-                        child: PopupMenuButton<String>(
-                          color: c.cardSurface,
-                          onSelected: (choice) {
-                            if (choice == 'pick') {
-                              _pickTime(task);
-                            } else if (choice == 'clear') {
-                              repo.patchTask(
-                                task.id,
-                                const <String, Object?>{'scheduledTime': null},
-                              );
-                            } else {
-                              repo.patchTask(
-                                task.id,
-                                <String, Object?>{'scheduledTime': choice},
-                              );
-                            }
-                          },
-                          itemBuilder: (_) => <PopupMenuEntry<String>>[
-                            for (final preset in const <String>[
-                              '09:00',
-                              '12:00',
-                              '15:00',
-                              '18:00',
-                            ])
-                              PopupMenuItem<String>(
-                                value: preset,
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: <Widget>[
-                                    Icon(
-                                      task.scheduledTime == preset
-                                          ? Icons.check_rounded
-                                          : Icons.access_time_rounded,
-                                      size: 15,
-                                      color: task.scheduledTime == preset
-                                          ? c.accentPrimary
-                                          : c.textMuted,
+                                ),
+                                _MiniChoiceChip(
+                                  label: 'Выкл',
+                                  selected: taskCustomReminders != null &&
+                                      taskCustomReminders.isEmpty,
+                                  onTap: () => repo.patchTask(
+                                    task.id,
+                                    const <String, Object?>{
+                                      'reminderOffsetsJson': '[]',
+                                    },
+                                  ),
+                                ),
+                                for (final offset in <int>{
+                                  ...TaskReminderHelper.presets,
+                                  ...effectiveReminders,
+                                }.toList()
+                                  ..sort())
+                                  _MiniChoiceChip(
+                                    label: TaskReminderHelper.formatOffsetLabel(
+                                      offset,
                                     ),
-                                    const SizedBox(width: 8),
-                                    Text(
-                                      preset,
-                                      style: AppTypography.bodyDesktop(c),
+                                    selected: effectiveReminders.contains(
+                                      offset,
                                     ),
-                                  ],
-                                ),
-                              ),
-                            const PopupMenuDivider(),
-                            PopupMenuItem<String>(
-                              value: 'pick',
-                              child: Text(
-                                'Выбрать время…',
-                                style: AppTypography.bodyDesktop(c),
-                              ),
+                                    onTap: () {
+                                      final next = Set<int>.from(
+                                        effectiveReminders,
+                                      );
+                                      if (!next.add(offset)) {
+                                        next.remove(offset);
+                                      }
+                                      repo.patchTask(task.id, <String, Object?>{
+                                        'reminderOffsetsJson':
+                                            TaskReminderHelper.encodeOffsets(
+                                          next,
+                                        ),
+                                      });
+                                    },
+                                  ),
+                              ],
                             ),
-                            if (task.scheduledTime != null)
-                              PopupMenuItem<String>(
-                                value: 'clear',
-                                child: Text(
-                                  'Очистить',
-                                  style: AppTypography.bodyDesktop(c)
-                                      .copyWith(color: c.semanticDanger),
-                                ),
-                              ),
-                          ],
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: <Widget>[
-                              Text(
-                                task.scheduledTime ?? '—',
-                                style: AppTypography.meta(c).copyWith(
-                                  color: task.scheduledTime != null
-                                      ? c.textPrimary
-                                      : c.textSecondary,
-                                ),
-                              ),
-                              const SizedBox(width: 4),
-                              Icon(
-                                Icons.keyboard_arrow_down_rounded,
-                                size: 14,
-                                color: c.textMuted,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      if (taskCustomReminders != null ||
-                          _remindersExpanded ||
-                          _showExtraProperties) ...<Widget>[
-                        Divider(color: c.borderSubtle, height: 1),
-                        _PropertyRow(
-                          icon: Icons.notifications_none_rounded,
-                          label: 'Напоминания',
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: () => setState(
-                              () => _remindersExpanded = !_remindersExpanded,
-                            ),
-                            child: Row(
+                            const SizedBox(height: 8),
+                            Row(
                               children: <Widget>[
                                 Expanded(
-                                  child: Text(
-                                    taskCustomReminders == null
-                                        ? 'По умолч.: ${TaskReminderHelper.formatSummary(defaultReminderOffsets)}'
-                                        : TaskReminderHelper.formatSummary(
-                                            effectiveReminders,
-                                          ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: AppTypography.meta(c).copyWith(
-                                      color: effectiveReminders.isNotEmpty
-                                        ? c.accentPrimary
-                                        : c.textMuted,
-                                  ),
-                                ),
-                              ),
-                              Icon(
-                                _remindersExpanded
-                                    ? Icons.keyboard_arrow_up_rounded
-                                    : Icons.keyboard_arrow_down_rounded,
-                                size: 15,
-                                color: c.textMuted,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      if (_remindersExpanded &&
-                          (taskCustomReminders != null ||
-                              _remindersExpanded ||
-                              _showExtraProperties))
-                        Container(
-                          padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
-                          decoration: BoxDecoration(
-                            color: c.isLight
-                                ? c.bgSurface2
-                                : c.bgSurface1.withValues(alpha: 0.65),
-                            border: Border(
-                              top: BorderSide(color: c.borderSubtle, width: 1),
-                            ),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: <Widget>[
-                              Wrap(
-                                spacing: 6,
-                                runSpacing: 6,
-                                children: <Widget>[
-                                  _MiniChoiceChip(
-                                    label: 'По умолчанию',
-                                    selected: taskCustomReminders == null,
-                                    onTap: () => repo.patchTask(
-                                      task.id,
-                                      const <String, Object?>{
-                                        'reminderOffsetsJson': null,
-                                      },
-                                    ),
-                                  ),
-                                  _MiniChoiceChip(
-                                    label: 'Выкл',
-                                    selected: taskCustomReminders != null &&
-                                        taskCustomReminders.isEmpty,
-                                    onTap: () => repo.patchTask(
-                                      task.id,
-                                      const <String, Object?>{
-                                        'reminderOffsetsJson': '[]',
-                                      },
-                                    ),
-                                  ),
-                                  for (final offset in <int>{
-                                    ...TaskReminderHelper.presets,
-                                    ...effectiveReminders,
-                                  }.toList()
-                                    ..sort())
-                                    _MiniChoiceChip(
-                                      label:
-                                          TaskReminderHelper.formatOffsetLabel(
-                                        offset,
-                                      ),
-                                      selected:
-                                          effectiveReminders.contains(offset),
-                                      onTap: () {
-                                        final next = Set<int>.from(
-                                          effectiveReminders,
-                                        );
-                                        if (!next.add(offset)) {
-                                          next.remove(offset);
-                                        }
-                                        repo.patchTask(
-                                          task.id,
-                                          <String, Object?>{
-                                            'reminderOffsetsJson':
-                                                TaskReminderHelper.encodeOffsets(
-                                              next,
-                                            ),
-                                          },
-                                        );
-                                      },
-                                    ),
-                                ],
-                              ),
-                              const SizedBox(height: 8),
-                              Row(
-                                children: <Widget>[
-                                  Expanded(
-                                    child: AppInput(
-                                      controller: _customReminderController,
-                                      compact: true,
-                                      keyboardType: TextInputType.number,
-                                      hintText: 'За N...',
-                                      onSubmitted: (_) {
-                                        final val = int.tryParse(
-                                          _customReminderController.text.trim(),
-                                        );
-                                        if (val == null || val < 0) return;
-                                        final mins =
-                                            val * _customReminderUnitFactor;
-                                        if (mins > 525600) return;
-                                        _customReminderController.clear();
-                                        final next = <int>{
-                                          ...effectiveReminders,
-                                          mins,
-                                        };
-                                        repo.patchTask(
-                                          task.id,
-                                          <String, Object?>{
-                                            'reminderOffsetsJson':
-                                                TaskReminderHelper.encodeOffsets(
-                                              next,
-                                            ),
-                                          },
-                                        );
-                                      },
-                                    ),
-                                  ),
-                                  const SizedBox(width: 6),
-                                  for (final unit in const <(int, String)>[
-                                    (1, 'мин'),
-                                    (60, 'ч'),
-                                    (1440, 'дн'),
-                                  ]) ...<Widget>[
-                                    _MiniChoiceChip(
-                                      label: unit.$2,
-                                      selected:
-                                          _customReminderUnitFactor == unit.$1,
-                                      onTap: () => setState(
-                                        () =>
-                                            _customReminderUnitFactor = unit.$1,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 4),
-                                  ],
-                                  AppButton(
-                                    label: '+',
-                                    size: AppButtonSize.sm,
-                                    onPressed: () {
+                                  child: AppInput(
+                                    controller: _customReminderController,
+                                    compact: true,
+                                    keyboardType: TextInputType.number,
+                                    hintText: 'За N...',
+                                    onSubmitted: (_) {
                                       final val = int.tryParse(
                                         _customReminderController.text.trim(),
                                       );
@@ -1238,462 +1183,535 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
                                         ...effectiveReminders,
                                         mins,
                                       };
-                                      repo.patchTask(
-                                        task.id,
-                                        <String, Object?>{
-                                          'reminderOffsetsJson':
-                                              TaskReminderHelper.encodeOffsets(
-                                            next,
-                                          ),
-                                        },
-                                      );
+                                      repo.patchTask(task.id, <String, Object?>{
+                                        'reminderOffsetsJson':
+                                            TaskReminderHelper.encodeOffsets(
+                                          next,
+                                        ),
+                                      });
                                     },
                                   ),
-                                ],
-                              ),
-                              if (task.scheduledTime == null &&
-                                  (scheduled != null ||
-                                      deadline != null)) ...<Widget>[
-                                const SizedBox(height: 6),
-                                Text(
-                                  'Время не задано — напоминание сработает от 09:00',
-                                  style: AppTypography.meta(c).copyWith(
-                                    fontSize: 11,
-                                    color: c.textMuted,
+                                ),
+                                const SizedBox(width: 6),
+                                for (final unit in const <(int, String)>[
+                                  (1, 'мин'),
+                                  (60, 'ч'),
+                                  (1440, 'дн'),
+                                ]) ...<Widget>[
+                                  _MiniChoiceChip(
+                                    label: unit.$2,
+                                    selected:
+                                        _customReminderUnitFactor == unit.$1,
+                                    onTap: () => setState(
+                                      () => _customReminderUnitFactor = unit.$1,
+                                    ),
                                   ),
+                                  const SizedBox(width: 4),
+                                ],
+                                AppButton(
+                                  label: '+',
+                                  size: AppButtonSize.sm,
+                                  onPressed: () {
+                                    final val = int.tryParse(
+                                      _customReminderController.text.trim(),
+                                    );
+                                    if (val == null || val < 0) return;
+                                    final mins =
+                                        val * _customReminderUnitFactor;
+                                    if (mins > 525600) return;
+                                    _customReminderController.clear();
+                                    final next = <int>{
+                                      ...effectiveReminders,
+                                      mins,
+                                    };
+                                    repo.patchTask(task.id, <String, Object?>{
+                                      'reminderOffsetsJson':
+                                          TaskReminderHelper.encodeOffsets(
+                                        next,
+                                      ),
+                                    });
+                                  },
                                 ),
                               ],
-                            ],
-                          ),
-                        ),
-                      ],
-                      Divider(color: c.borderSubtle, height: 1),
-                      _PropertyRow(
-                        icon: Icons.flag_outlined,
-                        label: 'Приоритет',
-                        child: Wrap(
-                          spacing: 6,
-                          runSpacing: 4,
-                          children: <Widget>[
-                            _FlagToggleChip(
-                              icon: Icons.flag_rounded,
-                              label: 'Важно',
-                              active: task.isImportant,
-                              activeColor: c.semanticImportant,
-                              onTap: () => repo.patchTask(
-                                task.id,
-                                <String, Object?>{
-                                  'isImportant': !task.isImportant,
-                                },
-                              ),
                             ),
-                            if (!task.isEvent)
-                              _FlagToggleChip(
-                                icon: Icons.bolt_rounded,
-                                label: autoUrgent && !task.isUrgent
-                                    ? 'Срочно (авто)'
-                                    : 'Срочно',
-                                active: task.isUrgent || autoUrgent,
-                                activeColor: c.semanticDanger,
-                                trailingIcon: autoUrgent && !task.isUrgent
-                                    ? Icons.schedule_rounded
-                                    : null,
-                                onTap: () {
-                                  if (task.isUrgent) {
-                                    repo.patchTask(task.id, <String, Object?>{
-                                      'isUrgent': false,
-                                      if (autoUrgent) 'suppressAutoUrgent': true,
-                                    });
-                                  } else if (autoUrgent) {
-                                    repo.patchTask(task.id, <String, Object?>{
-                                      'suppressAutoUrgent': true,
-                                    });
-                                  } else {
-                                    repo.patchTask(task.id, <String, Object?>{
-                                      'isUrgent': true,
-                                    });
-                                  }
-                                },
+                            if (task.scheduledTime == null &&
+                                (scheduled != null ||
+                                    deadline != null)) ...<Widget>[
+                              const SizedBox(height: 6),
+                              Text(
+                                'Время не задано — напоминание сработает от 09:00',
+                                style: AppTypography.meta(c)
+                                    .copyWith(fontSize: 11, color: c.textMuted),
                               ),
+                            ],
                           ],
                         ),
                       ),
-                      if (recurrence != null ||
-                          _recurrenceExpanded ||
-                          _showExtraProperties) ...<Widget>[
-                        Divider(color: c.borderSubtle, height: 1),
-                        _PropertyRow(
-                          icon: Icons.repeat_rounded,
-                          label: 'Повтор',
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: () => setState(
-                              () => _recurrenceExpanded = !_recurrenceExpanded,
+                  ],
+                  Divider(color: c.borderSubtle, height: 1),
+                  _PropertyRow(
+                    icon: Icons.flag_outlined,
+                    label: 'Приоритет',
+                    child: Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      children: <Widget>[
+                        _FlagToggleChip(
+                          icon: Icons.flag_rounded,
+                          label: 'Важно',
+                          active: task.isImportant,
+                          activeColor: c.semanticImportant,
+                          onTap: () => repo.patchTask(
+                            task.id,
+                            <String, Object?>{'isImportant': !task.isImportant},
+                          ),
+                        ),
+                        if (!task.isEvent)
+                          _FlagToggleChip(
+                            icon: Icons.bolt_rounded,
+                            label: autoUrgent && !task.isUrgent
+                                ? 'Срочно (авто)'
+                                : 'Срочно',
+                            active: task.isUrgent || autoUrgent,
+                            activeColor: c.semanticDanger,
+                            onTap: () {
+                              if (task.isUrgent) {
+                                repo.patchTask(task.id, <String, Object?>{
+                                  'isUrgent': false,
+                                  if (autoUrgent) 'suppressAutoUrgent': true,
+                                });
+                              } else if (autoUrgent) {
+                                repo.patchTask(task.id, <String, Object?>{
+                                  'suppressAutoUrgent': true,
+                                });
+                              } else {
+                                repo.patchTask(task.id, <String, Object?>{
+                                  'isUrgent': true,
+                                });
+                              }
+                            },
+                          ),
+                      ],
+                    ),
+                  ),
+                  if (recurrence != null ||
+                      _recurrenceExpanded ||
+                      _showExtraProperties) ...<Widget>[
+                    Divider(color: c.borderSubtle, height: 1),
+                    _PropertyRow(
+                      icon: Icons.repeat_rounded,
+                      label: 'Повтор',
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => setState(
+                          () => _recurrenceExpanded = !_recurrenceExpanded,
+                        ),
+                        child: Row(
+                          children: <Widget>[
+                            Expanded(
+                              child: Text(
+                                recurrence?.formatRussian() ?? 'Нет',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: AppTypography.meta(c).copyWith(
+                                  color: recurrence != null
+                                      ? c.accentPrimary
+                                      : c.textSecondary,
+                                ),
+                              ),
                             ),
-                            child: Row(
+                            Icon(
+                              _recurrenceExpanded
+                                  ? Icons.keyboard_arrow_up_rounded
+                                  : Icons.keyboard_arrow_down_rounded,
+                              size: 15,
+                              color: c.textMuted,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    if (_recurrenceExpanded)
+                      Container(
+                        padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+                        decoration: BoxDecoration(
+                          color: c.isLight
+                              ? c.bgSurface2
+                              : c.bgSurface1.withValues(alpha: 0.65),
+                          border: Border(
+                            top: BorderSide(color: c.borderSubtle, width: 1),
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: <Widget>[
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
                               children: <Widget>[
-                                Expanded(
-                                  child: Text(
-                                    recurrence?.formatRussian() ?? 'Нет',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: AppTypography.meta(c).copyWith(
-                                      color: recurrence != null
-                                          ? c.accentPrimary
-                                          : c.textSecondary,
-                                    ),
+                                _MiniChoiceChip(
+                                  label: 'Нет',
+                                  selected: recurrence == null,
+                                  onTap: () => repo.patchTask(
+                                    task.id,
+                                    const <String, Object?>{
+                                      'recurrenceJson': null,
+                                    },
                                   ),
                                 ),
-                                Icon(
-                                  _recurrenceExpanded
-                                      ? Icons.keyboard_arrow_up_rounded
-                                      : Icons.keyboard_arrow_down_rounded,
-                                  size: 15,
-                                  color: c.textMuted,
+                                _MiniChoiceChip(
+                                  label: 'Ежедневно',
+                                  selected: recurrence?.mode ==
+                                          RecurrenceMode.calendar &&
+                                      recurrence?.unit == RecurrenceUnit.daily,
+                                  onTap: () =>
+                                      repo.patchTask(task.id, <String, Object?>{
+                                    'recurrenceJson': const RecurrenceRule(
+                                      mode: RecurrenceMode.calendar,
+                                      unit: RecurrenceUnit.daily,
+                                    ).toJsonString(),
+                                  }),
+                                ),
+                                _MiniChoiceChip(
+                                  label: 'Еженедельно',
+                                  selected: recurrence?.mode ==
+                                          RecurrenceMode.calendar &&
+                                      recurrence?.unit == RecurrenceUnit.weekly,
+                                  onTap: () {
+                                    final anchorWd =
+                                        (scheduled ?? deadline ?? today)
+                                            .weekday;
+                                    repo.patchTask(task.id, <String, Object?>{
+                                      'recurrenceJson': RecurrenceRule(
+                                        mode: RecurrenceMode.calendar,
+                                        unit: RecurrenceUnit.weekly,
+                                        weekdays: <int>[anchorWd],
+                                      ).toJsonString(),
+                                    });
+                                  },
+                                ),
+                                _MiniChoiceChip(
+                                  label: 'Ежемесячно',
+                                  selected: recurrence?.mode ==
+                                          RecurrenceMode.calendar &&
+                                      recurrence?.unit ==
+                                          RecurrenceUnit.monthly,
+                                  onTap: () =>
+                                      repo.patchTask(task.id, <String, Object?>{
+                                    'recurrenceJson': _buildMonthlyRule(
+                                      task: task,
+                                      anchor: RecurrenceDateAnchor.fixed,
+                                    ).toJsonString(),
+                                  }),
+                                ),
+                                _MiniChoiceChip(
+                                  label: 'Ежегодно',
+                                  selected: recurrence?.mode ==
+                                          RecurrenceMode.calendar &&
+                                      recurrence?.unit == RecurrenceUnit.yearly,
+                                  onTap: () =>
+                                      repo.patchTask(task.id, <String, Object?>{
+                                    'recurrenceJson': const RecurrenceRule(
+                                      mode: RecurrenceMode.calendar,
+                                      unit: RecurrenceUnit.yearly,
+                                    ).toJsonString(),
+                                  }),
+                                ),
+                                _MiniChoiceChip(
+                                  label: 'Через 3 дн. после',
+                                  selected: recurrence?.mode ==
+                                          RecurrenceMode.afterCompletion &&
+                                      recurrence?.interval == 3,
+                                  onTap: () =>
+                                      repo.patchTask(task.id, <String, Object?>{
+                                    'recurrenceJson': const RecurrenceRule(
+                                      mode: RecurrenceMode.afterCompletion,
+                                      unit: RecurrenceUnit.daily,
+                                      interval: 3,
+                                    ).toJsonString(),
+                                  }),
                                 ),
                               ],
                             ),
-                          ),
-                        ),
-                        if (_recurrenceExpanded)
-                          Container(
-                          padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
-                          decoration: BoxDecoration(
-                            color: c.isLight
-                                ? c.bgSurface2
-                                : c.bgSurface1.withValues(alpha: 0.65),
-                            border: Border(
-                              top: BorderSide(color: c.borderSubtle, width: 1),
-                            ),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: <Widget>[
+                            if (recurrence != null &&
+                                recurrence.mode == RecurrenceMode.calendar &&
+                                recurrence.unit ==
+                                    RecurrenceUnit.weekly) ...<Widget>[
+                              const SizedBox(height: 8),
+                              Text(
+                                'Дни недели',
+                                style: AppTypography.meta(c)
+                                    .copyWith(fontSize: 11, color: c.textMuted),
+                              ),
+                              const SizedBox(height: 5),
+                              Wrap(
+                                spacing: 4,
+                                runSpacing: 4,
+                                children: <Widget>[
+                                  for (var wd = 1; wd <= 7; wd++)
+                                    _MiniChoiceChip(
+                                      label:
+                                          LocalDate.shortWeekdayNames[wd - 1],
+                                      selected: recurrence.weekdays.contains(
+                                        wd,
+                                      ),
+                                      onTap: () {
+                                        final nextDays = Set<int>.from(
+                                          recurrence.weekdays,
+                                        );
+                                        if (!nextDays.add(wd)) {
+                                          nextDays.remove(wd);
+                                        }
+                                        final sorted = nextDays.toList()
+                                          ..sort();
+                                        repo.patchTask(
+                                          task.id,
+                                          <String, Object?>{
+                                            'recurrenceJson': RecurrenceRule(
+                                              mode: RecurrenceMode.calendar,
+                                              unit: RecurrenceUnit.weekly,
+                                              interval: recurrence.interval,
+                                              weekdays: sorted,
+                                            ).toJsonString(),
+                                          },
+                                        );
+                                      },
+                                    ),
+                                ],
+                              ),
+                            ],
+                            if (recurrence != null &&
+                                recurrence.mode == RecurrenceMode.calendar &&
+                                recurrence.unit ==
+                                    RecurrenceUnit.monthly) ...<Widget>[
+                              const SizedBox(height: 8),
+                              Text(
+                                'Режим дат месяца',
+                                style: AppTypography.meta(c)
+                                    .copyWith(fontSize: 11, color: c.textMuted),
+                              ),
+                              const SizedBox(height: 5),
                               Wrap(
                                 spacing: 6,
                                 runSpacing: 6,
                                 children: <Widget>[
-                                  _MiniChoiceChip(
-                                    label: 'Нет',
-                                    selected: recurrence == null,
-                                    onTap: () => repo.patchTask(
-                                      task.id,
-                                      const <String, Object?>{
-                                        'recurrenceJson': null,
-                                      },
-                                    ),
-                                  ),
-                                  _MiniChoiceChip(
-                                    label: 'Ежедневно',
-                                    selected: recurrence?.mode ==
-                                            RecurrenceMode.calendar &&
-                                        recurrence?.unit ==
-                                            RecurrenceUnit.daily,
-                                    onTap: () => repo.patchTask(
-                                      task.id,
-                                      <String, Object?>{
-                                        'recurrenceJson': const RecurrenceRule(
-                                          mode: RecurrenceMode.calendar,
-                                          unit: RecurrenceUnit.daily,
+                                  for (final anchor
+                                      in RecurrenceDateAnchor.values)
+                                    _MiniChoiceChip(
+                                      label: anchor.label,
+                                      selected: recurrence.dateAnchor == anchor,
+                                      onTap: () => repo
+                                          .patchTask(task.id, <String, Object?>{
+                                        'recurrenceJson': _buildMonthlyRule(
+                                          task: task,
+                                          anchor: anchor,
+                                          explicitDayOfMonth: anchor ==
+                                                  RecurrenceDateAnchor.relative
+                                              ? scheduled?.day
+                                              : recurrence.dayOfMonth,
+                                          explicitDeadlineDay: anchor ==
+                                                  RecurrenceDateAnchor.relative
+                                              ? deadline?.day
+                                              : recurrence.deadlineDayOfMonth,
                                         ).toJsonString(),
-                                      },
+                                      }),
                                     ),
-                                  ),
                                   _MiniChoiceChip(
-                                    label: 'Еженедельно',
-                                    selected: recurrence?.mode ==
-                                            RecurrenceMode.calendar &&
-                                        recurrence?.unit ==
-                                            RecurrenceUnit.weekly,
+                                    label: '1-й день',
+                                    selected: recurrence.dayOfMonth == 1 ||
+                                        recurrence.deadlineDayOfMonth == 1,
                                     onTap: () {
-                                      final anchorWd =
-                                          (scheduled ?? deadline ?? today)
-                                              .weekday;
-                                      repo.patchTask(
-                                        task.id,
-                                        <String, Object?>{
-                                          'recurrenceJson': RecurrenceRule(
-                                            mode: RecurrenceMode.calendar,
-                                            unit: RecurrenceUnit.weekly,
-                                            weekdays: <int>[anchorWd],
-                                          ).toJsonString(),
-                                        },
-                                      );
-                                    },
-                                  ),
-                                  _MiniChoiceChip(
-                                    label: 'Ежемесячно',
-                                    selected: recurrence?.mode ==
-                                            RecurrenceMode.calendar &&
-                                        recurrence?.unit ==
-                                            RecurrenceUnit.monthly,
-                                    onTap: () => repo.patchTask(
-                                      task.id,
-                                      <String, Object?>{
+                                      final isFirst = recurrence.dayOfMonth ==
+                                              1 ||
+                                          recurrence.deadlineDayOfMonth == 1;
+                                      repo.patchTask(task.id, <String, Object?>{
                                         'recurrenceJson': _buildMonthlyRule(
                                           task: task,
                                           anchor: RecurrenceDateAnchor.fixed,
+                                          explicitDayOfMonth: isFirst
+                                              ? scheduled?.day
+                                              : ((scheduled != null ||
+                                                      deadline == null)
+                                                  ? 1
+                                                  : null),
+                                          explicitDeadlineDay: isFirst
+                                              ? deadline?.day
+                                              : (deadline != null ? 1 : null),
                                         ).toJsonString(),
-                                      },
-                                    ),
+                                      });
+                                    },
                                   ),
                                   _MiniChoiceChip(
-                                    label: 'Ежегодно',
-                                    selected: recurrence?.mode ==
-                                            RecurrenceMode.calendar &&
-                                        recurrence?.unit ==
-                                            RecurrenceUnit.yearly,
-                                    onTap: () => repo.patchTask(
-                                      task.id,
-                                      <String, Object?>{
-                                        'recurrenceJson': const RecurrenceRule(
-                                          mode: RecurrenceMode.calendar,
-                                          unit: RecurrenceUnit.yearly,
+                                    label: 'Последний день',
+                                    selected: recurrence.dayOfMonth == -1 ||
+                                        recurrence.deadlineDayOfMonth == -1,
+                                    onTap: () {
+                                      final isLast = recurrence.dayOfMonth ==
+                                              -1 ||
+                                          recurrence.deadlineDayOfMonth == -1;
+                                      repo.patchTask(task.id, <String, Object?>{
+                                        'recurrenceJson': _buildMonthlyRule(
+                                          task: task,
+                                          anchor: RecurrenceDateAnchor.fixed,
+                                          explicitDayOfMonth: isLast
+                                              ? scheduled?.day
+                                              : ((scheduled != null ||
+                                                      deadline == null)
+                                                  ? -1
+                                                  : null),
+                                          explicitDeadlineDay: isLast
+                                              ? deadline?.day
+                                              : (deadline != null ? -1 : null),
                                         ).toJsonString(),
-                                      },
-                                    ),
-                                  ),
-                                  _MiniChoiceChip(
-                                    label: 'Через 3 дн. после',
-                                    selected: recurrence?.mode ==
-                                            RecurrenceMode.afterCompletion &&
-                                        recurrence?.interval == 3,
-                                    onTap: () => repo.patchTask(
-                                      task.id,
-                                      <String, Object?>{
-                                        'recurrenceJson': const RecurrenceRule(
-                                          mode: RecurrenceMode.afterCompletion,
-                                          unit: RecurrenceUnit.daily,
-                                          interval: 3,
-                                        ).toJsonString(),
-                                      },
-                                    ),
+                                      });
+                                    },
                                   ),
                                 ],
                               ),
-                              if (recurrence != null &&
-                                  recurrence.mode == RecurrenceMode.calendar &&
-                                  recurrence.unit ==
-                                      RecurrenceUnit.weekly) ...<Widget>[
-                                const SizedBox(height: 8),
-                                Text(
-                                  'Дни недели',
-                                  style: AppTypography.meta(c).copyWith(
-                                    fontSize: 11,
-                                    color: c.textMuted,
-                                  ),
-                                ),
-                                const SizedBox(height: 5),
-                                Wrap(
-                                  spacing: 4,
-                                  runSpacing: 4,
-                                  children: <Widget>[
-                                    for (var wd = 1; wd <= 7; wd++)
-                                      _MiniChoiceChip(
-                                        label: LocalDate
-                                            .shortWeekdayNames[wd - 1],
-                                        selected:
-                                            recurrence.weekdays.contains(wd),
-                                        onTap: () {
-                                          final nextDays = Set<int>.from(
-                                            recurrence.weekdays,
-                                          );
-                                          if (!nextDays.add(wd)) {
-                                            nextDays.remove(wd);
-                                          }
-                                          final sorted = nextDays.toList()
-                                            ..sort();
-                                          repo.patchTask(
-                                            task.id,
-                                            <String, Object?>{
-                                              'recurrenceJson': RecurrenceRule(
-                                                mode: RecurrenceMode.calendar,
-                                                unit: RecurrenceUnit.weekly,
-                                                interval: recurrence.interval,
-                                                weekdays: sorted,
-                                              ).toJsonString(),
-                                            },
-                                          );
-                                        },
-                                      ),
-                                  ],
-                                ),
-                              ],
-                              if (recurrence != null &&
-                                  recurrence.mode == RecurrenceMode.calendar &&
-                                  recurrence.unit ==
-                                      RecurrenceUnit.monthly) ...<Widget>[
-                                const SizedBox(height: 8),
-                                Text(
-                                  'Режим дат месяца',
-                                  style: AppTypography.meta(c).copyWith(
-                                    fontSize: 11,
-                                    color: c.textMuted,
-                                  ),
-                                ),
-                                const SizedBox(height: 5),
-                                Wrap(
-                                  spacing: 6,
-                                  runSpacing: 6,
-                                  children: <Widget>[
-                                    for (final anchor
-                                        in RecurrenceDateAnchor.values)
-                                      _MiniChoiceChip(
-                                        label: anchor.label,
-                                        selected:
-                                            recurrence.dateAnchor == anchor,
-                                        onTap: () => repo.patchTask(
-                                          task.id,
-                                          <String, Object?>{
-                                            'recurrenceJson': _buildMonthlyRule(
-                                              task: task,
-                                              anchor: anchor,
-                                              explicitDayOfMonth:
-                                                  anchor ==
-                                                          RecurrenceDateAnchor
-                                                              .relative
-                                                      ? scheduled?.day
-                                                      : recurrence.dayOfMonth,
-                                              explicitDeadlineDay:
-                                                  anchor ==
-                                                          RecurrenceDateAnchor
-                                                              .relative
-                                                      ? deadline?.day
-                                                      : recurrence
-                                                          .deadlineDayOfMonth,
-                                            ).toJsonString(),
-                                          },
-                                        ),
-                                      ),
-                                    _MiniChoiceChip(
-                                      label: '1-й день',
-                                      selected: recurrence.dayOfMonth == 1 ||
-                                          recurrence.deadlineDayOfMonth == 1,
-                                      onTap: () {
-                                        final isFirst =
-                                            recurrence.dayOfMonth == 1 ||
-                                                recurrence.deadlineDayOfMonth ==
-                                                    1;
-                                        repo.patchTask(
-                                          task.id,
-                                          <String, Object?>{
-                                            'recurrenceJson': _buildMonthlyRule(
-                                              task: task,
-                                              anchor: RecurrenceDateAnchor.fixed,
-                                              explicitDayOfMonth: isFirst
-                                                  ? scheduled?.day
-                                                  : ((scheduled != null ||
-                                                          deadline == null)
-                                                      ? 1
-                                                      : null),
-                                              explicitDeadlineDay: isFirst
-                                                  ? deadline?.day
-                                                  : (deadline != null
-                                                      ? 1
-                                                      : null),
-                                            ).toJsonString(),
-                                          },
-                                        );
-                                      },
-                                    ),
-                                    _MiniChoiceChip(
-                                      label: 'Последний день',
-                                      selected: recurrence.dayOfMonth == -1 ||
-                                          recurrence.deadlineDayOfMonth == -1,
-                                      onTap: () {
-                                        final isLast =
-                                            recurrence.dayOfMonth == -1 ||
-                                                recurrence.deadlineDayOfMonth ==
-                                                    -1;
-                                        repo.patchTask(
-                                          task.id,
-                                          <String, Object?>{
-                                            'recurrenceJson': _buildMonthlyRule(
-                                              task: task,
-                                              anchor: RecurrenceDateAnchor.fixed,
-                                              explicitDayOfMonth: isLast
-                                                  ? scheduled?.day
-                                                  : ((scheduled != null ||
-                                                          deadline == null)
-                                                      ? -1
-                                                      : null),
-                                              explicitDeadlineDay: isLast
-                                                  ? deadline?.day
-                                                  : (deadline != null
-                                                      ? -1
-                                                      : null),
-                                            ).toJsonString(),
-                                          },
-                                        );
-                                      },
-                                    ),
-                                      ],
-                                    ),
-                                  ],
-                                ],
-                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                  ],
+                  Divider(color: c.borderSubtle, height: 1),
+                  _PropertyRow(
+                    icon: Icons.folder_outlined,
+                    label: 'Проект',
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: AppPopupMenuButton<String>(
+                        color: c.cardSurface,
+                        onSelected: (val) {
+                          if (val == 'none') {
+                            repo.patchTask(task.id, const <String, Object?>{
+                              'projectId': null,
+                              'sectionId': null,
+                            });
+                          } else {
+                            final pr =
+                                projects.where((p) => p.id == val).firstOrNull;
+                            repo.patchTask(task.id, <String, Object?>{
+                              'projectId': val,
+                              'sectionId': null,
+                              if (pr?.areaId != null) 'areaId': pr!.areaId,
+                            });
+                          }
+                        },
+                        itemBuilder: (_) => <PopupMenuEntry<String>>[
+                          PopupMenuItem<String>(
+                            value: 'none',
+                            child: Text(
+                              'Без проекта',
+                              style: AppTypography.bodyDesktop(c),
+                            ),
+                          ),
+                          for (final pr in projects)
+                            PopupMenuItem<String>(
+                              value: pr.id,
+                              child: Text(pr.name,
+                                  style: AppTypography.bodyDesktop(c)),
                             ),
                         ],
-                        Divider(color: c.borderSubtle, height: 1),
-                        _PropertyRow(
-                          icon: Icons.folder_outlined,
-                        label: 'Проект',
-                        child: PopupMenuButton<String>(
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            Flexible(
+                              child: Text(
+                                project?.name ?? 'Без проекта',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: AppTypography.meta(c).copyWith(
+                                  color: project != null
+                                      ? c.textPrimary
+                                      : c.textSecondary,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (projectSections.isNotEmpty) ...<Widget>[
+                    Divider(color: c.borderSubtle, height: 1),
+                    _PropertyRow(
+                      icon: Icons.view_stream_outlined,
+                      label: 'Секция',
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: AppPopupMenuButton<String>(
                           color: c.cardSurface,
-                          onSelected: (val) {
-                            if (val == 'none') {
-                              repo.patchTask(task.id, const <String, Object?>{
-                                'projectId': null,
-                                'sectionId': null,
-                              });
-                            } else {
-                              final pr = projects
-                                  .where((p) => p.id == val)
-                                  .firstOrNull;
+                          onSelected: (val) =>
                               repo.patchTask(task.id, <String, Object?>{
-                                'projectId': val,
-                                'sectionId': null,
-                                if (pr?.areaId != null) 'areaId': pr!.areaId,
-                              });
-                            }
-                          },
+                            'sectionId': val == 'none' ? null : val,
+                          }),
                           itemBuilder: (_) => <PopupMenuEntry<String>>[
                             PopupMenuItem<String>(
                               value: 'none',
                               child: Text(
-                                'Без проекта',
+                                'Без секции',
                                 style: AppTypography.bodyDesktop(c),
                               ),
                             ),
-                            for (final pr in projects)
+                            for (final sec in projectSections)
                               PopupMenuItem<String>(
-                                value: pr.id,
-                                child: Row(
-                                  children: <Widget>[
-                                    ColorDot(token: pr.colorToken, size: 6),
-                                    const SizedBox(width: 8),
-                                    Text(
-                                      pr.name,
-                                      style: AppTypography.bodyDesktop(c),
-                                    ),
-                                  ],
+                                value: sec.id,
+                                child: Text(
+                                  sec.name,
+                                  style: AppTypography.bodyDesktop(c),
                                 ),
+                              ),
+                          ],
+                          child: Text(
+                            section?.name ?? 'Без секции',
+                            style: AppTypography.meta(c).copyWith(
+                              color: section != null
+                                  ? c.textPrimary
+                                  : c.textSecondary,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                  if (areas.isNotEmpty) ...<Widget>[
+                    Divider(color: c.borderSubtle, height: 1),
+                    _PropertyRow(
+                      icon: Icons.workspaces_outlined,
+                      label: 'Сфера',
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: AppPopupMenuButton<String>(
+                          color: c.cardSurface,
+                          onSelected: (val) =>
+                              repo.patchTask(task.id, <String, Object?>{
+                            'areaId': val == 'none' ? null : val,
+                          }),
+                          itemBuilder: (_) => <PopupMenuEntry<String>>[
+                            PopupMenuItem<String>(
+                              value: 'none',
+                              child: Text(
+                                'Без сферы',
+                                style: AppTypography.bodyDesktop(c),
+                              ),
+                            ),
+                            for (final a in areas)
+                              PopupMenuItem<String>(
+                                value: a.id,
+                                child: Text(a.name,
+                                    style: AppTypography.bodyDesktop(c)),
                               ),
                           ],
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: <Widget>[
-                              if (project != null) ...<Widget>[
-                                ColorDot(token: project.colorToken, size: 6),
-                                const SizedBox(width: 6),
-                              ],
                               Flexible(
                                 child: Text(
-                                  project?.name ?? 'Без проекта',
+                                  area?.name ?? 'Без сферы',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: AppTypography.meta(c).copyWith(
-                                    color: project != null
+                                    color: area != null
                                         ? c.textPrimary
                                         : c.textSecondary,
                                   ),
@@ -1703,97 +1721,70 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
                           ),
                         ),
                       ),
-                      if (projectSections.isNotEmpty) ...<Widget>[
-                        Divider(color: c.borderSubtle, height: 1),
-                        _PropertyRow(
-                          icon: Icons.view_stream_outlined,
-                          label: 'Секция',
-                          child: PopupMenuButton<String>(
-                            color: c.cardSurface,
-                            onSelected: (val) => repo.patchTask(
-                              task.id,
-                              <String, Object?>{
-                                'sectionId': val == 'none' ? null : val,
-                              },
-                            ),
-                            itemBuilder: (_) => <PopupMenuEntry<String>>[
-                              PopupMenuItem<String>(
-                                value: 'none',
-                                child: Text(
-                                  'Без секции',
-                                  style: AppTypography.bodyDesktop(c),
-                                ),
-                              ),
-                              for (final sec in projectSections)
-                                PopupMenuItem<String>(
-                                  value: sec.id,
-                                  child: Text(
-                                    sec.name,
-                                    style: AppTypography.bodyDesktop(c),
-                                  ),
-                                ),
-                            ],
+                    ),
+                  ],
+                  if (!task.isEvent &&
+                      (linkedHabit != null ||
+                          _showExtraProperties)) ...<Widget>[
+                    Divider(color: c.borderSubtle, height: 1),
+                    _PropertyRow(
+                      icon: Icons.loop_rounded,
+                      label: 'Привычка',
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: AppPopupMenuButton<String>(
+                          color: c.cardSurface,
+                          onSelected: (val) =>
+                            repo.patchTask(task.id, <String, Object?>{
+                          'linkedHabitId': val == 'none' ? null : val,
+                        }),
+                        itemBuilder: (_) => <PopupMenuEntry<String>>[
+                          PopupMenuItem<String>(
+                            value: 'none',
                             child: Text(
-                              section?.name ?? 'Без секции',
-                              style: AppTypography.meta(c).copyWith(
-                                color: section != null
-                                    ? c.textPrimary
-                                    : c.textSecondary,
-                              ),
+                              'Не связана',
+                              style: AppTypography.bodyDesktop(c),
                             ),
                           ),
-                        ),
-                      ],
-                      if (areas.isNotEmpty) ...<Widget>[
-                        Divider(color: c.borderSubtle, height: 1),
-                        _PropertyRow(
-                          icon: Icons.workspaces_outlined,
-                          label: 'Сфера',
-                          child: PopupMenuButton<String>(
-                            color: c.cardSurface,
-                            onSelected: (val) => repo.patchTask(
-                              task.id,
-                              <String, Object?>{
-                                'areaId': val == 'none' ? null : val,
-                              },
-                            ),
-                            itemBuilder: (_) => <PopupMenuEntry<String>>[
-                              PopupMenuItem<String>(
-                                value: 'none',
-                                child: Text(
-                                  'Без сферы',
-                                  style: AppTypography.bodyDesktop(c),
-                                ),
-                              ),
-                              for (final a in areas)
-                                PopupMenuItem<String>(
-                                  value: a.id,
-                                  child: Row(
-                                    children: <Widget>[
-                                      ColorDot(token: a.colorToken, size: 6),
-                                      const SizedBox(width: 8),
-                                      Text(
-                                        a.name,
-                                        style: AppTypography.bodyDesktop(c),
-                                      ),
-                                    ],
+                          for (final h in habits)
+                            PopupMenuItem<String>(
+                              value: h.id,
+                              child: Row(
+                                children: <Widget>[
+                                  ColorDot(token: h.colorToken, size: 6),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      h.name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: AppTypography.bodyDesktop(c),
+                                    ),
                                   ),
-                                ),
-                            ],
-                            child: Row(
+                                ],
+                              ),
+                            ),
+                        ],
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Row(
                               mainAxisSize: MainAxisSize.min,
                               children: <Widget>[
-                                if (area != null) ...<Widget>[
-                                  ColorDot(token: area.colorToken, size: 6),
+                                if (linkedHabit != null) ...<Widget>[
+                                  ColorDot(
+                                    token: linkedHabit.colorToken,
+                                    size: 6,
+                                  ),
                                   const SizedBox(width: 6),
                                 ],
                                 Flexible(
                                   child: Text(
-                                    area?.name ?? 'Без сферы',
+                                    linkedHabit?.name ?? 'Не связана',
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: AppTypography.meta(c).copyWith(
-                                      color: area != null
+                                      color: linkedHabit != null
                                           ? c.textPrimary
                                           : c.textSecondary,
                                     ),
@@ -1801,261 +1792,189 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
                                 ),
                               ],
                             ),
+                            if (linkedHabit != null)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 2),
+                                child: Text(
+                                  'Выполнение задачи отметит привычку',
+                                  style: AppTypography.meta(c).copyWith(
+                                    fontSize: 10.5,
+                                    color: c.textMuted,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      ),
+                    ),
+                  ],
+                  if (attachedTagIds.isNotEmpty ||
+                      _tagsExpanded ||
+                      _showExtraProperties) ...<Widget>[
+                    Divider(color: c.borderSubtle, height: 1),
+                    _PropertyRow(
+                      icon: Icons.tag_rounded,
+                      label: 'Теги',
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () =>
+                            setState(() => _tagsExpanded = !_tagsExpanded),
+                        child: Row(
+                          children: <Widget>[
+                            Expanded(
+                              child: attachedTagIds.isEmpty
+                                  ? Text(
+                                      'Добавить тег',
+                                      style: AppTypography.meta(c)
+                                          .copyWith(color: c.textMuted),
+                                    )
+                                  : Wrap(
+                                      spacing: 6,
+                                      runSpacing: 4,
+                                      children: <Widget>[
+                                        for (final t in tags.where(
+                                          (tg) =>
+                                              attachedTagIds.contains(tg.id),
+                                        ))
+                                          Text(
+                                            '#${t.name}',
+                                            style:
+                                                AppTypography.meta(c).copyWith(
+                                              color: c.dotTextColor(
+                                                t.colorToken,
+                                              ),
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                            ),
+                            Icon(
+                              _tagsExpanded
+                                  ? Icons.keyboard_arrow_up_rounded
+                                  : Icons.keyboard_arrow_down_rounded,
+                              size: 15,
+                              color: c.textMuted,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    if (_tagsExpanded)
+                      Container(
+                        padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+                        decoration: BoxDecoration(
+                          color: c.isLight
+                              ? c.bgSurface2
+                              : c.bgSurface1.withValues(alpha: 0.65),
+                          border: Border(
+                            top: BorderSide(color: c.borderSubtle, width: 1),
                           ),
                         ),
-                      ],
-                      if (!task.isEvent &&
-                          (linkedHabit != null || _showExtraProperties)) ...<Widget>[
-                        Divider(color: c.borderSubtle, height: 1),
-                        _PropertyRow(
-                          icon: Icons.loop_rounded,
-                          label: 'Привычка',
-                          child: PopupMenuButton<String>(
-                            color: c.cardSurface,
-                            onSelected: (val) => repo.patchTask(
-                              task.id,
-                              <String, Object?>{
-                                'linkedHabitId': val == 'none' ? null : val,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: <Widget>[
+                            if (tags.isNotEmpty) ...<Widget>[
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 6,
+                                children: <Widget>[
+                                  for (final tag in tags)
+                                    _MiniChoiceChip(
+                                      label: '#${tag.name}',
+                                      colorToken: tag.colorToken,
+                                      selected: attachedTagIds.contains(tag.id),
+                                      onTap: () => repo.setTaskTag(
+                                        taskId: task.id,
+                                        tagId: tag.id,
+                                        attached: !attachedTagIds.contains(
+                                          tag.id,
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                              const SizedBox(height: 8),
+                            ],
+                            AppInput(
+                              controller: _newTagController,
+                              compact: true,
+                              hintText: '+ Новый тег и Enter',
+                              onSubmitted: (value) async {
+                                final clean = value.trim().replaceFirst(
+                                      RegExp(r'^#'),
+                                      '',
+                                    );
+                                if (clean.isEmpty) return;
+                                _newTagController.clear();
+                                final tagId = await repo.ensureTag(clean);
+                                await repo.setTaskTag(
+                                  taskId: task.id,
+                                  tagId: tagId,
+                                  attached: true,
+                                );
                               },
                             ),
-                            itemBuilder: (_) => <PopupMenuEntry<String>>[
-                              PopupMenuItem<String>(
-                                value: 'none',
-                                child: Text(
-                                  'Не связана',
-                                  style: AppTypography.bodyDesktop(c),
-                                ),
-                              ),
-                              for (final h in habits)
-                                PopupMenuItem<String>(
-                                  value: h.id,
-                                  child: Row(
-                                    children: <Widget>[
-                                      ColorDot(token: h.colorToken, size: 6),
-                                      const SizedBox(width: 8),
-                                      Expanded(
-                                        child: Text(
-                                          h.name,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: AppTypography.bodyDesktop(c),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                            ],
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: <Widget>[
-                                Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: <Widget>[
-                                    if (linkedHabit != null) ...<Widget>[
-                                      ColorDot(
-                                        token: linkedHabit.colorToken,
-                                        size: 6,
-                                      ),
-                                      const SizedBox(width: 6),
-                                    ],
-                                    Flexible(
-                                      child: Text(
-                                        linkedHabit?.name ?? 'Не связана',
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: AppTypography.meta(c).copyWith(
-                                          color: linkedHabit != null
-                                              ? c.textPrimary
-                                              : c.textSecondary,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                if (linkedHabit != null)
-                                  Padding(
-                                    padding: const EdgeInsets.only(top: 2),
-                                    child: Text(
-                                      'Выполнение задачи отметит привычку',
-                                      style: AppTypography.meta(c).copyWith(
-                                        fontSize: 10.5,
-                                        color: c.textMuted,
-                                      ),
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ),
+                          ],
                         ),
-                      ],
-                      if (attachedTagIds.isNotEmpty ||
-                          _tagsExpanded ||
-                          _showExtraProperties) ...<Widget>[
-                        Divider(color: c.borderSubtle, height: 1),
-                        _PropertyRow(
-                          icon: Icons.tag_rounded,
-                          label: 'Теги',
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: () =>
-                                setState(() => _tagsExpanded = !_tagsExpanded),
-                            child: Row(
-                              children: <Widget>[
-                                Expanded(
-                                  child: attachedTagIds.isEmpty
-                                      ? Text(
-                                          'Добавить тег',
-                                          style: AppTypography.meta(c)
-                                              .copyWith(color: c.textMuted),
-                                        )
-                                      : Wrap(
-                                          spacing: 6,
-                                          runSpacing: 4,
-                                          children: <Widget>[
-                                            for (final t in tags.where(
-                                              (tg) =>
-                                                  attachedTagIds.contains(tg.id),
-                                            ))
-                                              Text(
-                                                '#${t.name}',
-                                                style: AppTypography.meta(c)
-                                                    .copyWith(
-                                                  color: c.dotTextColor(
-                                                    t.colorToken,
-                                                  ),
-                                                ),
-                                              ),
-                                          ],
-                                        ),
-                                ),
-                                Icon(
-                                  _tagsExpanded
-                                      ? Icons.keyboard_arrow_up_rounded
-                                      : Icons.keyboard_arrow_down_rounded,
-                                  size: 15,
-                                  color: c.textMuted,
-                                ),
-                              ],
-                            ),
-                          ),
+                      ),
+                  ],
+                  if (taskCustomReminders == null ||
+                      recurrence == null ||
+                      (!task.isEvent && linkedHabit == null) ||
+                      attachedTagIds.isEmpty) ...<Widget>[
+                    Divider(color: c.borderSubtle, height: 1),
+                    InkWell(
+                      onTap: () => setState(
+                        () => _showExtraProperties = !_showExtraProperties,
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
                         ),
-                        if (_tagsExpanded)
-                          Container(
-                            padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
-                            decoration: BoxDecoration(
-                              color: c.isLight
-                                  ? c.bgSurface2
-                                  : c.bgSurface1.withValues(alpha: 0.65),
-                              border: Border(
-                                top: BorderSide(color: c.borderSubtle, width: 1),
-                              ),
+                        child: Row(
+                          children: <Widget>[
+                            Icon(
+                              _showExtraProperties
+                                  ? Icons.expand_less_rounded
+                                  : Icons.tune_rounded,
+                              size: 14,
+                              color: c.textMuted,
                             ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: <Widget>[
-                                if (tags.isNotEmpty) ...<Widget>[
-                                  Wrap(
-                                    spacing: 6,
-                                    runSpacing: 6,
-                                    children: <Widget>[
-                                      for (final tag in tags)
-                                        _MiniChoiceChip(
-                                          label: '#${tag.name}',
-                                          colorToken: tag.colorToken,
-                                          selected:
-                                              attachedTagIds.contains(tag.id),
-                                          onTap: () => repo.setTaskTag(
-                                            taskId: task.id,
-                                            tagId: tag.id,
-                                            attached:
-                                                !attachedTagIds.contains(tag.id),
-                                          ),
-                                        ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 8),
-                                ],
-                                AppInput(
-                                  controller: _newTagController,
-                                  compact: true,
-                                  hintText: '+ Новый тег и Enter',
-                                  onSubmitted: (value) async {
-                                    final clean = value
-                                        .trim()
-                                        .replaceFirst(RegExp(r'^#'), '');
-                                    if (clean.isEmpty) return;
-                                    _newTagController.clear();
-                                    final tagId = await repo.ensureTag(clean);
-                                    await repo.setTaskTag(
-                                      taskId: task.id,
-                                      tagId: tagId,
-                                      attached: true,
-                                    );
-                                  },
-                                ),
-                              ],
+                            const SizedBox(width: 7),
+                            Text(
+                              _showExtraProperties
+                                  ? 'Скрыть пустые свойства'
+                                  : 'Ещё свойства',
+                              style: AppTypography.meta(
+                                c,
+                              ).copyWith(fontSize: 12, color: c.textSecondary),
                             ),
-                          ),
-                      ],
-                      if (taskCustomReminders == null ||
-                          recurrence == null ||
-                          (!task.isEvent && linkedHabit == null) ||
-                          attachedTagIds.isEmpty) ...<Widget>[
-                        Divider(color: c.borderSubtle, height: 1),
-                        InkWell(
-                          onTap: () => setState(
-                            () => _showExtraProperties = !_showExtraProperties,
-                          ),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 8,
-                            ),
-                            child: Row(
-                              children: <Widget>[
-                                Icon(
-                                  _showExtraProperties
-                                      ? Icons.expand_less_rounded
-                                      : Icons.tune_rounded,
-                                  size: 14,
-                                  color: c.textMuted,
-                                ),
-                                const SizedBox(width: 7),
-                                Text(
-                                  _showExtraProperties
-                                      ? 'Скрыть пустые свойства'
-                                      : 'Ещё свойства',
-                                  style: AppTypography.meta(c).copyWith(
-                                    fontSize: 12,
-                                    color: c.textSecondary,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
+                          ],
                         ),
-                      ],
+                      ),
+                    ),
+                  ],
                 ];
 
-                final propertiesSection = buildPropertiesContainer(propertyRows);
+                final propertiesSection = buildPropertiesContainer(
+                  propertyRows,
+                );
 
                 Widget buildDescriptionHeader() => Row(
                       children: <Widget>[
                         Text(
                           'Описание',
-                          style: AppTypography.meta(c).copyWith(
-                            fontSize: 11.5,
-                            color: c.textMuted,
-                          ),
+                          style: AppTypography.meta(c)
+                              .copyWith(fontSize: 11.5, color: c.textMuted),
                         ),
                         if (_descSaveError != null) ...<Widget>[
                           const SizedBox(width: 8),
                           Text(
                             _descSaveError!,
                             style: AppTypography.meta(c).copyWith(
-                              fontSize: 11,
-                              color: c.semanticDanger,
-                            ),
+                                fontSize: 11, color: c.semanticDanger),
                           ),
                           const SizedBox(width: 6),
                           GestureDetector(
@@ -2090,9 +2009,7 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
                             child: Text(
                               _previewMarkdown ? 'Редактор' : 'Markdown',
                               style: AppTypography.meta(c).copyWith(
-                                fontSize: 11,
-                                color: c.accentPrimary,
-                              ),
+                                  fontSize: 11, color: c.accentPrimary),
                             ),
                           ),
                         ),
@@ -2183,13 +2100,15 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
                                         !_propertiesExpanded,
                                   ),
                                   child: Padding(
-                                    padding:
-                                        const EdgeInsets.symmetric(vertical: 4),
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 4,
+                                    ),
                                     child: Row(
                                       children: <Widget>[
                                         Icon(
                                           _propertiesExpanded
-                                              ? Icons.keyboard_arrow_down_rounded
+                                              ? Icons
+                                                  .keyboard_arrow_down_rounded
                                               : Icons
                                                   .keyboard_arrow_right_rounded,
                                           size: 16,
@@ -2210,8 +2129,9 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
                                           const SizedBox(width: 10),
                                           Expanded(
                                             child: Text(
-                                              propertiesSummaryParts
-                                                  .join(' · '),
+                                              propertiesSummaryParts.join(
+                                                ' · ',
+                                              ),
                                               maxLines: 1,
                                               overflow: TextOverflow.ellipsis,
                                               style: AppTypography.meta(c)
@@ -2316,10 +2236,8 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
                     const SizedBox(height: 12),
                     Text(
                       'Свойства',
-                      style: AppTypography.meta(c).copyWith(
-                        fontSize: 11.5,
-                        color: c.textMuted,
-                      ),
+                      style: AppTypography.meta(c)
+                          .copyWith(fontSize: 11.5, color: c.textMuted),
                     ),
                     const SizedBox(height: 6),
                     propertiesSection,
@@ -2395,10 +2313,8 @@ class _PropertyRow extends StatelessWidget {
                     label,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: AppTypography.meta(c).copyWith(
-                      fontSize: 12,
-                      color: c.textSecondary,
-                    ),
+                    style: AppTypography.meta(c)
+                        .copyWith(fontSize: 12, color: c.textSecondary),
                   ),
                 ),
               ],
@@ -2438,7 +2354,7 @@ class _DateInlineValue extends StatelessWidget {
     final label = date == null
         ? emptyLabel
         : date!.formatRelativeRussian(relativeTo: today);
-    return PopupMenuButton<String>(
+    return AppPopupMenuButton<String>(
       color: c.cardSurface,
       onSelected: (choice) {
         switch (choice) {
@@ -2471,8 +2387,8 @@ class _DateInlineValue extends StatelessWidget {
             value: 'clear',
             child: Text(
               'Очистить',
-              style:
-                  AppTypography.bodyDesktop(c).copyWith(color: c.semanticDanger),
+              style: AppTypography.bodyDesktop(c)
+                  .copyWith(color: c.semanticDanger),
             ),
           ),
         ],
@@ -2488,11 +2404,7 @@ class _DateInlineValue extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 4),
-          Icon(
-            Icons.keyboard_arrow_down_rounded,
-            size: 14,
-            color: c.textMuted,
-          ),
+          Icon(Icons.keyboard_arrow_down_rounded, size: 14, color: c.textMuted),
         ],
       ),
     );
@@ -2501,7 +2413,6 @@ class _DateInlineValue extends StatelessWidget {
 
 class _FlagToggleChip extends StatelessWidget {
   final IconData icon;
-  final IconData? trailingIcon;
   final String label;
   final bool active;
   final Color activeColor;
@@ -2513,7 +2424,6 @@ class _FlagToggleChip extends StatelessWidget {
     required this.active,
     required this.activeColor,
     required this.onTap,
-    this.trailingIcon,
   });
 
   @override
@@ -2547,10 +2457,6 @@ class _FlagToggleChip extends StatelessWidget {
                   color: active ? c.textPrimary : c.textSecondary,
                 ),
               ),
-              if (trailingIcon != null) ...<Widget>[
-                const SizedBox(width: 4),
-                Icon(trailingIcon, size: 12, color: c.semanticWarning),
-              ],
             ],
           ),
         ),

@@ -11,6 +11,7 @@ import '../../core/widgets/widgets.dart';
 import '../../data/db/app_database.dart';
 import '../../data/db/trash_service.dart';
 import '../../data/sync/sync_providers.dart';
+import '../../platform/platform_info.dart';
 import '../goals/presentation/goals_providers.dart';
 import '../habits/domain/habit_engine.dart';
 import '../habits/domain/habit_models.dart';
@@ -239,11 +240,13 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
                 onOpenTask: (t) {
                   if (isDesktop) {
                     setState(() => _selectedTaskId = t.id);
+                  } else if (PlatformInfo.isWindows) {
+                    ref.read(fullWindowTaskIdProvider.notifier).select(t.id);
                   } else {
                     openTaskDetailObsidian(context, taskId: t.id);
                   }
                 },
-                onOpenTaskFullScreen: isDesktop
+                onOpenTaskFullScreen: (isDesktop || PlatformInfo.isWindows)
                     ? (t) {
                         setState(() => _selectedTaskId = t.id);
                         ref
@@ -276,6 +279,8 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
                   messenger?.hideCurrentSnackBar();
                   messenger?.showSnackBar(
                     SnackBar(
+                      duration: const Duration(seconds: 4),
+                      persist: false,
                       content: const Text('Перемещено в корзину на 7 дней'),
                       action: SnackBarAction(
                         label: 'Отменить',
@@ -309,6 +314,8 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
                   messenger?.hideCurrentSnackBar();
                   messenger?.showSnackBar(
                     SnackBar(
+                      duration: const Duration(seconds: 4),
+                      persist: false,
                       content: const Text('Перемещено в корзину на 7 дней'),
                       action: SnackBarAction(
                         label: 'Отменить',

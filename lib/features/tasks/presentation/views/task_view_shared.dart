@@ -213,7 +213,6 @@ class _CompactTaskCardState extends State<CompactTaskCard> {
     final effectiveUrgent = widget.task.isUrgent || autoUrgent;
     final scheduled = LocalDate.tryParse(widget.task.scheduledDate);
     final deadline = LocalDate.tryParse(widget.task.deadline);
-    final dotToken = widget.project?.colorToken ?? widget.area?.colorToken;
     final contextName = widget.project?.name ?? widget.area?.name;
 
     return MouseRegion(
@@ -232,7 +231,9 @@ class _CompactTaskCardState extends State<CompactTaskCard> {
             color: widget.selected
                 ? c.activeFill
                 : (_hovered
-                    ? (c.isLight ? c.bgSurface1 : c.bgSurface3.withValues(alpha: 0.72))
+                    ? (c.isLight
+                        ? c.bgSurface1
+                        : c.bgSurface3.withValues(alpha: 0.72))
                     : c.cardSurface),
             borderRadius: BorderRadius.circular(AppSpacing.radiusCard),
             border: Border.all(
@@ -323,45 +324,18 @@ class _CompactTaskCardState extends State<CompactTaskCard> {
                         message: autoUrgent && !widget.task.isUrgent
                             ? 'Авто-срочно по дедлайну'
                             : 'Срочно',
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            Icon(
-                              Icons.bolt_rounded,
-                              size: 14,
-                              color: c.semanticDanger,
-                            ),
-                            if (autoUrgent && !widget.task.isUrgent)
-                              Icon(
-                                Icons.schedule_rounded,
-                                size: 11,
-                                color: c.semanticWarning,
-                              ),
-                          ],
-                        ),
+                        child: Icon(Icons.bolt_rounded,
+                            size: 14, color: c.semanticDanger),
                       ),
                     if (contextName != null)
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          ColorDot(token: dotToken, size: 6),
-                          const SizedBox(width: 4),
-                          Text(
-                            contextName,
-                            style: AppTypography.meta(c).copyWith(fontSize: 11),
-                          ),
-                        ],
-                      ),
+                      Text(contextName, style: AppTypography.meta(c)),
                     if (scheduled != null)
                       Text(
-                        scheduled.formatRelativeRussian(relativeTo: widget.today),
+                        scheduled.formatRelativeRussian(
+                            relativeTo: widget.today),
                         style: AppTypography.meta(c).copyWith(
                           fontSize: 11,
-                          color: !widget.task.isEvent &&
-                                  scheduled < widget.today &&
-                                  !isClosed
-                              ? c.semanticDanger
-                              : c.textSecondary,
+                          color: c.textSecondary,
                         ),
                       ),
                     if (widget.task.scheduledTime != null)
@@ -379,7 +353,9 @@ class _CompactTaskCardState extends State<CompactTaskCard> {
                           Icon(
                             Icons.flag_rounded,
                             size: 11,
-                            color: !isClosed
+                            color: TaskUrgencyHelper.isDeadlineNear(
+                                    widget.task, widget.today,
+                                    thresholdDays: widget.autoUrgentDays)
                                 ? c.semanticDanger
                                 : c.textSecondary,
                           ),
@@ -390,7 +366,9 @@ class _CompactTaskCardState extends State<CompactTaskCard> {
                             ),
                             style: AppTypography.meta(c).copyWith(
                               fontSize: 11,
-                              color: !isClosed
+                              color: TaskUrgencyHelper.isDeadlineNear(
+                                      widget.task, widget.today,
+                                      thresholdDays: widget.autoUrgentDays)
                                   ? c.semanticDanger
                                   : c.textSecondary,
                             ),

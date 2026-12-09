@@ -50,6 +50,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   final _davPassCtrl = TextEditingController();
   final _githubRepoCtrl = TextEditingController();
   final _customReminderCtrl = TextEditingController();
+  final _customFontCtrl = TextEditingController();
   int _customReminderUnitFactor = 1440; // 1 = min, 60 = hour, 1440 = day
   bool _davCredsLoaded = false;
   bool _davServerExpanded = false;
@@ -90,6 +91,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     _davPassCtrl.dispose();
     _githubRepoCtrl.dispose();
     _customReminderCtrl.dispose();
+    _customFontCtrl.dispose();
     super.dispose();
   }
 
@@ -142,6 +144,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     messenger?.showSnackBar(
       SnackBar(
         duration: const Duration(seconds: 5),
+        persist: false,
         content: const Text('Полный сброс данных через 5 секунд...'),
         action: SnackBarAction(
           label: 'Отменить',
@@ -194,7 +197,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 
   Future<void> _refreshLocalBackups() async {
-    if (!mounted) return;
+    if (!context.mounted) return;
     setState(() => _loadingAutoBackups = true);
     try {
       final list = await ref.read(localBackupServiceProvider).listBackups();
@@ -212,19 +215,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   Future<String?> _pickWindowsJsonFilePath() async {
     if (!PlatformInfo.isWindows) return null;
     try {
-      final result = await Process.run(
-        'powershell',
-        <String>[
-          '-NoProfile',
-          '-STA',
-          '-Command',
-          'Add-Type -AssemblyName System.Windows.Forms; '
-              '\$d = New-Object System.Windows.Forms.OpenFileDialog; '
-              '\$d.Filter = "JSON файлы (*.json)|*.json|Все файлы (*.*)|*.*"; '
-              '\$d.Title = "Выберите файл резервной копии Organizer"; '
-              'if (\$d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output \$d.FileName }',
-        ],
-      );
+      final result = await Process.run('powershell', <String>[
+        '-NoProfile',
+        '-STA',
+        '-Command',
+        'Add-Type -AssemblyName System.Windows.Forms; '
+            '\$d = New-Object System.Windows.Forms.OpenFileDialog; '
+            '\$d.Filter = "JSON файлы (*.json)|*.json|Все файлы (*.*)|*.*"; '
+            '\$d.Title = "Выберите файл резервной копии Organizer"; '
+            'if (\$d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output \$d.FileName }',
+      ]);
       if (result.exitCode == 0) {
         final out = result.stdout.toString().trim();
         if (out.isNotEmpty) return out;
@@ -332,8 +332,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                               icon: Icons.folder_open_rounded,
                               variant: AppButtonVariant.primary,
                               onPressed: () async {
-                                final picked =
-                                    await _pickWindowsJsonFilePath();
+                                final picked = await _pickWindowsJsonFilePath();
                                 if (picked == null || !ctx.mounted) return;
                                 Navigator.of(ctx).pop();
                                 await _restoreFromFile(File(picked));
@@ -421,9 +420,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                         p.basename(f.path),
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
-                                        style: AppTypography.meta(c).copyWith(
-                                          color: c.textPrimary,
-                                        ),
+                                        style: AppTypography.meta(c)
+                                            .copyWith(color: c.textPrimary),
                                       ),
                                     ),
                                     Icon(
@@ -490,19 +488,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final url = _davUrlCtrl.text.trim();
     final user = _davUserCtrl.text.trim();
     final pass = _davPassCtrl.text;
-    ref.read(uiPrefsProvider.notifier).setWebDavConfig(
-          url: url,
-          username: user,
-          password: pass,
-        );
+    ref
+        .read(uiPrefsProvider.notifier)
+        .setWebDavConfig(url: url, username: user, password: pass);
     final prefs = ref.read(uiPrefsProvider);
     if (prefs.webDavEnabled && prefs.webDavConfig.isValid) {
       setState(() => _busy = true);
       try {
-        await ref.read(syncCoordinatorProvider).configureWebDav(
-              prefs.webDavConfig,
-              syncImmediately: syncNow,
-            );
+        await ref
+            .read(syncCoordinatorProvider)
+            .configureWebDav(prefs.webDavConfig, syncImmediately: syncNow);
         if (mounted) _showSnack('Параметры WebDAV сохранены');
       } finally {
         if (mounted) setState(() => _busy = false);
@@ -541,10 +536,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       entityType: SyncEntityType.appSettings,
       entityId: 'singleton',
       op: SyncOp.patch,
-      fields: <String, Object?>{
-        ...fields,
-        'updatedAt': now,
-      },
+      fields: <String, Object?>{...fields, 'updatedAt': now},
     );
   }
 
@@ -627,7 +619,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                               AppChoiceChip(
                                 label: 'Бэкап и импорт',
                                 selected: false,
-                                onTap: () => _scrollToSection(_backupSectionKey),
+                                onTap: () =>
+                                    _scrollToSection(_backupSectionKey),
                               ),
                               AppChoiceChip(
                                 label: 'Правила',
@@ -673,10 +666,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                     Expanded(
                                       child: Text(
                                         syncStatus.label,
-                                        style: AppTypography.bodyDesktop(c)
-                                            .copyWith(
-                                          fontWeight: FontWeight.w500,
-                                        ),
+                                        style: AppTypography.bodyDesktop(
+                                          c,
+                                        ).copyWith(fontWeight: FontWeight.w500),
                                       ),
                                     ),
                                   ],
@@ -705,548 +697,616 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                         ],
                                       ),
                                     ),
-                                  Switch(
-                                    value: uiPrefs.webDavEnabled,
-                                    onChanged: (val) async {
-                                      ref
-                                          .read(uiPrefsProvider.notifier)
-                                          .setWebDavConfig(enabled: val);
-                                      if (val &&
-                                          !ref
-                                              .read(uiPrefsProvider)
-                                              .webDavConfig
-                                              .isValid) {
-                                        setState(
-                                          () => _davServerExpanded = true,
-                                        );
-                                        return;
-                                      }
-                                      await ref
-                                          .read(syncCoordinatorProvider)
-                                          .configureWebDav(
-                                            val
-                                                ? ref
-                                                    .read(uiPrefsProvider)
-                                                    .webDavConfig
-                                                : null,
+                                    Switch(
+                                      value: uiPrefs.webDavEnabled,
+                                      onChanged: (val) async {
+                                        ref
+                                            .read(uiPrefsProvider.notifier)
+                                            .setWebDavConfig(enabled: val);
+                                        if (val &&
+                                            !ref
+                                                .read(uiPrefsProvider)
+                                                .webDavConfig
+                                                .isValid) {
+                                          setState(
+                                            () => _davServerExpanded = true,
                                           );
-                                    },
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 12),
-                              Wrap(
-                                spacing: 8,
-                                runSpacing: 8,
-                                children: <Widget>[
-                                  AppButton(
-                                    label: 'Синхронизировать сейчас',
-                                    variant: AppButtonVariant.primary,
-                                    size: AppButtonSize.sm,
-                                    onPressed: (_busy ||
-                                            !uiPrefs.webDavEnabled ||
-                                            !uiPrefs.webDavConfig.isValid)
-                                        ? null
-                                        : () async {
-                                            setState(() => _busy = true);
-                                            await ref
-                                                .read(syncCoordinatorProvider)
-                                                .syncNow();
-                                            if (mounted) {
-                                              setState(() => _busy = false);
-                                              final st = ref.read(
-                                                syncStatusProvider,
-                                              );
-                                              _showSnack(
-                                                st.state ==
-                                                        SyncConnectionState
-                                                            .error
-                                                    ? (st.errorMessage ??
-                                                        'Ошибка синхронизации')
-                                                    : 'WebDAV синхронизация выполнена',
-                                              );
-                                            }
-                                          },
-                                  ),
-                                  AppButton(
-                                    label: _testingDav
-                                        ? 'Проверка...'
-                                        : 'Проверить подключение',
-                                    size: AppButtonSize.sm,
-                                    onPressed: _testingDav
-                                        ? null
-                                        : _testWebDavConnection,
-                                  ),
-                                  AppButton(
-                                    label: (_davServerExpanded ||
-                                            (uiPrefs.webDavEnabled &&
-                                                !uiPrefs.webDavConfig.isValid))
-                                        ? 'Скрыть сервер'
-                                        : 'Настроить провайдера',
-                                    variant: AppButtonVariant.ghost,
-                                    size: AppButtonSize.sm,
-                                    onPressed: () => setState(
-                                      () => _davServerExpanded =
-                                          !_davServerExpanded,
+                                          return;
+                                        }
+                                        await ref
+                                            .read(syncCoordinatorProvider)
+                                            .configureWebDav(
+                                              val
+                                                  ? ref
+                                                      .read(uiPrefsProvider)
+                                                      .webDavConfig
+                                                  : null,
+                                            );
+                                      },
                                     ),
-                                  ),
-                                  AppButton(
-                                    label: _advancedSyncExpanded
-                                        ? 'Скрыть доп.'
-                                        : 'Дополнительно',
-                                    variant: AppButtonVariant.ghost,
-                                    size: AppButtonSize.sm,
-                                    onPressed: () => setState(
-                                      () => _advancedSyncExpanded =
-                                          !_advancedSyncExpanded,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              if (_advancedSyncExpanded) ...<Widget>[
-                                const SizedBox(height: 10),
-                                Container(
-                                  width: double.infinity,
-                                  padding: const EdgeInsets.all(10),
-                                  decoration: BoxDecoration(
-                                    color: c.bgSurface2,
-                                    borderRadius: BorderRadius.circular(
-                                      AppSpacing.radiusControl,
-                                    ),
-                                    border: Border.all(
-                                      color: c.borderSubtle,
-                                      width: 1,
-                                    ),
-                                  ),
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: <Widget>[
-                                      if (settings?.deviceId != null)
-                                        Text(
-                                          'ID устройства: ${settings!.deviceId}',
-                                          style: AppTypography.meta(c).copyWith(
-                                            color: c.textSecondary,
-                                          ),
-                                        ),
-                                      if (uiPrefs.webDavUrl.isNotEmpty) ...<Widget>[
-                                        const SizedBox(height: 4),
-                                        Text(
-                                          'URL сервера: ${uiPrefs.webDavUrl}',
-                                          style: AppTypography.meta(c).copyWith(
-                                            color: c.textMuted,
-                                          ),
-                                        ),
-                                      ],
-                                    ],
-                                  ),
+                                  ],
                                 ),
-                              ],
-                              if (_davServerExpanded ||
-                                  (uiPrefs.webDavEnabled &&
-                                      !uiPrefs.webDavConfig.isValid)) ...<Widget>[
-                                const SizedBox(height: 14),
-                                Divider(color: c.borderSubtle, height: 1),
                                 const SizedBox(height: 12),
-                                Text(
-                                  'Провайдер WebDAV',
-                                  style: AppTypography.meta(c),
-                                ),
-                                const SizedBox(height: 6),
-                                Row(
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 8,
                                   children: <Widget>[
-                                    for (final preset
-                                        in WebDavProviderPreset.values) ...<Widget>[
-                                      if (preset != WebDavProviderPreset.koofr)
-                                        const SizedBox(width: 6),
-                                      Expanded(
-                                        child: _SettingValueChip(
-                                          label: preset.label,
-                                          centered: true,
-                                          selected: preset.defaultUrl.isNotEmpty
-                                              ? _davUrlCtrl.text.trim() ==
-                                                  preset.defaultUrl
-                                              : (preset ==
-                                                      WebDavProviderPreset
-                                                          .custom &&
-                                                  _davUrlCtrl.text
-                                                      .trim()
-                                                      .isNotEmpty &&
-                                                  !WebDavProviderPreset.values
-                                                      .where(
-                                                        (p) => p != preset,
-                                                      )
-                                                      .any(
-                                                        (p) =>
-                                                            p.defaultUrl ==
-                                                            _davUrlCtrl.text
-                                                                .trim(),
-                                                      )),
-                                          onTap: () => setState(() {
-                                            if (preset.defaultUrl.isNotEmpty) {
-                                              _davUrlCtrl.text =
-                                                  preset.defaultUrl;
-                                            }
-                                          }),
-                                        ),
-                                      ),
-                                    ],
-                                  ],
-                                ),
-                                const SizedBox(height: 12),
-                                Text(
-                                  'WebDAV URL',
-                                  style: AppTypography.meta(c),
-                                ),
-                                const SizedBox(height: 4),
-                                AppInput(
-                                  controller: _davUrlCtrl,
-                                  compact: true,
-                                  hintText: 'https://app.koofr.net/dav/Koofr',
-                                ),
-                                const SizedBox(height: 10),
-                                Text(
-                                  'Логин / Email',
-                                  style: AppTypography.meta(c),
-                                ),
-                                const SizedBox(height: 4),
-                                AppInput(
-                                  controller: _davUserCtrl,
-                                  compact: true,
-                                  hintText: 'user@example.com',
-                                ),
-                                const SizedBox(height: 10),
-                                Text(
-                                  'Пароль приложения',
-                                  style: AppTypography.meta(c),
-                                ),
-                                const SizedBox(height: 4),
-                                AppInput(
-                                  controller: _davPassCtrl,
-                                  compact: true,
-                                  obscureText: true,
-                                  hintText: 'Пароль или App Password',
-                                ),
-                                const SizedBox(height: 12),
-                                AppButton(
-                                  label: 'Сохранить и подключить',
-                                  variant: AppButtonVariant.primary,
-                                  size: AppButtonSize.sm,
-                                  onPressed: _busy
-                                      ? null
-                                      : () {
-                                          ref
-                                              .read(uiPrefsProvider.notifier)
-                                              .setWebDavConfig(enabled: true);
-                                          _saveWebDavConfig(syncNow: true);
-                                        },
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: AppSpacing.xl),
-                        KeyedSubtree(
-                          key: _backupSectionKey,
-                          child: _SettingsHeading('Резервное копирование и экспорт'),
-                        ),
-                        const SizedBox(height: 10),
-                        AppSurface(
-                          level: AppSurfaceLevel.surface1,
-                          padding: const EdgeInsets.all(AppSpacing.lg),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: <Widget>[
-                              Text(
-                                'Ежедневный автоматический бэкап хранит до 2 локальных копий на устройстве (по очереди). Можно экспортировать данные или импортировать JSON-копию.',
-                                style: AppTypography.meta(c),
-                              ),
-                              const SizedBox(height: 12),
-                              Wrap(
-                                spacing: 8,
-                                runSpacing: 8,
-                                children: <Widget>[
-                                  AppButton(
-                                    label: 'Экспорт в JSON',
-                                    size: AppButtonSize.sm,
-                                    icon: Icons.data_object_rounded,
-                                    onPressed: () async {
-                                      final file = await ref
-                                          .read(syncCoordinatorProvider)
-                                          .exportJson();
-                                      _showSnack('Сохранено: ${file.path}');
-                                    },
-                                  ),
-                                  AppButton(
-                                    label: 'Экспорт в Markdown',
-                                    size: AppButtonSize.sm,
-                                    icon: Icons.description_outlined,
-                                    onPressed: () async {
-                                      final file = await ref
-                                          .read(syncCoordinatorProvider)
-                                          .exportMarkdown();
-                                      _showSnack('Сохранено: ${file.path}');
-                                    },
-                                  ),
-                                  AppButton(
-                                    label: 'Импорт из JSON',
-                                    size: AppButtonSize.sm,
-                                    variant: AppButtonVariant.secondary,
-                                    icon: Icons.file_upload_outlined,
-                                    onPressed:
-                                        _busy ? null : _showImportBackupDialog,
-                                  ),
-                                ],
-                              ),
-                              if (_autoBackups.isNotEmpty) ...<Widget>[
-                                const SizedBox(height: 14),
-                                Divider(color: c.borderSubtle, height: 1),
-                                const SizedBox(height: 10),
-                                Text(
-                                  'Автокопии на устройстве (${_autoBackups.length}/2)',
-                                  style: AppTypography.meta(c),
-                                ),
-                                const SizedBox(height: 8),
-                                for (final entry in _autoBackups) ...<Widget>[
-                                  Padding(
-                                    padding: const EdgeInsets.only(bottom: 6),
-                                    child: Row(
-                                      children: <Widget>[
-                                        Icon(
-                                          Icons.history_rounded,
-                                          size: 15,
-                                          color: c.textMuted,
-                                        ),
-                                        const SizedBox(width: 8),
-                                        Expanded(
-                                          child: Text(
-                                            'Слот #${entry.slot} · ${DateFormat('dd.MM.yyyy HH:mm').format(entry.modifiedAt.toLocal())}',
-                                            style: AppTypography.meta(c).copyWith(
-                                              color: c.textSecondary,
-                                            ),
-                                          ),
-                                        ),
-                                        AppButton(
-                                          label: 'Восстановить',
-                                          size: AppButtonSize.sm,
-                                          variant: AppButtonVariant.ghost,
-                                          onPressed: _busy
-                                              ? null
-                                              : () =>
-                                                  _restoreFromFile(entry.file),
-                                        ),
-                                      ],
+                                    AppButton(
+                                      label: 'Синхронизировать сейчас',
+                                      variant: AppButtonVariant.primary,
+                                      size: AppButtonSize.sm,
+                                      onPressed: (_busy ||
+                                              !uiPrefs.webDavEnabled ||
+                                              !uiPrefs.webDavConfig.isValid)
+                                          ? null
+                                          : () async {
+                                              setState(() => _busy = true);
+                                              await ref
+                                                  .read(syncCoordinatorProvider)
+                                                  .syncNow();
+                                              if (mounted) {
+                                                setState(() => _busy = false);
+                                                final st = ref.read(
+                                                  syncStatusProvider,
+                                                );
+                                                _showSnack(
+                                                  st.state ==
+                                                          SyncConnectionState
+                                                              .error
+                                                      ? (st.errorMessage ??
+                                                          'Ошибка синхронизации')
+                                                      : 'WebDAV синхронизация выполнена',
+                                                );
+                                              }
+                                            },
                                     ),
-                                  ),
-                                ],
-                              ] else if (!_loadingAutoBackups) ...<Widget>[
-                                const SizedBox(height: 10),
-                                Text(
-                                  'Автокопия создаётся автоматически раз в сутки при запуске приложения.',
-                                  style: AppTypography.meta(c)
-                                      .copyWith(color: c.textMuted),
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: AppSpacing.xl),
-                        KeyedSubtree(
-                          key: _rulesSectionKey,
-                          child: _SettingsHeading('Правила задач и привычек'),
-                        ),
-                        const SizedBox(height: 10),
-                        AppSurface(
-                          level: AppSurfaceLevel.surface1,
-                          padding: const EdgeInsets.all(AppSpacing.lg),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: <Widget>[
-                              Text(
-                                'Авто-срочность до дедлайна (дней)',
-                                style: AppTypography.bodyDesktop(c).copyWith(
-                                  fontWeight: FontWeight.w500,
-                                ),
-                              ),
-                              const SizedBox(height: 8),
-                              Row(
-                                children: <Widget>[
-                                  for (final d in <int>[1, 2, 3, 5, 7]) ...<Widget>[
-                                    if (d != 1) const SizedBox(width: 6),
-                                    Expanded(
-                                      child: _SettingValueChip(
-                                        label: '$d дн.',
-                                        centered: true,
-                                        selected: autoUrgentDays == d,
-                                        onTap: () => _updateSyncedSetting(
-                                          <String, Object?>{'autoUrgentDays': d},
-                                        ),
+                                    AppButton(
+                                      label: _testingDav
+                                          ? 'Проверка...'
+                                          : 'Проверить подключение',
+                                      size: AppButtonSize.sm,
+                                      onPressed: _testingDav
+                                          ? null
+                                          : _testWebDavConnection,
+                                    ),
+                                    AppButton(
+                                      label: (_davServerExpanded ||
+                                              (uiPrefs.webDavEnabled &&
+                                                  !uiPrefs
+                                                      .webDavConfig.isValid))
+                                          ? 'Скрыть сервер'
+                                          : 'Настроить провайдера',
+                                      variant: AppButtonVariant.ghost,
+                                      size: AppButtonSize.sm,
+                                      onPressed: () => setState(
+                                        () => _davServerExpanded =
+                                            !_davServerExpanded,
+                                      ),
+                                    ),
+                                    AppButton(
+                                      label: _advancedSyncExpanded
+                                          ? 'Скрыть доп.'
+                                          : 'Дополнительно',
+                                      variant: AppButtonVariant.ghost,
+                                      size: AppButtonSize.sm,
+                                      onPressed: () => setState(
+                                        () => _advancedSyncExpanded =
+                                            !_advancedSyncExpanded,
                                       ),
                                     ),
                                   ],
-                                ],
-                              ),
-                              const SizedBox(height: 16),
-                              Text(
-                                'Подсветка невыполненных привычек («Под угрозой»)',
-                                style: AppTypography.bodyDesktop(c).copyWith(
-                                  fontWeight: FontWeight.w500,
                                 ),
-                              ),
-                              const SizedBox(height: 8),
-                              Row(
-                                children: <Widget>[
-                                  for (final h in <int>[17, 18, 19, 20, 21]) ...<Widget>[
-                                    if (h != 17) const SizedBox(width: 6),
-                                    Expanded(
-                                      child: _SettingValueChip(
-                                        label: '$h:00',
-                                        centered: true,
-                                        selected: habitAtRiskHour == h,
-                                        onTap: () => _updateSyncedSetting(
-                                          <String, Object?>{'habitAtRiskHour': h},
-                                        ),
+                                if (_advancedSyncExpanded) ...<Widget>[
+                                  const SizedBox(height: 10),
+                                  Container(
+                                    width: double.infinity,
+                                    padding: const EdgeInsets.all(10),
+                                    decoration: BoxDecoration(
+                                      color: c.bgSurface2,
+                                      borderRadius: BorderRadius.circular(
+                                        AppSpacing.radiusControl,
+                                      ),
+                                      border: Border.all(
+                                        color: c.borderSubtle,
+                                        width: 1,
                                       ),
                                     ),
-                                  ],
-                                ],
-                              ),
-                              const SizedBox(height: 16),
-                              Divider(color: c.borderSubtle, height: 1),
-                              const SizedBox(height: 14),
-                              Row(
-                                children: <Widget>[
-                                  Expanded(
                                     child: Column(
                                       crossAxisAlignment:
                                           CrossAxisAlignment.start,
                                       children: <Widget>[
-                                        Text(
-                                          'Напоминание о невыполненных привычках дня',
-                                          style: AppTypography.bodyDesktop(c)
-                                              .copyWith(
-                                            fontWeight: FontWeight.w500,
+                                        if (settings?.deviceId != null)
+                                          Text(
+                                            'ID устройства: ${settings!.deviceId}',
+                                            style: AppTypography.meta(
+                                              c,
+                                            ).copyWith(color: c.textSecondary),
                                           ),
-                                        ),
-                                        const SizedBox(height: 2),
-                                        Text(
-                                          'Ежедневная сводка по привычкам этого дня (недельные вроде «N раз в неделю» не учитываются).',
-                                          style: AppTypography.meta(c),
-                                        ),
+                                        if (uiPrefs
+                                            .webDavUrl.isNotEmpty) ...<Widget>[
+                                          const SizedBox(height: 4),
+                                          Text(
+                                            'URL сервера: ${uiPrefs.webDavUrl}',
+                                            style: AppTypography.meta(c)
+                                                .copyWith(color: c.textMuted),
+                                          ),
+                                        ],
                                       ],
                                     ),
                                   ),
-                                  const SizedBox(width: 8),
-                                  Switch(
-                                    value: dailyHabitsEnabled,
-                                    onChanged: (val) => _updateSyncedSetting(
-                                      <String, Object?>{
-                                        'dailyHabitsReminderEnabled': val,
-                                      },
-                                    ),
+                                ],
+                                if (_davServerExpanded ||
+                                    (uiPrefs.webDavEnabled &&
+                                        !uiPrefs
+                                            .webDavConfig.isValid)) ...<Widget>[
+                                  const SizedBox(height: 14),
+                                  Divider(color: c.borderSubtle, height: 1),
+                                  const SizedBox(height: 12),
+                                  Text(
+                                    'Провайдер WebDAV',
+                                    style: AppTypography.meta(c),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  Row(
+                                    children: <Widget>[
+                                      for (final preset in WebDavProviderPreset
+                                          .values) ...<Widget>[
+                                        if (preset !=
+                                            WebDavProviderPreset.koofr)
+                                          const SizedBox(width: 6),
+                                        Expanded(
+                                          child: _SettingValueChip(
+                                            label: preset.label,
+                                            centered: true,
+                                            selected: preset
+                                                    .defaultUrl.isNotEmpty
+                                                ? _davUrlCtrl.text.trim() ==
+                                                    preset.defaultUrl
+                                                : (preset ==
+                                                        WebDavProviderPreset
+                                                            .custom &&
+                                                    _davUrlCtrl.text
+                                                        .trim()
+                                                        .isNotEmpty &&
+                                                    !WebDavProviderPreset.values
+                                                        .where(
+                                                          (p) => p != preset,
+                                                        )
+                                                        .any(
+                                                          (p) =>
+                                                              p.defaultUrl ==
+                                                              _davUrlCtrl.text
+                                                                  .trim(),
+                                                        )),
+                                            onTap: () => setState(() {
+                                              if (preset
+                                                  .defaultUrl.isNotEmpty) {
+                                                _davUrlCtrl.text =
+                                                    preset.defaultUrl;
+                                              }
+                                            }),
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                  const SizedBox(height: 12),
+                                  Text(
+                                    'WebDAV URL',
+                                    style: AppTypography.meta(c),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  AppInput(
+                                    controller: _davUrlCtrl,
+                                    compact: true,
+                                    hintText: 'https://app.koofr.net/dav/Koofr',
+                                  ),
+                                  const SizedBox(height: 10),
+                                  Text(
+                                    'Логин / Email',
+                                    style: AppTypography.meta(c),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  AppInput(
+                                    controller: _davUserCtrl,
+                                    compact: true,
+                                    hintText: 'user@example.com',
+                                  ),
+                                  const SizedBox(height: 10),
+                                  Text(
+                                    'Пароль приложения',
+                                    style: AppTypography.meta(c),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  AppInput(
+                                    controller: _davPassCtrl,
+                                    compact: true,
+                                    obscureText: true,
+                                    hintText: 'Пароль или App Password',
+                                  ),
+                                  const SizedBox(height: 12),
+                                  AppButton(
+                                    label: 'Сохранить и подключить',
+                                    variant: AppButtonVariant.primary,
+                                    size: AppButtonSize.sm,
+                                    onPressed: _busy
+                                        ? null
+                                        : () {
+                                            ref
+                                                .read(uiPrefsProvider.notifier)
+                                                .setWebDavConfig(enabled: true);
+                                            _saveWebDavConfig(syncNow: true);
+                                          },
                                   ),
                                 ],
-                              ),
-                              if (dailyHabitsEnabled) ...<Widget>[
-                                const SizedBox(height: 8),
-                                Row(
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: AppSpacing.xl),
+                          KeyedSubtree(
+                            key: _backupSectionKey,
+                            child: _SettingsHeading(
+                              'Резервное копирование и экспорт',
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          AppSurface(
+                            level: AppSurfaceLevel.surface1,
+                            padding: const EdgeInsets.all(AppSpacing.lg),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                Text(
+                                  'Ежедневный автоматический бэкап хранит до 2 локальных копий на устройстве (по очереди). Можно экспортировать данные или импортировать JSON-копию.',
+                                  style: AppTypography.meta(c),
+                                ),
+                                const SizedBox(height: 12),
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 8,
                                   children: <Widget>[
-                                    Text(
-                                      'Время уведомления:',
-                                      style: AppTypography.meta(c),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    _SettingValueChip(
-                                      label: dailyHabitsTime,
-                                      selected: true,
-                                      onTap: () async {
-                                        final picked =
-                                            await TaskViewHelpers.pickTimeString(
-                                          context,
-                                          initialTime: dailyHabitsTime,
-                                        );
-                                        if (picked != null) {
-                                          await _updateSyncedSetting(
-                                            <String, Object?>{
-                                              'dailyHabitsReminderTime': picked,
-                                            },
-                                          );
-                                        }
+                                    AppButton(
+                                      label: 'Экспорт в JSON',
+                                      size: AppButtonSize.sm,
+                                      icon: Icons.data_object_rounded,
+                                      onPressed: () async {
+                                        final file = await ref
+                                            .read(syncCoordinatorProvider)
+                                            .exportJson();
+                                        _showSnack('Сохранено: ${file.path}');
                                       },
+                                    ),
+                                    AppButton(
+                                      label: 'Экспорт в Markdown',
+                                      size: AppButtonSize.sm,
+                                      icon: Icons.description_outlined,
+                                      onPressed: () async {
+                                        final file = await ref
+                                            .read(syncCoordinatorProvider)
+                                            .exportMarkdown();
+                                        _showSnack('Сохранено: ${file.path}');
+                                      },
+                                    ),
+                                    AppButton(
+                                      label: 'Импорт из JSON',
+                                      size: AppButtonSize.sm,
+                                      variant: AppButtonVariant.secondary,
+                                      icon: Icons.file_upload_outlined,
+                                      onPressed: _busy
+                                          ? null
+                                          : _showImportBackupDialog,
                                     ),
                                   ],
                                 ),
-                              ],
-                              const SizedBox(height: 16),
-                              Divider(color: c.borderSubtle, height: 1),
-                              const SizedBox(height: 14),
-                              Text(
-                                'Напоминания задач по умолчанию',
-                                style: AppTypography.bodyDesktop(c).copyWith(
-                                  fontWeight: FontWeight.w500,
-                                ),
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                'Можно выбрать несколько (за сколько минут, часов или дней до времени задачи сработает уведомление).',
-                                style: AppTypography.meta(c),
-                              ),
-                              const SizedBox(height: 8),
-                              Wrap(
-                                spacing: 6,
-                                runSpacing: 6,
-                                children: <Widget>[
-                                  _SettingValueChip(
-                                    label: 'Выкл',
-                                    selected: defaultReminderOffsets.isEmpty,
-                                    onTap: () => _updateSyncedSetting(
-                                      <String, Object?>{
-                                        'defaultTaskRemindersJson': '[]',
-                                      },
-                                    ),
+                                if (_autoBackups.isNotEmpty) ...<Widget>[
+                                  const SizedBox(height: 14),
+                                  Divider(color: c.borderSubtle, height: 1),
+                                  const SizedBox(height: 10),
+                                  Text(
+                                    'Автокопии на устройстве (${_autoBackups.length}/2)',
+                                    style: AppTypography.meta(c),
                                   ),
-                                  for (final offset in <int>{
-                                    ...TaskReminderHelper.presets,
-                                    ...defaultReminderOffsets,
-                                  }.toList()
-                                    ..sort())
+                                  const SizedBox(height: 8),
+                                  for (final entry in _autoBackups) ...<Widget>[
+                                    Padding(
+                                      padding: const EdgeInsets.only(bottom: 6),
+                                      child: Row(
+                                        children: <Widget>[
+                                          Icon(
+                                            Icons.history_rounded,
+                                            size: 15,
+                                            color: c.textMuted,
+                                          ),
+                                          const SizedBox(width: 8),
+                                          Expanded(
+                                            child: Text(
+                                              'Слот #${entry.slot} · ${DateFormat('dd.MM.yyyy HH:mm').format(entry.modifiedAt.toLocal())}',
+                                              style: AppTypography.meta(c)
+                                                  .copyWith(
+                                                color: c.textSecondary,
+                                              ),
+                                            ),
+                                          ),
+                                          AppButton(
+                                            label: 'Восстановить',
+                                            size: AppButtonSize.sm,
+                                            variant: AppButtonVariant.ghost,
+                                            onPressed: _busy
+                                                ? null
+                                                : () => _restoreFromFile(
+                                                      entry.file,
+                                                    ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ] else if (!_loadingAutoBackups) ...<Widget>[
+                                  const SizedBox(height: 10),
+                                  Text(
+                                    'Автокопия создаётся автоматически раз в сутки при запуске приложения.',
+                                    style: AppTypography.meta(c)
+                                        .copyWith(color: c.textMuted),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: AppSpacing.xl),
+                          KeyedSubtree(
+                            key: _rulesSectionKey,
+                            child: _SettingsHeading('Правила задач и привычек'),
+                          ),
+                          const SizedBox(height: 10),
+                          AppSurface(
+                            level: AppSurfaceLevel.surface1,
+                            padding: const EdgeInsets.all(AppSpacing.lg),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                Text(
+                                  'Авто-срочность до дедлайна (дней)',
+                                  style: AppTypography.bodyDesktop(c)
+                                      .copyWith(fontWeight: FontWeight.w500),
+                                ),
+                                const SizedBox(height: 8),
+                                Row(
+                                  children: <Widget>[
+                                    for (final d in <int>[
+                                      1,
+                                      2,
+                                      3,
+                                      5,
+                                      7,
+                                    ]) ...<Widget>[
+                                      if (d != 1) const SizedBox(width: 6),
+                                      Expanded(
+                                        child: _SettingValueChip(
+                                          label: '$d дн.',
+                                          centered: true,
+                                          selected: autoUrgentDays == d,
+                                          onTap: () => _updateSyncedSetting(
+                                            <String, Object?>{
+                                              'autoUrgentDays': d,
+                                            },
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                                const SizedBox(height: 16),
+                                Text(
+                                  'Предупреждать о невыполненных привычках после',
+                                  style: AppTypography.bodyDesktop(c)
+                                      .copyWith(fontWeight: FontWeight.w500),
+                                ),
+                                const SizedBox(height: 8),
+                                Row(
+                                  children: <Widget>[
+                                    for (final h in <int>[
+                                      17,
+                                      18,
+                                      19,
+                                      20,
+                                      21,
+                                    ]) ...<Widget>[
+                                      if (h != 17) const SizedBox(width: 6),
+                                      Expanded(
+                                        child: _SettingValueChip(
+                                          label: '$h:00',
+                                          centered: true,
+                                          selected: habitAtRiskHour == h,
+                                          onTap: () => _updateSyncedSetting(
+                                            <String, Object?>{
+                                              'habitAtRiskHour': h,
+                                            },
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                                const SizedBox(height: 16),
+                                Divider(color: c.borderSubtle, height: 1),
+                                const SizedBox(height: 14),
+                                Row(
+                                  children: <Widget>[
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: <Widget>[
+                                          Text(
+                                            'Напоминание о невыполненных привычках дня',
+                                            style: AppTypography.bodyDesktop(c)
+                                                .copyWith(
+                                              fontWeight: FontWeight.w500,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            'Ежедневная сводка по привычкам этого дня (недельные вроде «N раз в неделю» не учитываются).',
+                                            style: AppTypography.meta(c),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Switch(
+                                      value: dailyHabitsEnabled,
+                                      onChanged: (val) => _updateSyncedSetting(
+                                        <String, Object?>{
+                                          'dailyHabitsReminderEnabled': val,
+                                        },
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                if (dailyHabitsEnabled) ...<Widget>[
+                                  const SizedBox(height: 8),
+                                  Row(
+                                    children: <Widget>[
+                                      Text(
+                                        'Время уведомления:',
+                                        style: AppTypography.meta(c),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      _SettingValueChip(
+                                        label: dailyHabitsTime,
+                                        selected: true,
+                                        onTap: () async {
+                                          final picked = await TaskViewHelpers
+                                              .pickTimeString(
+                                            context,
+                                            initialTime: dailyHabitsTime,
+                                          );
+                                          if (picked != null) {
+                                            await _updateSyncedSetting(
+                                              <String, Object?>{
+                                                'dailyHabitsReminderTime':
+                                                    picked,
+                                              },
+                                            );
+                                          }
+                                        },
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                                const SizedBox(height: 16),
+                                Divider(color: c.borderSubtle, height: 1),
+                                const SizedBox(height: 14),
+                                Text(
+                                  'Напоминания задач по умолчанию',
+                                  style: AppTypography.bodyDesktop(c)
+                                      .copyWith(fontWeight: FontWeight.w500),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  'Можно выбрать несколько (за сколько минут, часов или дней до времени задачи сработает уведомление).',
+                                  style: AppTypography.meta(c),
+                                ),
+                                const SizedBox(height: 8),
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 6,
+                                  children: <Widget>[
                                     _SettingValueChip(
-                                      label: TaskReminderHelper.formatOffsetLabel(
-                                        offset,
+                                      label: 'Выкл',
+                                      selected: defaultReminderOffsets.isEmpty,
+                                      onTap: () => _updateSyncedSetting(
+                                        <String, Object?>{
+                                          'defaultTaskRemindersJson': '[]',
+                                        },
                                       ),
-                                      selected: defaultReminderOffsets.contains(
-                                        offset,
-                                      ),
-                                      onTap: () {
-                                        final next = Set<int>.from(
-                                          defaultReminderOffsets,
-                                        );
-                                        if (!next.add(offset)) {
-                                          next.remove(offset);
-                                        }
-                                        _updateSyncedSetting(
-                                          <String, Object?>{
+                                    ),
+                                    for (final offset in <int>{
+                                      ...TaskReminderHelper.presets,
+                                      ...defaultReminderOffsets,
+                                    }.toList()
+                                      ..sort())
+                                      _SettingValueChip(
+                                        label: TaskReminderHelper
+                                            .formatOffsetLabel(
+                                          offset,
+                                        ),
+                                        selected: defaultReminderOffsets
+                                            .contains(offset),
+                                        onTap: () {
+                                          final next = Set<int>.from(
+                                            defaultReminderOffsets,
+                                          );
+                                          if (!next.add(offset)) {
+                                            next.remove(offset);
+                                          }
+                                          _updateSyncedSetting(<String,
+                                              Object?>{
                                             'defaultTaskRemindersJson':
-                                                TaskReminderHelper.encodeOffsets(
+                                                TaskReminderHelper
+                                                    .encodeOffsets(
                                               next,
                                             ),
-                                          },
-                                        );
-                                      },
+                                          });
+                                        },
+                                      ),
+                                  ],
+                                ),
+                                const SizedBox(height: 10),
+                                Row(
+                                  children: <Widget>[
+                                    Expanded(
+                                      child: AppInput(
+                                        controller: _customReminderCtrl,
+                                        compact: true,
+                                        keyboardType: TextInputType.number,
+                                        hintText: 'За N...',
+                                        onSubmitted: (raw) {
+                                          final val = int.tryParse(raw.trim());
+                                          if (val == null || val < 0) return;
+                                          final mins =
+                                              val * _customReminderUnitFactor;
+                                          if (mins > 525600) return;
+                                          _customReminderCtrl.clear();
+                                          final next = <int>{
+                                            ...defaultReminderOffsets,
+                                            mins,
+                                          };
+                                          _updateSyncedSetting(<String,
+                                              Object?>{
+                                            'defaultTaskRemindersJson':
+                                                TaskReminderHelper
+                                                    .encodeOffsets(
+                                              next,
+                                            ),
+                                          });
+                                        },
+                                      ),
                                     ),
-                                ],
-                              ),
-                              const SizedBox(height: 10),
-                              Row(
-                                children: <Widget>[
-                                  Expanded(
-                                    child: AppInput(
-                                      controller: _customReminderCtrl,
-                                      compact: true,
-                                      keyboardType: TextInputType.number,
-                                      hintText: 'За N...',
-                                      onSubmitted: (raw) {
-                                        final val = int.tryParse(raw.trim());
+                                    const SizedBox(width: 6),
+                                    for (final unit in const <(int, String)>[
+                                      (1, 'мин'),
+                                      (60, 'ч'),
+                                      (1440, 'дн'),
+                                    ]) ...<Widget>[
+                                      _SettingValueChip(
+                                        label: unit.$2,
+                                        selected: _customReminderUnitFactor ==
+                                            unit.$1,
+                                        onTap: () => setState(
+                                          () => _customReminderUnitFactor =
+                                              unit.$1,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 4),
+                                    ],
+                                    AppButton(
+                                      label: '+',
+                                      size: AppButtonSize.sm,
+                                      onPressed: () {
+                                        final val = int.tryParse(
+                                          _customReminderCtrl.text.trim(),
+                                        );
                                         if (val == null || val < 0) return;
                                         final mins =
                                             val * _customReminderUnitFactor;
@@ -1256,159 +1316,397 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                           ...defaultReminderOffsets,
                                           mins,
                                         };
-                                        _updateSyncedSetting(
-                                          <String, Object?>{
-                                            'defaultTaskRemindersJson':
-                                                TaskReminderHelper.encodeOffsets(
-                                              next,
-                                            ),
-                                          },
-                                        );
-                                      },
-                                    ),
-                                  ),
-                                  const SizedBox(width: 6),
-                                  for (final unit in const <(int, String)>[
-                                    (1, 'мин'),
-                                    (60, 'ч'),
-                                    (1440, 'дн'),
-                                  ]) ...<Widget>[
-                                    _SettingValueChip(
-                                      label: unit.$2,
-                                      selected:
-                                          _customReminderUnitFactor == unit.$1,
-                                      onTap: () => setState(
-                                        () =>
-                                            _customReminderUnitFactor = unit.$1,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 4),
-                                  ],
-                                  AppButton(
-                                    label: '+',
-                                    size: AppButtonSize.sm,
-                                    onPressed: () {
-                                      final val = int.tryParse(
-                                        _customReminderCtrl.text.trim(),
-                                      );
-                                      if (val == null || val < 0) return;
-                                      final mins =
-                                          val * _customReminderUnitFactor;
-                                      if (mins > 525600) return;
-                                      _customReminderCtrl.clear();
-                                      final next = <int>{
-                                        ...defaultReminderOffsets,
-                                        mins,
-                                      };
-                                      _updateSyncedSetting(
-                                        <String, Object?>{
+                                        _updateSyncedSetting(<String, Object?>{
                                           'defaultTaskRemindersJson':
                                               TaskReminderHelper.encodeOffsets(
                                             next,
                                           ),
-                                        },
-                                      );
-                                    },
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: AppSpacing.xl),
-                        KeyedSubtree(
-                          key: _appearanceSectionKey,
-                          child: _SettingsHeading('Оформление'),
-                        ),
-                        const SizedBox(height: 10),
-                        AppSurface(
-                          level: AppSurfaceLevel.surface1,
-                          padding: const EdgeInsets.all(AppSpacing.lg),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: <Widget>[
-                              Text(
-                                'Тема интерфейса',
-                                style: AppTypography.bodyDesktop(c).copyWith(
-                                  fontWeight: FontWeight.w500,
+                                        });
+                                      },
+                                    ),
+                                  ],
                                 ),
-                              ),
-                              const SizedBox(height: 8),
-                              LayoutBuilder(
-                                builder: (context, constraints) {
-                                  final cols =
-                                      constraints.maxWidth >= 500 ? 2 : 1;
-                                  return BalancedCardGrid(
-                                    columns: cols,
-                                    spacing: 8,
-                                    runSpacing: 8,
-                                    children: <Widget>[
-                                      for (final preset in AppThemePreset.values)
-                                        _ThemeModeTile(
-                                          preset: preset,
-                                          selected:
-                                              uiPrefs.themePreset == preset,
-                                          onTap: () => ref
-                                              .read(uiPrefsProvider.notifier)
-                                              .setThemeMode(preset.token),
-                                        ),
-                                    ],
-                                  );
-                                },
-                              ),
-                              const SizedBox(height: 16),
-                              Divider(color: c.borderSubtle, height: 1),
-                              const SizedBox(height: 14),
-                              Text(
-                                'Акцентный цвет',
-                                style: AppTypography.bodyDesktop(c).copyWith(
-                                  fontWeight: FontWeight.w500,
-                                ),
-                              ),
-                              const SizedBox(height: 12),
-                              LayoutBuilder(
-                                builder: (context, constraints) {
-                                  final cols =
-                                      constraints.maxWidth >= 500 ? 3 : 2;
-                                  return BalancedCardGrid(
-                                    columns: cols,
-                                    spacing: 8,
-                                    runSpacing: 8,
-                                    children: <Widget>[
-                                      for (final preset in AccentPreset.values)
-                                        _AccentPresetChip(
-                                          preset: preset,
-                                          selected: preset == activeAccent,
-                                          onTap: () async {
-                                            ref
-                                                .read(
-                                                  accentPresetProvider.notifier,
-                                                )
-                                                .setPreset(preset);
-                                            await _updateSyncedSetting(
-                                              <String, Object?>{
-                                                'accentColorToken':
-                                                    preset.token,
-                                              },
-                                            );
-                                          },
-                                        ),
-                                    ],
-                                  );
-                                },
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
-                        ),
-                        if (PlatformInfo.isWindows) ...<Widget>[
                           const SizedBox(height: AppSpacing.xl),
-                          const _SettingsHeading('Интеграция Windows'),
+                          KeyedSubtree(
+                            key: _appearanceSectionKey,
+                            child: _SettingsHeading('Оформление'),
+                          ),
                           const SizedBox(height: 10),
                           AppSurface(
                             level: AppSurfaceLevel.surface1,
                             padding: const EdgeInsets.all(AppSpacing.lg),
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                Text(
+                                  'Тема интерфейса',
+                                  style: AppTypography.bodyDesktop(c)
+                                      .copyWith(fontWeight: FontWeight.w500),
+                                ),
+                                const SizedBox(height: 8),
+                                LayoutBuilder(
+                                  builder: (context, constraints) {
+                                    final cols =
+                                        constraints.maxWidth >= 500 ? 3 : 1;
+                                    return BalancedCardGrid(
+                                      columns: cols,
+                                      spacing: 8,
+                                      runSpacing: 8,
+                                      children: <Widget>[
+                                        for (final preset
+                                            in AppThemePreset.values)
+                                          _ThemeModeTile(
+                                            preset: preset,
+                                            selected:
+                                                uiPrefs.themePreset == preset,
+                                            onTap: () => ref
+                                                .read(uiPrefsProvider.notifier)
+                                                .setThemeMode(preset.token),
+                                          ),
+                                      ],
+                                    );
+                                  },
+                                ),
+                                const SizedBox(height: 16),
+                                Divider(color: c.borderSubtle, height: 1),
+                                const SizedBox(height: 14),
+                                Text(
+                                  'Акцентный цвет',
+                                  style: AppTypography.bodyDesktop(c)
+                                      .copyWith(fontWeight: FontWeight.w500),
+                                ),
+                                const SizedBox(height: 12),
+                                LayoutBuilder(
+                                  builder: (context, constraints) {
+                                    final cols =
+                                        constraints.maxWidth >= 500 ? 3 : 2;
+                                    return BalancedCardGrid(
+                                      columns: cols,
+                                      spacing: 8,
+                                      runSpacing: 8,
+                                      children: <Widget>[
+                                        for (final preset
+                                            in AccentPreset.values)
+                                          _AccentPresetChip(
+                                            preset: preset,
+                                            selected: preset == activeAccent,
+                                            onTap: () async {
+                                              ref
+                                                  .read(
+                                                    accentPresetProvider
+                                                        .notifier,
+                                                  )
+                                                  .setPreset(preset);
+                                              await _updateSyncedSetting(
+                                                <String, Object?>{
+                                                  'accentColorToken':
+                                                      preset.token,
+                                                },
+                                              );
+                                            },
+                                          ),
+                                      ],
+                                    );
+                                  },
+                                ),
+                                const SizedBox(height: 16),
+                                Divider(color: c.borderSubtle, height: 1),
+                                const SizedBox(height: 14),
+                                Text(
+                                  'Шрифт',
+                                  style: AppTypography.bodyDesktop(c)
+                                      .copyWith(fontWeight: FontWeight.w500),
+                                ),
+                                const SizedBox(height: 8),
+                                Builder(
+                                  builder: (context) {
+                                    final presets = <(String, String)>[
+                                      ('GoogleSans', 'Google Sans'),
+                                      ('system', 'Системный'),
+                                      if (PlatformInfo.isWindows) ...const [
+                                        ('Segoe UI', 'Segoe UI'),
+                                        ('Calibri', 'Calibri'),
+                                        ('Consolas', 'Consolas'),
+                                        ('Georgia', 'Georgia'),
+                                      ] else ...const [
+                                        ('Roboto', 'Roboto'),
+                                        ('serif', 'Serif'),
+                                        ('monospace', 'Monospace'),
+                                      ],
+                                    ];
+                                    final presetTokens =
+                                        presets.map((e) => e.$1).toSet();
+                                    final isCustomFont =
+                                        !presetTokens.contains(uiPrefs.fontFamily);
+                                    return Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: <Widget>[
+                                        Wrap(
+                                          spacing: 8,
+                                          runSpacing: 8,
+                                          children: <Widget>[
+                                            for (final p in presets)
+                                              AppChoiceChip(
+                                                label: p.$2,
+                                                selected:
+                                                    uiPrefs.fontFamily == p.$1,
+                                                onTap: () => ref
+                                                    .read(uiPrefsProvider
+                                                        .notifier)
+                                                    .setFontFamily(p.$1),
+                                              ),
+                                            if (isCustomFont)
+                                              AppChoiceChip(
+                                                label: uiPrefs.fontFamily,
+                                                selected: true,
+                                                onTap: () {},
+                                              ),
+                                          ],
+                                        ),
+                                        const SizedBox(height: 10),
+                                        Row(
+                                          children: <Widget>[
+                                            Expanded(
+                                              child: AppInput(
+                                                controller: _customFontCtrl,
+                                                hintText:
+                                                    'Название системного шрифта (напр. Inter)',
+                                              ),
+                                            ),
+                                            const SizedBox(width: 8),
+                                            AppButton(
+                                              label: 'Применить',
+                                              variant: AppButtonVariant.secondary,
+                                              size: AppButtonSize.sm,
+                                              onPressed: () {
+                                                final raw =
+                                                    _customFontCtrl.text.trim();
+                                                if (raw.isEmpty) return;
+                                                ref
+                                                    .read(uiPrefsProvider
+                                                        .notifier)
+                                                    .setFontFamily(raw);
+                                                _customFontCtrl.clear();
+                                              },
+                                            ),
+                                          ],
+                                        ),
+                                      ],
+                                    );
+                                  },
+                                ),
+                                const SizedBox(height: 16),
+                                Divider(color: c.borderSubtle, height: 1),
+                                const SizedBox(height: 14),
+                                Text(
+                                  'Размер шрифта',
+                                  style: AppTypography.bodyDesktop(c)
+                                      .copyWith(fontWeight: FontWeight.w500),
+                                ),
+                                const SizedBox(height: 8),
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 8,
+                                  children: <Widget>[
+                                    for (final v in const <double>[
+                                      0.85,
+                                      0.95,
+                                      1.0,
+                                      1.10,
+                                      1.20,
+                                      1.30,
+                                    ])
+                                      AppChoiceChip(
+                                        label: '${(v * 100).round()}%',
+                                        selected:
+                                            (uiPrefs.fontSizeScale - v).abs() <
+                                                0.01,
+                                        onTap: () => ref
+                                            .read(uiPrefsProvider.notifier)
+                                            .setFontSizeScale(v),
+                                      ),
+                                  ],
+                                ),
+                                const SizedBox(height: 16),
+                                Divider(color: c.borderSubtle, height: 1),
+                                const SizedBox(height: 14),
+                                Text(
+                                  'Масштаб интерфейса',
+                                  style: AppTypography.bodyDesktop(c)
+                                      .copyWith(fontWeight: FontWeight.w500),
+                                ),
+                                const SizedBox(height: 8),
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 8,
+                                  children: <Widget>[
+                                    for (final v in const <double>[
+                                      0.85,
+                                      0.90,
+                                      1.0,
+                                      1.10,
+                                      1.20,
+                                    ])
+                                      AppChoiceChip(
+                                        label: '${(v * 100).round()}%',
+                                        selected:
+                                            (uiPrefs.uiScale - v).abs() < 0.01,
+                                        onTap: () => ref
+                                            .read(uiPrefsProvider.notifier)
+                                            .setUiScale(v),
+                                      ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                          if (PlatformInfo.isWindows) ...<Widget>[
+                            const SizedBox(height: AppSpacing.xl),
+                            const _SettingsHeading('Интеграция Windows'),
+                            const SizedBox(height: 10),
+                            AppSurface(
+                              level: AppSurfaceLevel.surface1,
+                              padding: const EdgeInsets.all(AppSpacing.lg),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: <Widget>[
+                                  Row(
+                                    children: <Widget>[
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: <Widget>[
+                                            Text(
+                                              'Сворачивать в системный трей при закрытии',
+                                              style: AppTypography.bodyDesktop(
+                                                c,
+                                              ).copyWith(
+                                                fontWeight: FontWeight.w500,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 3),
+                                            Text(
+                                              'Крестик окна скрывает приложение в трей для быстрого вызова и напоминаний.',
+                                              style: AppTypography.meta(c),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      const SizedBox(width: 12),
+                                      Switch(
+                                        value: settings?.minimizeToTray ?? true,
+                                        onChanged: (next) async {
+                                          WindowsDesktopService
+                                              .instance.minimizeToTray = next;
+                                          await ref
+                                              .read(syncCoordinatorProvider)
+                                              .setMinimizeToTray(next);
+                                        },
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 16),
+                                  Text(
+                                    'Глобальный хоткей быстрого добавления задачи',
+                                    style: AppTypography.bodyDesktop(c)
+                                        .copyWith(fontWeight: FontWeight.w500),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Wrap(
+                                    spacing: 6,
+                                    runSpacing: 6,
+                                    children: <Widget>[
+                                      for (final preset
+                                          in GlobalHotkeyPreset.values)
+                                        _SettingValueChip(
+                                          label: preset.label,
+                                          selected: (settings?.globalHotkey ??
+                                                  'ctrl+alt+space') ==
+                                              preset.id,
+                                          onTap: () async {
+                                            await ref
+                                                .read(syncCoordinatorProvider)
+                                                .setGlobalHotkey(preset.id);
+                                            await WindowsDesktopService.instance
+                                                .updateHotkey(preset.id);
+                                          },
+                                        ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 16),
+                                  AppButton(
+                                    label: 'Проверить уведомление',
+                                    icon: Icons.notifications_active_outlined,
+                                    variant: AppButtonVariant.secondary,
+                                    size: AppButtonSize.sm,
+                                    onPressed: () async {
+                                       final ok = await NotificationService
+                                           .instance
+                                           .showTestNotification();
+                                       if (!context.mounted) return;
+                                      if (ok) {
+                                        _showSnack(
+                                            'Тестовое уведомление передано Windows');
+                                      } else if (PlatformInfo.isWindows) {
+                                        await showDialog<void>(
+                                          context: context,
+                                          builder: (dialogContext) =>
+                                              AlertDialog(
+                                            title: const Text(
+                                                'Уведомления Windows отключены'),
+                                            content: Text(
+                                              NotificationService
+                                                      .instance.lastError ??
+                                                  'Разрешите приложению отправлять уведомления в параметрах Windows.',
+                                            ),
+                                            actions: [
+                                              AppButton(
+                                                label: 'Позже',
+                                                variant: AppButtonVariant.ghost,
+                                                onPressed: () =>
+                                                    Navigator.of(dialogContext)
+                                                        .pop(),
+                                              ),
+                                              AppButton(
+                                                label: 'Открыть параметры',
+                                                onPressed: () {
+                                                  Navigator.of(dialogContext)
+                                                      .pop();
+                                                  Process.start(
+                                                      'explorer.exe', [
+                                                    'ms-settings:notifications'
+                                                  ]);
+                                                },
+                                              ),
+                                            ],
+                                          ),
+                                        );
+                                      } else {
+                                        _showSnack(NotificationService
+                                                .instance.lastError ??
+                                            'Не удалось показать уведомление');
+                                      }
+                                    },
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                          const SizedBox(height: 24),
+                          const _SettingsHeading(
+                            'ОБНОВЛЕНИЯ (GITHUB RELEASES)',
+                          ),
+                          const SizedBox(height: 10),
+                          AppSurface(
+                            level: AppSurfaceLevel.surface1,
+                            padding: const EdgeInsets.all(16),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: <Widget>[
                                 Row(
                                   children: <Widget>[
@@ -1418,136 +1716,65 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                             CrossAxisAlignment.start,
                                         children: <Widget>[
                                           Text(
-                                            'Сворачивать в системный трей при закрытии',
-                                            style: AppTypography.bodyDesktop(c)
-                                                .copyWith(
-                                              fontWeight: FontWeight.w500,
-                                            ),
+                                            'Автоматическая проверка обновлений',
+                                            style: AppTypography.bodyDesktop(c),
                                           ),
-                                          const SizedBox(height: 3),
+                                          const SizedBox(height: 2),
                                           Text(
-                                            'Крестик окна скрывает приложение в трей для быстрого вызова и напоминаний.',
+                                            'Текущая версия: v${AppUpdateService.currentVersion}',
                                             style: AppTypography.meta(c),
                                           ),
                                         ],
                                       ),
                                     ),
-                                    const SizedBox(width: 12),
                                     Switch(
-                                      value: settings?.minimizeToTray ?? true,
-                                      onChanged: (next) async {
-                                        WindowsDesktopService
-                                            .instance.minimizeToTray = next;
-                                        await ref
-                                            .read(syncCoordinatorProvider)
-                                            .setMinimizeToTray(next);
-                                      },
+                                      key: const ValueKey<String>(
+                                        'settings_auto_update_switch',
+                                      ),
+                                      value: uiPrefs.autoUpdateEnabled,
+                                      onChanged: (val) => ref
+                                          .read(uiPrefsProvider.notifier)
+                                          .setUpdatePrefs(
+                                            autoUpdateEnabled: val,
+                                          ),
                                     ),
                                   ],
                                 ),
-                                const SizedBox(height: 16),
-                                Text(
-                                  'Глобальный хоткей быстрого добавления задачи',
-                                  style: AppTypography.bodyDesktop(c).copyWith(
-                                    fontWeight: FontWeight.w500,
-                                  ),
-                                ),
-                                const SizedBox(height: 8),
-                                Wrap(
-                                  spacing: 6,
-                                  runSpacing: 6,
+                                const SizedBox(height: 12),
+                                Row(
                                   children: <Widget>[
-                                    for (final preset
-                                        in GlobalHotkeyPreset.values)
-                                      _SettingValueChip(
-                                        label: preset.label,
-                                        selected:
-                                            (settings?.globalHotkey ??
-                                                    'ctrl+alt+space') ==
-                                                preset.id,
-                                        onTap: () async {
-                                          await ref
-                                              .read(syncCoordinatorProvider)
-                                              .setGlobalHotkey(preset.id);
-                                          await WindowsDesktopService.instance
-                                              .updateHotkey(preset.id);
+                                    Expanded(
+                                      child: AppInput(
+                                        controller: _githubRepoCtrl,
+                                        compact: true,
+                                        hintText:
+                                            'GitHub репозиторий (owner/repo)',
+                                        onSubmitted: (v) {
+                                          final repo = v.trim().isNotEmpty
+                                              ? v.trim()
+                                              : AppUpdateService
+                                                  .defaultGitHubRepo;
+                                          _githubRepoCtrl.text = repo;
+                                          ref
+                                              .read(uiPrefsProvider.notifier)
+                                              .setUpdatePrefs(
+                                                githubUpdateRepo: repo,
+                                              );
+                                          _showSnack('Репозиторий сохранён');
                                         },
                                       ),
-                                  ],
-                                ),
-                                const SizedBox(height: 16),
-                                AppButton(
-                                  label: 'Проверить уведомление',
-                                  icon: Icons.notifications_active_outlined,
-                                  variant: AppButtonVariant.secondary,
-                                  size: AppButtonSize.sm,
-                                  onPressed: () async {
-                                    final ok = await NotificationService.instance
-                                        .showTestNotification();
-                                    if (!mounted) return;
-                                    _showSnack(
-                                      ok
-                                          ? 'Тестовое уведомление отправлено'
-                                          : 'Не удалось показать уведомление Windows',
-                                    );
-                                  },
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                        const SizedBox(height: 24),
-                        const _SettingsHeading('ОБНОВЛЕНИЯ (GITHUB RELEASES)'),
-                        const SizedBox(height: 10),
-                        AppSurface(
-                          level: AppSurfaceLevel.surface1,
-                          padding: const EdgeInsets.all(16),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: <Widget>[
-                              Row(
-                                children: <Widget>[
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: <Widget>[
-                                        Text(
-                                          'Автоматическая проверка обновлений',
-                                          style: AppTypography.bodyDesktop(c),
-                                        ),
-                                        const SizedBox(height: 2),
-                                        Text(
-                                          'Текущая версия: v${AppUpdateService.currentVersion}',
-                                          style: AppTypography.meta(c),
-                                        ),
-                                      ],
                                     ),
-                                  ),
-                                  Switch(
-                                    key: const ValueKey<String>(
-                                      'settings_auto_update_switch',
-                                    ),
-                                    value: uiPrefs.autoUpdateEnabled,
-                                    onChanged: (val) => ref
-                                        .read(uiPrefsProvider.notifier)
-                                        .setUpdatePrefs(autoUpdateEnabled: val),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 12),
-                              Row(
-                                children: <Widget>[
-                                  Expanded(
-                                    child: AppInput(
-                                      controller: _githubRepoCtrl,
-                                      compact: true,
-                                      hintText:
-                                          'GitHub репозиторий (owner/repo)',
-                                      onSubmitted: (v) {
-                                        final repo = v.trim().isNotEmpty
-                                            ? v.trim()
-                                            : AppUpdateService.defaultGitHubRepo;
+                                    const SizedBox(width: 8),
+                                    AppButton(
+                                      label: 'Сохранить',
+                                      size: AppButtonSize.sm,
+                                      onPressed: () {
+                                        final repo = _githubRepoCtrl.text
+                                                .trim()
+                                                .isNotEmpty
+                                            ? _githubRepoCtrl.text.trim()
+                                            : AppUpdateService
+                                                .defaultGitHubRepo;
                                         _githubRepoCtrl.text = repo;
                                         ref
                                             .read(uiPrefsProvider.notifier)
@@ -1557,186 +1784,172 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                         _showSnack('Репозиторий сохранён');
                                       },
                                     ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  AppButton(
-                                    label: 'Сохранить',
-                                    size: AppButtonSize.sm,
-                                    onPressed: () {
-                                      final repo = _githubRepoCtrl.text
-                                              .trim()
-                                              .isNotEmpty
-                                          ? _githubRepoCtrl.text.trim()
-                                          : AppUpdateService.defaultGitHubRepo;
-                                      _githubRepoCtrl.text = repo;
-                                      ref
-                                          .read(uiPrefsProvider.notifier)
-                                          .setUpdatePrefs(
-                                            githubUpdateRepo: repo,
-                                          );
-                                      _showSnack('Репозиторий сохранён');
-                                    },
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 12),
-                              Wrap(
-                                spacing: 8,
-                                runSpacing: 8,
-                                crossAxisAlignment: WrapCrossAlignment.center,
-                                children: <Widget>[
-                                  AppButton(
-                                    label: updateState.phase ==
-                                            UpdateUiPhase.checking
-                                        ? 'Проверка...'
-                                        : 'Проверить обновления',
-                                    size: AppButtonSize.sm,
-                                    onPressed: updateState.phase ==
-                                                UpdateUiPhase.checking ||
+                                  ],
+                                ),
+                                const SizedBox(height: 12),
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 8,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: <Widget>[
+                                    AppButton(
+                                      label: updateState.phase ==
+                                              UpdateUiPhase.checking
+                                          ? 'Проверка...'
+                                          : 'Проверить обновления',
+                                      size: AppButtonSize.sm,
+                                      onPressed: updateState.phase ==
+                                                  UpdateUiPhase.checking ||
+                                              updateState.phase ==
+                                                  UpdateUiPhase.downloading
+                                          ? null
+                                          : () {
+                                              ref
+                                                  .read(
+                                                    uiPrefsProvider.notifier,
+                                                  )
+                                                  .setUpdatePrefs(
+                                                    githubUpdateRepo:
+                                                        _githubRepoCtrl.text
+                                                            .trim(),
+                                                  );
+                                              ref
+                                                  .read(
+                                                    updateControllerProvider
+                                                        .notifier,
+                                                  )
+                                                  .checkForUpdates(
+                                                    silent: false,
+                                                  );
+                                            },
+                                    ),
+                                    if (updateState.release != null &&
+                                        (updateState.phase ==
+                                                UpdateUiPhase.available ||
                                             updateState.phase ==
+                                                UpdateUiPhase.downloading))
+                                      AppButton(
+                                        label: updateState.phase ==
                                                 UpdateUiPhase.downloading
-                                        ? null
-                                        : () {
-                                            ref
-                                                .read(uiPrefsProvider.notifier)
-                                                .setUpdatePrefs(
-                                                  githubUpdateRepo:
-                                                      _githubRepoCtrl.text
-                                                          .trim(),
-                                                );
-                                            ref
+                                            ? 'Загрузка ${(updateState.progress * 100).round()}%'
+                                            : 'Установить v${updateState.release!.version}',
+                                        variant: AppButtonVariant.primary,
+                                        size: AppButtonSize.sm,
+                                        onPressed: updateState.phase ==
+                                                UpdateUiPhase.downloading
+                                            ? null
+                                            : () => ref
                                                 .read(
                                                   updateControllerProvider
                                                       .notifier,
                                                 )
-                                                .checkForUpdates(silent: false);
-                                          },
-                                  ),
-                                  if (updateState.release != null &&
-                                      (updateState.phase ==
-                                              UpdateUiPhase.available ||
-                                          updateState.phase ==
-                                              UpdateUiPhase.downloading))
-                                    AppButton(
-                                      label: updateState.phase ==
-                                              UpdateUiPhase.downloading
-                                          ? 'Загрузка ${(updateState.progress * 100).round()}%'
-                                          : 'Установить v${updateState.release!.version}',
-                                      variant: AppButtonVariant.primary,
-                                      size: AppButtonSize.sm,
-                                      onPressed: updateState.phase ==
-                                              UpdateUiPhase.downloading
-                                          ? null
-                                          : () => ref
-                                              .read(
-                                                updateControllerProvider
-                                                    .notifier,
-                                              )
-                                              .downloadAndInstall(),
-                                    ),
-                                ],
-                              ),
-                              if (updateState.message != null) ...<Widget>[
-                                const SizedBox(height: 8),
-                                Text(
-                                  updateState.message!,
-                                  style: AppTypography.meta(c).copyWith(
-                                    color: updateState.phase ==
-                                            UpdateUiPhase.error
-                                        ? c.semanticDanger
-                                        : (updateState.phase ==
-                                                UpdateUiPhase.available
-                                            ? c.accentPrimary
-                                            : c.textSecondary),
-                                  ),
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 24),
-                        KeyedSubtree(
-                          key: _resetSectionKey,
-                          child: const _SettingsHeading('Сброс данных'),
-                        ),
-                        const SizedBox(height: 10),
-                        AppSurface(
-                          level: AppSurfaceLevel.surface1,
-                          padding: const EdgeInsets.all(16),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: <Widget>[
-                              Text(
-                                'Очистить все данные приложения',
-                                style: AppTypography.bodyDesktop(c).copyWith(
-                                  fontWeight: FontWeight.w500,
-                                ),
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                'Удалит задачи, события, проекты, сферы, привычки, цели и дневник здоровья.',
-                                style: AppTypography.meta(c),
-                              ),
-                              const SizedBox(height: 12),
-                              if (_resetPending)
-                                Container(
-                                  padding: const EdgeInsets.all(12),
-                                  decoration: BoxDecoration(
-                                    color: c.semanticDanger
-                                        .withValues(alpha: 0.12),
-                                    borderRadius: BorderRadius.circular(
-                                      AppSpacing.radiusControl,
-                                    ),
-                                    border: Border.all(
-                                      color: c.semanticDanger
-                                          .withValues(alpha: 0.55),
-                                      width: 1,
-                                    ),
-                                  ),
-                                  child: Row(
-                                    children: <Widget>[
-                                      Icon(
-                                        Icons.warning_amber_rounded,
-                                        size: 18,
-                                        color: c.semanticDanger,
+                                                .downloadAndInstall(),
                                       ),
-                                      const SizedBox(width: 8),
-                                      Expanded(
-                                        child: Text(
-                                          'Сброс данных через $_resetSecondsLeft сек...',
-                                          style: AppTypography.bodyDesktop(c)
-                                              .copyWith(
-                                            color: c.semanticDanger,
-                                            fontWeight: FontWeight.w600,
+                                  ],
+                                ),
+                                if (updateState.message != null) ...<Widget>[
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    updateState.message!,
+                                    style: AppTypography.meta(c).copyWith(
+                                      color: updateState.phase ==
+                                              UpdateUiPhase.error
+                                          ? c.semanticDanger
+                                          : (updateState.phase ==
+                                                  UpdateUiPhase.available
+                                              ? c.accentPrimary
+                                              : c.textSecondary),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 24),
+                          KeyedSubtree(
+                            key: _resetSectionKey,
+                            child: const _SettingsHeading('Сброс данных'),
+                          ),
+                          const SizedBox(height: 10),
+                          AppSurface(
+                            level: AppSurfaceLevel.surface1,
+                            padding: const EdgeInsets.all(16),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                Text(
+                                  'Очистить все данные приложения',
+                                  style: AppTypography.bodyDesktop(c)
+                                      .copyWith(fontWeight: FontWeight.w500),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  'Удалит задачи, события, проекты, сферы, привычки, цели и дневник здоровья.',
+                                  style: AppTypography.meta(c),
+                                ),
+                                const SizedBox(height: 12),
+                                if (_resetPending)
+                                  Container(
+                                    padding: const EdgeInsets.all(12),
+                                    decoration: BoxDecoration(
+                                      color: c.semanticDanger.withValues(
+                                        alpha: 0.12,
+                                      ),
+                                      borderRadius: BorderRadius.circular(
+                                        AppSpacing.radiusControl,
+                                      ),
+                                      border: Border.all(
+                                        color: c.semanticDanger.withValues(
+                                          alpha: 0.55,
+                                        ),
+                                        width: 1,
+                                      ),
+                                    ),
+                                    child: Row(
+                                      children: <Widget>[
+                                        Icon(
+                                          Icons.warning_amber_rounded,
+                                          size: 18,
+                                          color: c.semanticDanger,
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: Text(
+                                            'Сброс данных через $_resetSecondsLeft сек...',
+                                            style: AppTypography.bodyDesktop(c)
+                                                .copyWith(
+                                              color: c.semanticDanger,
+                                              fontWeight: FontWeight.w600,
+                                            ),
                                           ),
                                         ),
-                                      ),
-                                      AppButton(
-                                        label: 'Отменить',
-                                        size: AppButtonSize.sm,
-                                        onPressed: () => _cancelResetCountdown(
-                                          showNotice: true,
+                                        AppButton(
+                                          label: 'Отменить',
+                                          size: AppButtonSize.sm,
+                                          onPressed: () =>
+                                              _cancelResetCountdown(
+                                            showNotice: true,
+                                          ),
                                         ),
-                                      ),
-                                    ],
+                                      ],
+                                    ),
+                                  )
+                                else
+                                  AppButton(
+                                    label: _busy
+                                        ? 'Сброс...'
+                                        : 'Сбросить все данные',
+                                    variant: AppButtonVariant.danger,
+                                    size: AppButtonSize.sm,
+                                    onPressed: _busy ? null : _startResetFlow,
                                   ),
-                                )
-                              else
-                                AppButton(
-                                  label: _busy
-                                      ? 'Сброс...'
-                                      : 'Сбросить все данные',
-                                  variant: AppButtonVariant.danger,
-                                  size: AppButtonSize.sm,
-                                  onPressed: _busy ? null : _startResetFlow,
-                                ),
-                            ],
+                              ],
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
-                ),
                 ],
               ),
             ),
@@ -1820,9 +2033,7 @@ class _SettingsHeading extends StatelessWidget {
     final c = context.colors;
     return Text(
       text,
-      style: AppTypography.meta(c).copyWith(
-        color: c.textMuted,
-      ),
+      style: AppTypography.meta(c).copyWith(color: c.textMuted),
     );
   }
 }
@@ -1924,11 +2135,7 @@ class _ThemeModeTile extends StatelessWidget {
               ),
             ),
             if (selected)
-              Icon(
-                Icons.check_rounded,
-                size: 15,
-                color: c.textPrimary,
-              ),
+              Icon(Icons.check_rounded, size: 15, color: c.textPrimary),
           ],
         ),
       ),
@@ -1957,10 +2164,9 @@ class _AccentPresetChipState extends State<_AccentPresetChip> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final swatchColor =
-        widget.preset == AccentPreset.monochrome && c.isLight
-            ? const Color(0xFF22242A)
-            : widget.preset.color;
+    final swatchColor = widget.preset == AccentPreset.monochrome && c.isLight
+        ? const Color(0xFF22242A)
+        : widget.preset.color;
 
     return MouseRegion(
       cursor: SystemMouseCursors.click,
@@ -2016,11 +2222,7 @@ class _AccentPresetChipState extends State<_AccentPresetChip> {
                 ),
               ),
               if (widget.selected)
-                Icon(
-                  Icons.check_rounded,
-                  size: 14,
-                  color: swatchColor,
-                ),
+                Icon(Icons.check_rounded, size: 14, color: swatchColor),
             ],
           ),
         ),

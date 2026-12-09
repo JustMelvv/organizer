@@ -16,10 +16,12 @@ import '../platform/platform_info.dart';
 import '../platform/updates/update_providers.dart';
 import '../platform/windows/windows_desktop_service.dart';
 import 'router.dart';
+import 'scaled_binding.dart';
 import 'shell/app_shell.dart';
 import 'state/ui_prefs_provider.dart';
 import 'theme/app_colors.dart';
 import 'theme/app_theme.dart';
+import 'theme/app_typography.dart';
 import 'theme/theme_provider.dart';
 
 /// Root widget configured with adaptive Dark/Light theme, GoRouter,
@@ -213,6 +215,12 @@ class _PersonalOsAppState extends ConsumerState<PersonalOsApp>
     ref.watch(androidWidgetSyncProvider);
     final accent = ref.watch(accentPresetProvider);
     final themePreset = ref.watch(uiPrefsProvider.select((s) => s.themePreset));
+    final fontFamilyToken =
+        ref.watch(uiPrefsProvider.select((s) => s.fontFamily));
+    final fontSizeScale =
+        ref.watch(uiPrefsProvider.select((s) => s.fontSizeScale));
+    final uiScale = ref.watch(uiPrefsProvider.select((s) => s.uiScale));
+    final resolvedFontFamily = AppTypography.resolveFontFamily(fontFamilyToken);
     final themeColors = AppColors.fromAccent(accent, theme: themePreset);
     final isLight = themePreset.brightness == Brightness.light;
     final brightness = themePreset.brightness;
@@ -239,12 +247,37 @@ class _PersonalOsAppState extends ConsumerState<PersonalOsApp>
           Locale('en', 'US'),
         ],
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
-        builder: (context, child) => MediaQuery(
-          data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: true),
-          child: child ?? const SizedBox.shrink(),
-        ),
+        builder: (context, child) {
+          final mq = MediaQuery.of(context);
+          final scaledByBinding =
+              uiScale != 1.0 &&
+              WidgetsBinding.instance is ScaledWidgetsFlutterBinding;
+          final scaledMq = scaledByBinding
+              ? mq.copyWith(
+                  size: mq.size / uiScale,
+                  devicePixelRatio: mq.devicePixelRatio * uiScale,
+                  padding: mq.padding / uiScale,
+                  viewInsets: mq.viewInsets / uiScale,
+                  viewPadding: mq.viewPadding / uiScale,
+                  systemGestureInsets: mq.systemGestureInsets / uiScale,
+                )
+              : mq;
+          return MediaQuery(
+            data: scaledMq.copyWith(
+              alwaysUse24HourFormat: true,
+              textScaler: TextScaler.linear(
+                scaledMq.textScaler.scale(1.0) * fontSizeScale,
+              ),
+            ),
+            child: child ?? const SizedBox.shrink(),
+          );
+        },
         scrollBehavior: const _AppScrollBehavior(),
-        theme: buildAppTheme(accent: accent, theme: themePreset),
+        theme: buildAppTheme(
+          accent: accent,
+          theme: themePreset,
+          fontFamily: resolvedFontFamily,
+        ),
         routerConfig: router,
       ),
     );

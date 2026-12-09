@@ -84,14 +84,19 @@ class RecurrenceRule {
   final RecurrenceMode mode;
   final RecurrenceUnit unit;
   final int interval;
+
   /// ISO weekdays `1..7` (Monday=1..Sunday=7) for weekly calendar rules.
   final List<int> weekdays;
+
   /// `1..31` or `-1` for last day of month (scheduled date).
   final int? dayOfMonth;
+
   /// `1..31` or `-1` for last day of month (deadline date).
   final int? deadlineDayOfMonth;
+
   /// Month offset from scheduled date to deadline (e.g. `1` for 30th -> 1st).
   final int? deadlineMonthOffset;
+
   /// Whether monthly dates snap to fixed calendar days or shift relatively.
   final RecurrenceDateAnchor dateAnchor;
 
@@ -128,9 +133,8 @@ class RecurrenceRule {
       final decoded = jsonDecode(raw);
       if (decoded is! Map<String, dynamic>) return null;
       final intervalRaw = decoded['interval'];
-      final interval = intervalRaw is num && intervalRaw >= 1
-          ? intervalRaw.toInt()
-          : 1;
+      final interval =
+          intervalRaw is num && intervalRaw >= 1 ? intervalRaw.toInt() : 1;
       final weekdaysRaw = decoded['weekdays'];
       final weekdays = <int>[
         if (weekdaysRaw is List)
@@ -203,6 +207,19 @@ class RecurrenceRule {
 
 /// Auto-urgency and effective urgency rules (PLAN.md §5.1.3).
 abstract final class TaskUrgencyHelper {
+  /// Deadline color is meaningful only for an open task close to its due date.
+  static bool isDeadlineNear(
+    Task task,
+    LocalDate today, {
+    int thresholdDays = 2,
+  }) {
+    if (TaskStatus.fromValue(task.status).isClosed) return false;
+    final deadline = LocalDate.tryParse(task.deadline);
+    if (deadline == null) return false;
+    final daysUntil = deadline.differenceInDays(today);
+    return daysUntil >= 0 && daysUntil <= thresholdDays;
+  }
+
   static bool isAutoUrgent(
     Task task,
     LocalDate today, {
@@ -291,8 +308,9 @@ abstract final class RecurrenceCalculator {
           nextDeadline = _advanceDate(
             currentDeadline,
             rule,
-            explicitDayOfMonth:
-                rule.deadlineDayOfMonth ?? rule.dayOfMonth ?? currentDeadline.day,
+            explicitDayOfMonth: rule.deadlineDayOfMonth ??
+                rule.dayOfMonth ??
+                currentDeadline.day,
           );
         }
       } else if (currentScheduled != null && nextScheduled != null) {
@@ -357,8 +375,8 @@ abstract final class TaskViewPredicates {
   /// Returns `true` when an event's date (and optional [scheduledTime]) has passed.
   static bool isEventExpired(Task task, {DateTime? now}) {
     if (!task.isEvent || task.deletedAt != null) return false;
-    final date =
-        LocalDate.tryParse(task.scheduledDate) ?? LocalDate.tryParse(task.deadline);
+    final date = LocalDate.tryParse(task.scheduledDate) ??
+        LocalDate.tryParse(task.deadline);
     if (date == null) return false;
 
     final current = now ?? DateTime.now();

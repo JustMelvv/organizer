@@ -46,8 +46,9 @@ class _HealthScreenState extends ConsumerState<HealthScreen> {
     );
 
     final currentLog = logsMap[selectedDate];
-    final activeLog =
-        (currentLog != null && currentLog.deletedAt == null) ? currentLog : null;
+    final activeLog = (currentLog != null && currentLog.deletedAt == null)
+        ? currentLog
+        : null;
 
     final repo = ref.read(healthRepositoryProvider);
 
@@ -227,9 +228,8 @@ class _HealthScreenState extends ConsumerState<HealthScreen> {
                             children: <Widget>[
                               Text(
                                 'Сон',
-                                style: AppTypography.sectionTitle(c).copyWith(
-                                  color: c.textPrimary,
-                                ),
+                                style: AppTypography.sectionTitle(c)
+                                    .copyWith(color: c.textPrimary),
                               ),
                               if (activeLog?.sleepHours != null ||
                                   activeLog?.sleepQuality != null)
@@ -304,49 +304,50 @@ class _HealthScreenState extends ConsumerState<HealthScreen> {
                             ),
                           ),
                           const SizedBox(height: 10),
-                          Text(
-                            'Быстрый выбор',
-                            style: AppTypography.meta(c).copyWith(
-                              fontSize: 11,
-                              color: c.textMuted,
+                          SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: Row(
+                              children: <Widget>[
+                                for (final preset in const <double>[
+                                  6.0,
+                                  7.0,
+                                  7.5,
+                                  8.0,
+                                  9.0,
+                                ])
+                                  Padding(
+                                    padding: const EdgeInsets.only(right: 4),
+                                    child: _MiniChoiceChip(
+                                      label: preset == preset.roundToDouble()
+                                          ? '${preset.toInt()} ч'
+                                          : '$preset ч',
+                                      selected: activeLog?.sleepHours == preset,
+                                      onTap: () {
+                                        _haptic();
+                                        if (activeLog?.sleepHours == preset) {
+                                          repo.clearSleepHours(selectedDate);
+                                        } else {
+                                          repo.setSleep(
+                                            selectedDate,
+                                            sleepHours: preset,
+                                          );
+                                        }
+                                      },
+                                    ),
+                                  ),
+                              ],
                             ),
                           ),
-                          const SizedBox(height: 6),
-                          Wrap(
-                            spacing: 6,
-                            runSpacing: 6,
-                            children: <Widget>[
-                              for (final preset in const <double>[
-                                6.0,
-                                7.0,
-                                7.5,
-                                8.0,
-                                9.0,
-                              ])
-                                _MiniChoiceChip(
-                                  label: preset == preset.roundToDouble()
-                                      ? '${preset.toInt()} ч'
-                                      : '$preset ч',
-                                  selected: activeLog?.sleepHours == preset,
-                                  centered: true,
-                                  onTap: () {
-                                    _haptic();
-                                    if (activeLog?.sleepHours == preset) {
-                                      repo.clearSleepHours(selectedDate);
-                                    } else {
-                                      repo.setSleep(
-                                        selectedDate,
-                                        sleepHours: preset,
-                                      );
-                                    }
-                                  },
-                                ),
-                            ],
-                          ),
                           const SizedBox(height: 14),
-                          Text('Качество сна (1–5)', style: AppTypography.meta(c)),
+                          Text(
+                            'Качество сна (1–5)',
+                            style: AppTypography.meta(c),
+                          ),
                           const SizedBox(height: 8),
                           RatingSquarePicker(
+                            compact: true,
+                            compactSize: 32,
+                            compactGap: 8,
                             value: activeLog?.sleepQuality,
                             onSelect: (v) {
                               _haptic();
@@ -382,18 +383,16 @@ class _HealthScreenState extends ConsumerState<HealthScreen> {
                               const SizedBox(width: 8),
                               Text(
                                 'Заметка дня',
-                                style: AppTypography.sectionTitle(c).copyWith(
-                                  color: c.textPrimary,
-                                ),
+                                style: AppTypography.sectionTitle(c)
+                                    .copyWith(color: c.textPrimary),
                               ),
                               const Spacer(),
                               Text(
                                 (activeLog?.notesMd?.trim().isNotEmpty ?? false)
                                     ? 'Открыть'
                                     : 'Написать',
-                                style: AppTypography.meta(c).copyWith(
-                                  color: c.accentPrimary,
-                                ),
+                                style: AppTypography.meta(c)
+                                    .copyWith(color: c.accentPrimary),
                               ),
                               const SizedBox(width: 2),
                               Icon(
@@ -503,13 +502,11 @@ class _MiniChoiceChip extends StatelessWidget {
   final String label;
   final bool selected;
   final VoidCallback onTap;
-  final bool centered;
 
   const _MiniChoiceChip({
     required this.label,
     required this.selected,
     required this.onTap,
-    this.centered = false,
   });
 
   @override
@@ -519,7 +516,7 @@ class _MiniChoiceChip extends StatelessWidget {
       label: label,
       selected: selected,
       onTap: onTap,
-      centered: centered,
+      compact: true,
       activeBorderColor: c.borderStrong,
     );
   }

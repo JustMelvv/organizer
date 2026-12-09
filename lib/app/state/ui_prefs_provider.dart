@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import '../../app/scaled_binding.dart';
 import '../../app/theme/app_colors.dart';
 import '../../data/sync/webdav_client.dart';
 import '../../features/goals/domain/goal_models.dart';
@@ -49,6 +50,9 @@ class UiPrefsState {
   final String webDavUsername;
   final String webDavPassword;
   final String themeMode;
+  final String fontFamily;
+  final double fontSizeScale;
+  final double uiScale;
   final bool autoUpdateEnabled;
   final String githubUpdateRepo;
   final String? skippedUpdateVersion;
@@ -87,6 +91,9 @@ class UiPrefsState {
     this.webDavUsername = WebDavDefaults.username,
     this.webDavPassword = WebDavDefaults.password,
     this.themeMode = 'dark',
+    this.fontFamily = 'GoogleSans',
+    this.fontSizeScale = 1.0,
+    this.uiScale = 1.0,
     this.autoUpdateEnabled = true,
     this.githubUpdateRepo = const String.fromEnvironment(
       'GITHUB_REPO',
@@ -209,6 +216,9 @@ class UiPrefsState {
     String? webDavUsername,
     String? webDavPassword,
     String? themeMode,
+    String? fontFamily,
+    double? fontSizeScale,
+    double? uiScale,
     bool? autoUpdateEnabled,
     String? githubUpdateRepo,
     String? skippedUpdateVersion,
@@ -254,6 +264,9 @@ class UiPrefsState {
       webDavUsername: webDavUsername ?? this.webDavUsername,
       webDavPassword: webDavPassword ?? this.webDavPassword,
       themeMode: themeMode ?? this.themeMode,
+      fontFamily: fontFamily ?? this.fontFamily,
+      fontSizeScale: fontSizeScale ?? this.fontSizeScale,
+      uiScale: uiScale ?? this.uiScale,
       autoUpdateEnabled: autoUpdateEnabled ?? this.autoUpdateEnabled,
       githubUpdateRepo: githubUpdateRepo ?? this.githubUpdateRepo,
       skippedUpdateVersion: clearSkippedUpdateVersion
@@ -299,6 +312,9 @@ class UiPrefsState {
         'webDavUsername': webDavUsername,
         'webDavPassword': webDavPassword,
         'themeMode': themeMode,
+        'fontFamily': fontFamily,
+        'fontSizeScale': fontSizeScale,
+        'uiScale': uiScale,
         'autoUpdateEnabled': autoUpdateEnabled,
         'githubUpdateRepo': githubUpdateRepo,
         'skippedUpdateVersion': skippedUpdateVersion,
@@ -443,6 +459,13 @@ class UiPrefsState {
       webDavPassword:
           (map['webDavPassword'] as String?) ?? WebDavDefaults.password,
       themeMode: AppThemePreset.fromToken(map['themeMode'] as String?).token,
+      fontFamily: ((map['fontFamily'] as String?)?.trim().isNotEmpty ?? false)
+          ? (map['fontFamily'] as String).trim()
+          : 'GoogleSans',
+      fontSizeScale: ((map['fontSizeScale'] as num?)?.toDouble() ?? 1.0)
+          .clamp(0.85, 1.30),
+      uiScale:
+          ((map['uiScale'] as num?)?.toDouble() ?? 1.0).clamp(0.85, 1.25),
       autoUpdateEnabled: (map['autoUpdateEnabled'] as bool?) ?? true,
       githubUpdateRepo: ((map['githubUpdateRepo'] as String?)?.trim().isNotEmpty ??
               false)
@@ -711,6 +734,25 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
     _commit(state.copyWith(themeMode: normalized));
   }
 
+  void setFontFamily(String family) {
+    final normalized = family.trim().isEmpty ? 'GoogleSans' : family.trim();
+    if (state.fontFamily == normalized) return;
+    _commit(state.copyWith(fontFamily: normalized));
+  }
+
+  void setFontSizeScale(double scale) {
+    final clamped = (scale.clamp(0.85, 1.30) * 100).round() / 100.0;
+    if ((state.fontSizeScale - clamped).abs() < 0.001) return;
+    _commit(state.copyWith(fontSizeScale: clamped));
+  }
+
+  void setUiScale(double scale) {
+    final clamped = (scale.clamp(0.85, 1.25) * 100).round() / 100.0;
+    ScaledWidgetsFlutterBinding.setScale(clamped);
+    if ((state.uiScale - clamped).abs() < 0.001) return;
+    _commit(state.copyWith(uiScale: clamped));
+  }
+
   void setUpdatePrefs({
     bool? autoUpdateEnabled,
     String? githubUpdateRepo,
@@ -728,6 +770,7 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
   }
 
   void resetAll() {
+    ScaledWidgetsFlutterBinding.setScale(1.0);
     _commit(const UiPrefsState());
   }
 }

@@ -255,8 +255,8 @@ class _TaskTableViewState extends ConsumerState<TaskTableView> {
     if (_config.groupBy == TaskGroupBy.scheduledDate) {
       final dateGroups = <LocalDate?, List<Task>>{};
       for (final t in items) {
-        final effectiveDate =
-            LocalDate.tryParse(t.scheduledDate) ?? LocalDate.tryParse(t.deadline);
+        final effectiveDate = LocalDate.tryParse(t.scheduledDate) ??
+            LocalDate.tryParse(t.deadline);
         dateGroups.putIfAbsent(effectiveDate, () => <Task>[]).add(t);
       }
       final sortedDates = dateGroups.keys.toList()
@@ -279,14 +279,12 @@ class _TaskTableViewState extends ConsumerState<TaskTableView> {
       final key = switch (_config.groupBy) {
         TaskGroupBy.none || TaskGroupBy.scheduledDate => '',
         TaskGroupBy.status => TaskStatus.fromValue(t.status).label,
-        TaskGroupBy.project =>
-          t.projectId != null
-              ? (widget.projectById[t.projectId]?.name ?? 'Без проекта')
-              : 'Без проекта',
-        TaskGroupBy.area =>
-          t.areaId != null
-              ? (widget.areaById[t.areaId]?.name ?? 'Без сферы')
-              : 'Без сферы',
+        TaskGroupBy.project => t.projectId != null
+            ? (widget.projectById[t.projectId]?.name ?? 'Без проекта')
+            : 'Без проекта',
+        TaskGroupBy.area => t.areaId != null
+            ? (widget.areaById[t.areaId]?.name ?? 'Без сферы')
+            : 'Без сферы',
       };
       groups.putIfAbsent(key, () => <Task>[]).add(t);
     }
@@ -300,12 +298,17 @@ class _TaskTableViewState extends ConsumerState<TaskTableView> {
     final c = context.colors;
     final savedFilters =
         ref.watch(savedFiltersProvider).asData?.value ?? const <SavedFilter>[];
-    final filteredTasks = _config.apply(
-      widget.allTasks,
-      tagIdsByTask: widget.tagIdsByTask,
-      today: widget.today,
-      autoUrgentDays: widget.autoUrgentDays,
-    );
+    final filteredTasks = _config
+        .copyWith(
+          showCompleted: ref.watch(
+              uiPrefsProvider.select((prefs) => prefs.showCompletedTasks)),
+        )
+        .apply(
+          widget.allTasks,
+          tagIdsByTask: widget.tagIdsByTask,
+          today: widget.today,
+          autoUrgentDays: widget.autoUrgentDays,
+        );
     final grouped = _groupTasks(filteredTasks);
 
     return Column(
@@ -379,7 +382,7 @@ class _TaskTableViewState extends ConsumerState<TaskTableView> {
                           .firstOrNull;
                       final iconSize = widget.isDesktop ? 16.0 : 18.0;
                       final btnHeight = widget.isDesktop ? 32.0 : 36.0;
-                      return PopupMenuButton<String>(
+                      return AppPopupMenuButton<String>(
                         color: c.bgSurface3,
                         tooltip: 'Сохранённые виды',
                         onSelected: (choice) async {
@@ -448,7 +451,8 @@ class _TaskTableViewState extends ConsumerState<TaskTableView> {
                               ],
                             ),
                           ),
-                          if (savedFilters.isNotEmpty) ...<PopupMenuEntry<String>>[
+                          if (savedFilters
+                              .isNotEmpty) ...<PopupMenuEntry<String>>[
                             const PopupMenuDivider(),
                             for (final sf in savedFilters)
                               PopupMenuItem<String>(
@@ -479,7 +483,8 @@ class _TaskTableViewState extends ConsumerState<TaskTableView> {
                                   ],
                                 ),
                               ),
-                            if (activeFilter != null) ...<PopupMenuEntry<String>>[
+                            if (activeFilter !=
+                                null) ...<PopupMenuEntry<String>>[
                               const PopupMenuDivider(),
                               PopupMenuItem<String>(
                                 value: 'delete:${activeFilter.id}',
@@ -519,10 +524,12 @@ class _TaskTableViewState extends ConsumerState<TaskTableView> {
                                     ? c.accentPrimary
                                     : c.textSecondary,
                               ),
-                              if (widget.isDesktop || activeFilter != null) ...<Widget>[
+                              if (widget.isDesktop ||
+                                  activeFilter != null) ...<Widget>[
                                 const SizedBox(width: 6),
                                 ConstrainedBox(
-                                  constraints: const BoxConstraints(maxWidth: 110),
+                                  constraints:
+                                      const BoxConstraints(maxWidth: 110),
                                   child: Text(
                                     activeFilter?.name ?? 'Сохранённые виды',
                                     maxLines: 1,
@@ -681,12 +688,13 @@ class _TaskTableViewState extends ConsumerState<TaskTableView> {
                                                     ? widget
                                                         .areaById[task.areaId]
                                                     : null,
-                                                attachedTags:
-                                                    widget.tagsByTask[task.id] ??
-                                                        const <Tag>[],
-                                                attachedTagIds: widget
-                                                        .tagIdsByTask[task.id] ??
-                                                    const <String>{},
+                                                attachedTags: widget
+                                                        .tagsByTask[task.id] ??
+                                                    const <Tag>[],
+                                                attachedTagIds:
+                                                    widget.tagIdsByTask[
+                                                            task.id] ??
+                                                        const <String>{},
                                                 today: widget.today,
                                                 autoUrgentDays:
                                                     widget.autoUrgentDays,
@@ -699,9 +707,9 @@ class _TaskTableViewState extends ConsumerState<TaskTableView> {
                                                             .onOpenTaskFullScreen !=
                                                         null
                                                     ? () => widget
-                                                        .onOpenTaskFullScreen!(
-                                                        task.id,
-                                                      )
+                                                            .onOpenTaskFullScreen!(
+                                                          task.id,
+                                                        )
                                                     : null,
                                               ),
                                           ],
@@ -770,7 +778,8 @@ class _TaskTableViewState extends ConsumerState<TaskTableView> {
                                             const <String>{},
                                     today: widget.today,
                                     autoUrgentDays: widget.autoUrgentDays,
-                                    onOpenTask: () => widget.onOpenTask(task.id),
+                                    onOpenTask: () =>
+                                        widget.onOpenTask(task.id),
                                     onOpenTaskFullScreen:
                                         widget.onOpenTaskFullScreen != null
                                             ? () =>
@@ -826,7 +835,8 @@ class _TableColumnWidths {
     final deadline = (usable * 0.105).clamp(92.0, 128.0);
     final project = (usable * 0.165).clamp(132.0, 220.0);
     final tags = (usable * 0.13).clamp(100.0, 200.0);
-    final title = usable - (status + flags + scheduled + deadline + project + tags);
+    final title =
+        usable - (status + flags + scheduled + deadline + project + tags);
     return _TableColumnWidths(
       tableWidth: tableWidth,
       hPad: hPad,
@@ -992,7 +1002,9 @@ class _TaskTableRowState extends ConsumerState<_TaskTableRow> {
         decoration: BoxDecoration(
           color: widget.selected
               ? c.activeFill
-              : (_hovered ? (c.isLight ? c.bgSurface1 : c.bgSurface1) : c.bgCanvas),
+              : (_hovered
+                  ? (c.isLight ? c.bgSurface1 : c.bgSurface1)
+                  : c.bgCanvas),
           border: Border(bottom: BorderSide(color: c.borderSubtle, width: 1)),
         ),
         child: Row(
@@ -1000,293 +1012,277 @@ class _TaskTableRowState extends ConsumerState<_TaskTableRow> {
             // Status inline picker or Event badge
             SizedBox(
               width: widths.status,
-            child: task.isEvent
-                ? Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                    margin: const EdgeInsets.only(right: 8),
-                    decoration: BoxDecoration(
-                      color: c.accentPrimary.withValues(alpha: 0.14),
+              child: task.isEvent
+                  ? Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 7, vertical: 3),
+                      margin: const EdgeInsets.only(right: 8),
+                      decoration: BoxDecoration(
+                        color: c.accentPrimary.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(5),
+                        border: Border.all(
+                          color: c.accentPrimary.withValues(alpha: 0.45),
+                          width: 1,
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Icon(
+                            Icons.event_rounded,
+                            size: 11,
+                            color: c.accentPrimary,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            'Событие',
+                            style: AppTypography.meta(c).copyWith(
+                              fontSize: 11,
+                              color: c.accentPrimary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    )
+                  : AppPopupMenuButton<TaskStatus>(
+                      color: c.bgSurface3,
+                      padding: EdgeInsets.zero,
                       borderRadius: BorderRadius.circular(5),
-                      border: Border.all(
-                        color: c.accentPrimary.withValues(alpha: 0.45),
-                        width: 1,
+                      onSelected: (next) {
+                        if (next == TaskStatus.done && !status.isClosed) {
+                          repo.toggleTaskCompletion(task, today: today);
+                        } else {
+                          repo.patchTask(task.id, <String, Object?>{
+                            'status': next.value,
+                            'completedAt': next.isClosed
+                                ? DateTime.now().millisecondsSinceEpoch
+                                : null,
+                          });
+                        }
+                      },
+                      itemBuilder: (_) => <PopupMenuEntry<TaskStatus>>[
+                        for (final s in TaskStatus.values)
+                          PopupMenuItem<TaskStatus>(
+                            value: s,
+                            child: Text(s.label,
+                                style: AppTypography.bodyDesktop(c)),
+                          ),
+                      ],
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 7, vertical: 3),
+                        margin: const EdgeInsets.only(right: 8),
+                        decoration: BoxDecoration(
+                          color: c.bgSurface2,
+                          borderRadius: BorderRadius.circular(5),
+                          border: Border.all(color: c.borderSubtle, width: 1),
+                        ),
+                        child: Text(
+                          status.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTypography.meta(c).copyWith(
+                            fontSize: 11,
+                            color:
+                                status.isClosed ? c.textMuted : c.textPrimary,
+                          ),
+                        ),
                       ),
                     ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        Icon(
-                          Icons.event_rounded,
-                          size: 11,
-                          color: c.accentPrimary,
+            ),
+            // Title -> opens inspector
+            SizedBox(
+              width: widths.title,
+              child: InstantDoubleTapDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: widget.onOpenTask,
+                onDoubleTap: widget.onOpenTaskFullScreen,
+                child: Padding(
+                  padding: const EdgeInsets.only(right: 10),
+                  child: Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: Text(
+                          task.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTypography.bodyDesktop(c).copyWith(
+                            color: (!task.isEvent && status.isClosed)
+                                ? c.textMuted
+                                : c.textPrimary,
+                            decoration: (!task.isEvent && status.isClosed)
+                                ? TextDecoration.lineThrough
+                                : null,
+                          ),
                         ),
-                        const SizedBox(width: 4),
+                      ),
+                      if (task.scheduledTime != null &&
+                          task.scheduledTime!.isNotEmpty) ...<Widget>[
+                        const SizedBox(width: 6),
                         Text(
-                          'Событие',
+                          task.scheduledTime!,
                           style: AppTypography.meta(c).copyWith(
                             fontSize: 11,
                             color: c.accentPrimary,
                           ),
                         ),
                       ],
-                    ),
-                  )
-                : PopupMenuButton<TaskStatus>(
-                    color: c.bgSurface3,
-                    padding: EdgeInsets.zero,
-                    onSelected: (next) {
-                      if (next == TaskStatus.done && !status.isClosed) {
-                        repo.toggleTaskCompletion(task, today: today);
-                      } else {
-                        repo.patchTask(task.id, <String, Object?>{
-                          'status': next.value,
-                          'completedAt': next.isClosed
-                              ? DateTime.now().millisecondsSinceEpoch
-                              : null,
-                        });
-                      }
-                    },
-                    itemBuilder: (_) => <PopupMenuEntry<TaskStatus>>[
-                      for (final s in TaskStatus.values)
-                        PopupMenuItem<TaskStatus>(
-                          value: s,
-                          child: Text(s.label,
-                              style: AppTypography.bodyDesktop(c)),
-                        ),
                     ],
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 7, vertical: 3),
-                      margin: const EdgeInsets.only(right: 8),
-                      decoration: BoxDecoration(
-                        color: c.bgSurface2,
-                        borderRadius: BorderRadius.circular(5),
-                        border: Border.all(color: c.borderSubtle, width: 1),
-                      ),
-                      child: Text(
-                        status.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: AppTypography.meta(c).copyWith(
-                          fontSize: 11,
-                          color: status.isClosed ? c.textMuted : c.textPrimary,
-                        ),
-                      ),
-                    ),
                   ),
-          ),
-          // Title -> opens inspector
-          SizedBox(
-            width: widths.title,
-            child: InstantDoubleTapDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: widget.onOpenTask,
-              onDoubleTap: widget.onOpenTaskFullScreen,
-              child: Padding(
-                padding: const EdgeInsets.only(right: 10),
-                child: Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: Text(
-                        task.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: AppTypography.bodyDesktop(c).copyWith(
-                          color: (!task.isEvent && status.isClosed)
-                              ? c.textMuted
-                              : c.textPrimary,
-                          decoration: (!task.isEvent && status.isClosed)
-                              ? TextDecoration.lineThrough
-                              : null,
-                        ),
-                      ),
-                    ),
-                    if (task.scheduledTime != null &&
-                        task.scheduledTime!.isNotEmpty) ...<Widget>[
-                      const SizedBox(width: 6),
-                      Text(
-                        task.scheduledTime!,
-                        style: AppTypography.meta(c).copyWith(
-                          fontSize: 11,
-                          color: c.accentPrimary,
-                        ),
-                      ),
-                    ],
-                  ],
                 ),
               ),
             ),
-          ),
-          // Project / Area inline picker
-          SizedBox(
-            width: widths.project,
-            child: PopupMenuButton<String>(
-              color: c.bgSurface3,
-              onSelected: (val) {
-                if (val == 'none') {
-                  repo.patchTask(task.id, <String, Object?>{
-                    'projectId': null,
-                    'sectionId': null,
-                  });
-                } else if (val.startsWith('proj:')) {
-                  final id = val.substring(5);
-                  final pr = projects.where((p) => p.id == id).firstOrNull;
-                  repo.patchTask(task.id, <String, Object?>{
-                    'projectId': id,
-                    'sectionId': null,
-                    if (pr?.areaId != null) 'areaId': pr!.areaId,
-                  });
-                } else if (val.startsWith('area:')) {
-                  repo.patchTask(task.id, <String, Object?>{
-                    'areaId': val.substring(5),
-                  });
-                }
-              },
-              itemBuilder: (_) => <PopupMenuEntry<String>>[
-                PopupMenuItem<String>(
-                  value: 'none',
-                  child: Text('Без проекта', style: AppTypography.bodyDesktop(c)),
+            // Project / Area inline picker
+            SizedBox(
+              width: widths.project,
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: AppPopupMenuButton<String>(
+                  color: c.bgSurface3,
+                  onSelected: (val) {
+                    if (val == 'none') {
+                      repo.patchTask(task.id, <String, Object?>{
+                        'projectId': null,
+                        'sectionId': null,
+                      });
+                    } else if (val.startsWith('proj:')) {
+                      final id = val.substring(5);
+                      final pr = projects.where((p) => p.id == id).firstOrNull;
+                      repo.patchTask(task.id, <String, Object?>{
+                        'projectId': id,
+                        'sectionId': null,
+                        if (pr?.areaId != null) 'areaId': pr!.areaId,
+                      });
+                    } else if (val.startsWith('area:')) {
+                      repo.patchTask(task.id, <String, Object?>{
+                        'areaId': val.substring(5),
+                      });
+                    }
+                  },
+                  itemBuilder: (_) => <PopupMenuEntry<String>>[
+                    PopupMenuItem<String>(
+                      value: 'none',
+                      child: Text('Без проекта',
+                          style: AppTypography.bodyDesktop(c)),
+                    ),
+                    for (final p in projects)
+                      PopupMenuItem<String>(
+                      value: 'proj:${p.id}',
+                      child: Text(p.name, style: AppTypography.bodyDesktop(c)),
+                      ),
+                    if (areas.isNotEmpty) const PopupMenuDivider(),
+                    for (final a in areas)
+                      PopupMenuItem<String>(
+                        value: 'area:${a.id}',
+                      child: Text(a.name, style: AppTypography.bodyDesktop(c)),
+                      ),
+                  ],
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Flexible(
+                        child: Text(
+                          project?.name ?? area?.name ?? '—',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTypography.meta(c),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-                for (final p in projects)
-                  PopupMenuItem<String>(
-                    value: 'proj:${p.id}',
-                    child: Row(
-                      children: <Widget>[
-                        ColorDot(token: p.colorToken, size: 6),
-                        const SizedBox(width: 8),
-                        Text(p.name, style: AppTypography.bodyDesktop(c)),
-                      ],
-                    ),
-                  ),
-                if (areas.isNotEmpty) const PopupMenuDivider(),
-                for (final a in areas)
-                  PopupMenuItem<String>(
-                    value: 'area:${a.id}',
-                    child: Row(
-                      children: <Widget>[
-                        ColorDot(token: a.colorToken, size: 6),
-                        const SizedBox(width: 8),
-                        Text('Сфера: ${a.name}',
-                            style: AppTypography.bodyDesktop(c)),
-                      ],
-                    ),
-                  ),
-              ],
+              ),
+            ),
+            // Flags inline toggles
+            SizedBox(
+              width: widths.flags,
               child: Row(
                 children: <Widget>[
-                  if (project != null || area != null) ...<Widget>[
-                    ColorDot(
-                      token: project?.colorToken ?? area?.colorToken,
-                      size: 6,
+                  GestureDetector(
+                    onTap: () => repo.patchTask(task.id, <String, Object?>{
+                      'isImportant': !task.isImportant,
+                    }),
+                    child: Padding(
+                      padding: const EdgeInsets.all(4),
+                      child: Icon(
+                        Icons.flag_rounded,
+                        size: 15,
+                        color: task.isImportant
+                            ? c.semanticImportant
+                            : c.textMuted.withValues(alpha: 0.4),
+                      ),
                     ),
-                    const SizedBox(width: 6),
-                  ],
-                  Expanded(
-                    child: Text(
-                      project?.name ?? area?.name ?? '—',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppTypography.meta(c),
+                  ),
+                  const SizedBox(width: 4),
+                  GestureDetector(
+                    onTap: () => repo.moveTaskToMatrixQuadrant(
+                      task: task,
+                      targetImportant: task.isImportant,
+                      targetUrgent: !effectiveUrgent,
+                      today: today,
+                      autoUrgentDays: autoUrgentDays,
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.all(4),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Icon(
+                            Icons.bolt_rounded,
+                            size: 15,
+                            color: effectiveUrgent
+                                ? c.semanticDanger
+                                : c.textMuted.withValues(alpha: 0.4),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ],
               ),
             ),
-          ),
-          // Flags inline toggles
-          SizedBox(
-            width: widths.flags,
-            child: Row(
-              children: <Widget>[
-                GestureDetector(
-                  onTap: () => repo.patchTask(task.id, <String, Object?>{
-                    'isImportant': !task.isImportant,
-                  }),
-                  child: Padding(
-                    padding: const EdgeInsets.all(4),
-                    child: Icon(
-                      Icons.flag_rounded,
-                      size: 15,
-                      color: task.isImportant
-                          ? c.semanticImportant
-                          : c.textMuted.withValues(alpha: 0.4),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 4),
-                GestureDetector(
-                  onTap: () => repo.moveTaskToMatrixQuadrant(
-                    task: task,
-                    targetImportant: task.isImportant,
-                    targetUrgent: !effectiveUrgent,
-                    today: today,
-                    autoUrgentDays: autoUrgentDays,
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.all(4),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        Icon(
-                          Icons.bolt_rounded,
-                          size: 15,
-                          color: effectiveUrgent
-                              ? c.semanticDanger
-                              : c.textMuted.withValues(alpha: 0.4),
-                        ),
-                        if (autoUrgent && !task.isUrgent)
-                          Icon(
-                            Icons.schedule_rounded,
-                            size: 10,
-                            color: c.semanticWarning,
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
+            // Scheduled date inline picker
+            SizedBox(
+              width: widths.scheduled,
+              child: _InlineDateCell(
+                date: scheduled,
+                today: today,
+                emptyText: '—',
+                highlightColor:
+                    scheduled != null && scheduled < today && !status.isClosed
+                        ? c.semanticDanger
+                        : null,
+                onSelectDate: (d) => repo.patchTask(task.id, <String, Object?>{
+                  'scheduledDate': d?.toIsoString(),
+                }),
+              ),
             ),
-          ),
-          // Scheduled date inline picker
-          SizedBox(
-            width: widths.scheduled,
-            child: _InlineDateCell(
-              date: scheduled,
-              today: today,
-              emptyText: '—',
-              highlightColor: scheduled != null &&
-                      scheduled < today &&
-                      !status.isClosed
-                  ? c.semanticDanger
-                  : null,
-              onSelectDate: (d) => repo.patchTask(task.id, <String, Object?>{
-                'scheduledDate': d?.toIsoString(),
-              }),
+            // Deadline inline picker
+            SizedBox(
+              width: widths.deadline,
+              child: _InlineDateCell(
+                date: deadline,
+                today: today,
+                emptyText: '—',
+                leadingIcon: Icons.flag_rounded,
+                highlightColor: TaskUrgencyHelper.isDeadlineNear(task, today,
+                        thresholdDays: autoUrgentDays)
+                    ? c.semanticDanger
+                    : null,
+                onSelectDate: (d) => repo.patchTask(task.id, <String, Object?>{
+                  'deadline': d?.toIsoString(),
+                  'suppressAutoUrgent': false,
+                }),
+              ),
             ),
-          ),
-          // Deadline inline picker
-          SizedBox(
-            width: widths.deadline,
-            child: _InlineDateCell(
-              date: deadline,
-              today: today,
-              emptyText: '—',
-              leadingIcon: Icons.flag_rounded,
-              highlightColor:
-                  deadline != null && !status.isClosed ? c.semanticDanger : null,
-              onSelectDate: (d) => repo.patchTask(task.id, <String, Object?>{
-                'deadline': d?.toIsoString(),
-                'suppressAutoUrgent': false,
-              }),
-            ),
-          ),
             // Tags inline picker
             SizedBox(
               width: widths.tags,
-              child: PopupMenuButton<String>(
-                color: c.bgSurface3,
-                onSelected: (tagId) => repo.setTaskTag(
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: AppPopupMenuButton<String>(
+                  color: c.bgSurface3,
+                  onSelected: (tagId) => repo.setTaskTag(
                   taskId: task.id,
                   tagId: tagId,
                   attached: !attachedTagIds.contains(tagId),
@@ -1295,7 +1291,8 @@ class _TaskTableRowState extends ConsumerState<_TaskTableRow> {
                     ? <PopupMenuEntry<String>>[
                         PopupMenuItem<String>(
                           enabled: false,
-                          child: Text('Нет тегов', style: AppTypography.meta(c)),
+                          child:
+                              Text('Нет тегов', style: AppTypography.meta(c)),
                         ),
                       ]
                     : <PopupMenuEntry<String>>[
@@ -1330,6 +1327,7 @@ class _TaskTableRowState extends ConsumerState<_TaskTableRow> {
                 ),
               ),
             ),
+          ),
           ],
         ),
       ),
@@ -1357,7 +1355,7 @@ class _InlineDateCell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    return PopupMenuButton<String>(
+    return AppPopupMenuButton<String>(
       color: c.bgSurface3,
       onSelected: (choice) async {
         switch (choice) {
@@ -1537,7 +1535,7 @@ class _GroupingSortMenu extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
-        PopupMenuButton<TaskGroupBy>(
+        AppPopupMenuButton<TaskGroupBy>(
           color: c.bgSurface3,
           tooltip: 'Группировка: ${config.groupBy.label}',
           onSelected: (g) => onChanged(config.copyWith(groupBy: g)),
@@ -1552,9 +1550,8 @@ class _GroupingSortMenu extends StatelessWidget {
                           ? Icons.radio_button_checked_rounded
                           : Icons.radio_button_off_rounded,
                       size: 14,
-                      color: config.groupBy == g
-                          ? c.accentPrimary
-                          : c.textMuted,
+                      color:
+                          config.groupBy == g ? c.accentPrimary : c.textMuted,
                     ),
                     const SizedBox(width: 8),
                     Text(g.label, style: AppTypography.bodyDesktop(c)),
@@ -1568,7 +1565,7 @@ class _GroupingSortMenu extends StatelessWidget {
           ),
         ),
         const SizedBox(width: 4),
-        PopupMenuButton<TaskSortBy>(
+        AppPopupMenuButton<TaskSortBy>(
           color: c.bgSurface3,
           tooltip: 'Сортировка: ${config.sortBy.label}',
           onSelected: (s) => onChanged(config.copyWith(sortBy: s)),
@@ -1583,8 +1580,7 @@ class _GroupingSortMenu extends StatelessWidget {
                           ? Icons.radio_button_checked_rounded
                           : Icons.radio_button_off_rounded,
                       size: 14,
-                      color:
-                          config.sortBy == s ? c.accentPrimary : c.textMuted,
+                      color: config.sortBy == s ? c.accentPrimary : c.textMuted,
                     ),
                     const SizedBox(width: 8),
                     Text(s.label, style: AppTypography.bodyDesktop(c)),
@@ -1647,14 +1643,6 @@ class _FilterBuilderPanel extends StatelessWidget {
                     onChanged(config.copyWith(statuses: next));
                   },
                 ),
-              ViewTogglePill(
-                compact: true,
-                label: 'Показывать закрытые',
-                selected: config.showCompleted,
-                onTap: () => onChanged(
-                  config.copyWith(showCompleted: !config.showCompleted),
-                ),
-              ),
             ],
           ),
           const SizedBox(height: 5),
@@ -1812,7 +1800,7 @@ class _MobileSortBar extends StatelessWidget {
       ),
       child: Row(
         children: <Widget>[
-          PopupMenuButton<TaskSortBy>(
+          AppPopupMenuButton<TaskSortBy>(
             color: c.bgSurface3,
             onSelected: onSelectSort,
             itemBuilder: (_) => <PopupMenuEntry<TaskSortBy>>[
@@ -1945,9 +1933,10 @@ class _MobileTaskTableRow extends ConsumerWidget {
                   ),
                 )
               else
-                PopupMenuButton<TaskStatus>(
+                AppPopupMenuButton<TaskStatus>(
                   color: c.bgSurface3,
                   padding: EdgeInsets.zero,
+                  borderRadius: BorderRadius.circular(5),
                   onSelected: (next) {
                     if (next == TaskStatus.done && !status.isClosed) {
                       repo.toggleTaskCompletion(task, today: today);
@@ -1964,7 +1953,8 @@ class _MobileTaskTableRow extends ConsumerWidget {
                     for (final s in TaskStatus.values)
                       PopupMenuItem<TaskStatus>(
                         value: s,
-                        child: Text(s.label, style: AppTypography.bodyDesktop(c)),
+                        child:
+                            Text(s.label, style: AppTypography.bodyDesktop(c)),
                       ),
                   ],
                   child: Container(
@@ -2071,7 +2061,7 @@ class _MobileTaskTableRow extends ConsumerWidget {
             scrollDirection: Axis.horizontal,
             child: Row(
               children: <Widget>[
-                PopupMenuButton<String>(
+                AppPopupMenuButton<String>(
                   color: c.bgSurface3,
                   onSelected: (val) {
                     if (val == 'none') {
@@ -2096,46 +2086,24 @@ class _MobileTaskTableRow extends ConsumerWidget {
                   itemBuilder: (_) => <PopupMenuEntry<String>>[
                     PopupMenuItem<String>(
                       value: 'none',
-                      child:
-                          Text('Без проекта', style: AppTypography.bodyDesktop(c)),
+                      child: Text('Без проекта',
+                          style: AppTypography.bodyDesktop(c)),
                     ),
                     for (final p in projects)
                       PopupMenuItem<String>(
                         value: 'proj:${p.id}',
-                        child: Row(
-                          children: <Widget>[
-                            ColorDot(token: p.colorToken, size: 6),
-                            const SizedBox(width: 8),
-                            Text(p.name, style: AppTypography.bodyDesktop(c)),
-                          ],
-                        ),
+                        child: Text(p.name, style: AppTypography.bodyDesktop(c)),
                       ),
                     if (areas.isNotEmpty) const PopupMenuDivider(),
                     for (final a in areas)
                       PopupMenuItem<String>(
                         value: 'area:${a.id}',
-                        child: Row(
-                          children: <Widget>[
-                            ColorDot(token: a.colorToken, size: 6),
-                            const SizedBox(width: 8),
-                            Text(
-                              'Сфера: ${a.name}',
-                              style: AppTypography.bodyDesktop(c),
-                            ),
-                          ],
-                        ),
+                        child: Text(a.name, style: AppTypography.bodyDesktop(c)),
                       ),
                   ],
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: <Widget>[
-                      if (project != null || area != null) ...<Widget>[
-                        ColorDot(
-                          token: project?.colorToken ?? area?.colorToken,
-                          size: 6,
-                        ),
-                        const SizedBox(width: 5),
-                      ],
                       Text(
                         project?.name ?? area?.name ?? 'Проект',
                         maxLines: 1,
@@ -2160,12 +2128,12 @@ class _MobileTaskTableRow extends ConsumerWidget {
                   date: scheduled,
                   today: today,
                   emptyText: 'План',
-                  highlightColor: scheduled != null &&
-                          scheduled < today &&
-                          !status.isClosed
-                      ? c.semanticDanger
-                      : null,
-                  onSelectDate: (d) => repo.patchTask(task.id, <String, Object?>{
+                  highlightColor:
+                      scheduled != null && scheduled < today && !status.isClosed
+                          ? c.semanticDanger
+                          : null,
+                  onSelectDate: (d) =>
+                      repo.patchTask(task.id, <String, Object?>{
                     'scheduledDate': d?.toIsoString(),
                   }),
                 ),
@@ -2181,10 +2149,12 @@ class _MobileTaskTableRow extends ConsumerWidget {
                   today: today,
                   emptyText: 'Дедлайн',
                   leadingIcon: Icons.flag_rounded,
-                  highlightColor: deadline != null && !status.isClosed
+                  highlightColor: TaskUrgencyHelper.isDeadlineNear(task, today,
+                          thresholdDays: autoUrgentDays)
                       ? c.semanticDanger
                       : null,
-                  onSelectDate: (d) => repo.patchTask(task.id, <String, Object?>{
+                  onSelectDate: (d) =>
+                      repo.patchTask(task.id, <String, Object?>{
                     'deadline': d?.toIsoString(),
                     'suppressAutoUrgent': false,
                   }),
@@ -2197,7 +2167,7 @@ class _MobileTaskTableRow extends ConsumerWidget {
                       style: AppTypography.meta(c).copyWith(color: c.textMuted),
                     ),
                   ),
-                  PopupMenuButton<String>(
+                  AppPopupMenuButton<String>(
                     color: c.bgSurface3,
                     onSelected: (tagId) => repo.setTaskTag(
                       taskId: task.id,
@@ -2233,8 +2203,9 @@ class _MobileTaskTableRow extends ConsumerWidget {
                       maxLines: 1,
                       style: AppTypography.meta(c).copyWith(
                         fontSize: 11.5,
-                        color:
-                            attachedTags.isEmpty ? c.textMuted : c.textSecondary,
+                        color: attachedTags.isEmpty
+                            ? c.textMuted
+                            : c.textSecondary,
                       ),
                     ),
                   ),

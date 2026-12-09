@@ -85,6 +85,7 @@ class HabitRepository {
     String? reminderDate,
     String? courseStartDate,
     int? courseDurationDays,
+    String? description,
   }) async {
     final last = await (db.select(db.habits)
           ..where((h) => h.deletedAt.isNull())
@@ -131,6 +132,8 @@ class HabitRepository {
         'courseStartDate': effectiveCourseStart,
         'courseDurationDays':
             habitType == HabitType.medication ? courseDurationDays : null,
+        'description':
+            description?.trim().isEmpty == true ? null : description?.trim(),
         'sortOrder': sortOrder,
         'isArchived': false,
         'createdAt': now,

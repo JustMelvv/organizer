@@ -6,6 +6,59 @@ import '../../app/theme/app_spacing.dart';
 import '../../app/theme/app_typography.dart';
 import 'color_dot.dart';
 
+/// Shared anchored menu. Frequent actions open immediately, without the stock
+/// growing/staggered popup animation or selected-item vertical repositioning.
+class AppPopupMenuButton<T> extends StatelessWidget {
+  final PopupMenuItemBuilder<T> itemBuilder;
+  final PopupMenuItemSelected<T>? onSelected;
+  final String? tooltip;
+  final Color? color;
+  final Widget? child;
+  final Widget? icon;
+  final bool enabled;
+  final EdgeInsetsGeometry padding;
+  final BorderRadius? borderRadius;
+
+  const AppPopupMenuButton({
+    super.key,
+    required this.itemBuilder,
+    this.onSelected,
+    this.tooltip,
+    this.color,
+    this.child,
+    this.icon,
+    this.enabled = true,
+    this.padding = const EdgeInsets.all(8),
+    this.borderRadius,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final resolvedRadius =
+        borderRadius ?? BorderRadius.circular(AppSpacing.radiusControl);
+    return Material(
+      type: MaterialType.transparency,
+      borderRadius: resolvedRadius,
+      clipBehavior: Clip.antiAlias,
+      child: PopupMenuButton<T>(
+        itemBuilder: itemBuilder,
+        onSelected: onSelected,
+        tooltip: tooltip ?? '',
+        color: color ?? context.colors.cardSurface,
+        enabled: enabled,
+        padding: padding,
+        borderRadius: resolvedRadius,
+        useRootNavigator: true,
+        position: PopupMenuPosition.under,
+        offset: const Offset(0, 4),
+        popUpAnimationStyle: AnimationStyle.noAnimation,
+        icon: icon,
+        child: child,
+      ),
+    );
+  }
+}
+
 /// Safely dismisses only the modal route owning [context], never popping an
 /// underlying root GoRouter shell route even during concurrent exit/auto-close.
 void safePopModalRoute<T>(BuildContext context, [T? result]) {
@@ -110,7 +163,8 @@ class _AppIconButtonState extends State<AppIconButton> {
             },
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
-              onTapDown: enabled ? (_) => setState(() => _pressed = true) : null,
+              onTapDown:
+                  enabled ? (_) => setState(() => _pressed = true) : null,
               onTapUp: enabled ? (_) => setState(() => _pressed = false) : null,
               onTapCancel: () {
                 if (_pressed) setState(() => _pressed = false);
@@ -181,7 +235,9 @@ class _AppChoiceChipState extends State<AppChoiceChip> {
         MediaQuery.sizeOf(context).width < AppSpacing.desktopBreakpoint;
     final height = widget.compact
         ? (isMobile ? 34.0 : 28.0)
-        : (isMobile ? AppSpacing.controlHeightSmMobile : AppSpacing.controlHeightSm);
+        : (isMobile
+            ? AppSpacing.controlHeightSmMobile
+            : AppSpacing.controlHeightSm);
 
     final bg = _pressed && enabled
         ? c.selectedSurface
@@ -275,7 +331,8 @@ class _AppChoiceChipState extends State<AppChoiceChip> {
                         textAlign: widget.centered ? TextAlign.center : null,
                         style: AppTypography.meta(c).copyWith(
                           fontSize: widget.compact ? 11.5 : 12.0,
-                          color: widget.selected ? c.textPrimary : c.textSecondary,
+                          color:
+                              widget.selected ? c.textPrimary : c.textSecondary,
                         ),
                       ),
                     ),
@@ -311,8 +368,9 @@ class AppSegmentedControl<T> extends StatelessWidget {
     final c = context.colors;
     final isMobile =
         MediaQuery.sizeOf(context).width < AppSpacing.desktopBreakpoint;
-    final height =
-        isMobile ? AppSpacing.controlHeightSmMobile : AppSpacing.controlHeightSm;
+    final height = isMobile
+        ? AppSpacing.controlHeightSmMobile
+        : AppSpacing.controlHeightSm;
 
     return Container(
       constraints: BoxConstraints(minHeight: height),
@@ -331,6 +389,7 @@ class AppSegmentedControl<T> extends StatelessWidget {
                 child: _SegmentItem(
                   label: item.label,
                   selected: item.value == selected,
+                  minHeight: height - 6,
                   onTap: () => onChanged(item.value),
                 ),
               )
@@ -338,6 +397,7 @@ class AppSegmentedControl<T> extends StatelessWidget {
               _SegmentItem(
                 label: item.label,
                 selected: item.value == selected,
+                minHeight: height - 6,
                 onTap: () => onChanged(item.value),
               ),
         ],
@@ -349,11 +409,13 @@ class AppSegmentedControl<T> extends StatelessWidget {
 class _SegmentItem extends StatefulWidget {
   final String label;
   final bool selected;
+  final double minHeight;
   final VoidCallback onTap;
 
   const _SegmentItem({
     required this.label,
     required this.selected,
+    required this.minHeight,
     required this.onTap,
   });
 
@@ -406,7 +468,11 @@ class _SegmentItemState extends State<_SegmentItem> {
           child: AnimatedContainer(
             duration: AppSpacing.anim(context),
             curve: AppSpacing.animCurve,
-            padding: EdgeInsets.symmetric(horizontal: isCompact ? 8 : 12),
+            constraints: BoxConstraints(minHeight: widget.minHeight),
+            padding: EdgeInsets.symmetric(
+              horizontal: isCompact ? 8 : 12,
+              vertical: 4,
+            ),
             alignment: Alignment.center,
             decoration: BoxDecoration(
               color: _pressed
@@ -509,10 +575,8 @@ class AppMetricCard extends StatelessWidget {
               sub!,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: AppTypography.meta(c).copyWith(
-                fontSize: 11.5,
-                color: c.textMuted,
-              ),
+              style: AppTypography.meta(c)
+                  .copyWith(fontSize: 11.5, color: c.textMuted),
             ),
           ],
         ],
@@ -546,13 +610,14 @@ class AppFilterMenuButton<T> extends StatelessWidget {
     final c = context.colors;
     final isMobile =
         MediaQuery.sizeOf(context).width < AppSpacing.desktopBreakpoint;
-    final height =
-        isMobile ? AppSpacing.controlHeightSmMobile : AppSpacing.controlHeightSm;
+    final height = isMobile
+        ? AppSpacing.controlHeightSmMobile
+        : AppSpacing.controlHeightSm;
 
     return Semantics(
       button: true,
       label: tooltip ?? label,
-      child: PopupMenuButton<int>(
+      child: AppPopupMenuButton<int>(
         tooltip: tooltip ?? label,
         color: c.cardSurface,
         onSelected: (index) {
@@ -583,17 +648,13 @@ class AppFilterMenuButton<T> extends StatelessWidget {
                   ),
                   if (items[i].selected) ...<Widget>[
                     const SizedBox(width: 10),
-                    Icon(
-                      Icons.check_rounded,
-                      size: 16,
-                      color: c.accentPrimary,
-                    ),
+                    Icon(Icons.check_rounded, size: 16, color: c.accentPrimary),
                   ],
                 ],
               ),
             ),
         ],
-        child: Container(
+        child: Ink(
           height: height,
           padding: EdgeInsets.symmetric(horizontal: isMobile ? 8 : 10),
           decoration: BoxDecoration(

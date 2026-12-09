@@ -118,17 +118,19 @@ class _HabitDetailPanelState extends ConsumerState<HabitDetailPanel> {
     final schedule = HabitScheduleType.fromValue(habit.scheduleType);
     final tod = HabitTimeOfDay.fromValue(habit.timeOfDay);
     final medCourse = HabitEngine.medicationCourseInfo(habit, today);
-    final String subtitleText;
+    final String subtitleBase;
     if (type == HabitType.medication && medCourse != null) {
       final coursePart = medCourse.totalDays != null
           ? '${medCourse.start.formatShortRussian()} – ${medCourse.end!.formatShortRussian()} (${medCourse.totalDays} дн.)'
-          : 'с ${medCourse.start.formatShortRussian()} · без срока';
-      subtitleText = '${type.label} · $coursePart · ${tod.label}';
+          : '';
+      subtitleBase = [type.label, if (coursePart.isNotEmpty) coursePart].join(' · ');
     } else if (type == HabitType.anti && (habit.targetPerWeek ?? 0) > 0) {
-      subtitleText = '${type.label} · до ${habit.targetPerWeek}/нед · ${tod.label}';
+      subtitleBase = '${type.label} · до ${habit.targetPerWeek}/нед';
     } else {
-      subtitleText = '${type.label} · ${schedule.label} · ${tod.label}';
+      subtitleBase = '${type.label} · ${schedule.label}';
     }
+    final subtitleText = tod == HabitTimeOfDay.anytime
+        ? subtitleBase : '$subtitleBase · ${tod.label}';
 
     return Container(
       decoration: BoxDecoration(
@@ -164,6 +166,21 @@ class _HabitDetailPanelState extends ConsumerState<HabitDetailPanel> {
                         subtitleText,
                         style: AppTypography.meta(c).copyWith(fontSize: 11),
                       ),
+                      if (HabitType.fromValue(habit.habitType) ==
+                              HabitType.medication &&
+                          (habit.description?.trim().isNotEmpty ?? false))
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Text(
+                            habit.description!.trim(),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTypography.meta(c).copyWith(
+                              fontSize: 11,
+                              color: c.textMuted,
+                            ),
+                          ),
+                        ),
                     ],
                   ),
                 ),
@@ -248,6 +265,16 @@ class _HabitDetailPanelState extends ConsumerState<HabitDetailPanel> {
                     today: today,
                     weeks: weeks,
                   ),
+                  monthCellsBuilder: (month) {
+                    final weeks =
+                        month.endOfMonth.endOfWeek.differenceInDays(month.startOfWeek) ~/ 7 + 1;
+                    return HabitAnalyticsEngine.buildHabitHeatmap(
+                      habit: habit,
+                      logsByDate: logs,
+                      today: month.endOfMonth.endOfWeek,
+                      weeks: weeks,
+                    );
+                  },
                 ),
                 const SizedBox(height: 14),
                 InkWell(

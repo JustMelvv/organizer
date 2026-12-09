@@ -4,8 +4,7 @@ import 'package:material_ui/material_ui.dart';
 enum AppThemePreset {
   dark('dark', 'Тёмная', Brightness.dark),
   light('light', 'Светлая', Brightness.light),
-  minimalDark('minimal_dark', 'Minimal Тёмная', Brightness.dark),
-  minimalLight('minimal_light', 'Minimal Светлая', Brightness.light);
+  minimalDark('minimal_dark', 'Minimal Тёмная', Brightness.dark);
 
   final String token;
   final String label;
@@ -14,6 +13,7 @@ enum AppThemePreset {
   const AppThemePreset(this.token, this.label, this.brightness);
 
   static AppThemePreset fromToken(String? token) {
+    if (token == 'minimal_light') return AppThemePreset.light;
     for (final preset in values) {
       if (preset.token == token) return preset;
     }
@@ -21,19 +21,19 @@ enum AppThemePreset {
   }
 }
 
-/// Curated muted accent presets supported in settings (Monochrome-first).
+/// Curated accent presets supported in settings (Monochrome-first).
 enum AccentPreset {
-  monochrome('monochrome', 'Монохром', Color(0xFFD8D8DF)),
-  purple('purple', 'Фиолетовый', Color(0xFF9578D9)),
-  amethyst('amethyst', 'Аметист', Color(0xFFA985CC)),
-  violet('violet', 'Ультрафиолет', Color(0xFF7868C8)),
-  fuchsia('fuchsia', 'Фуксия', Color(0xFFC47AA3)),
-  crimson('crimson', 'Рубин', Color(0xFFC96E7B)),
-  slateBlue('slate_blue', 'Индиго', Color(0xFF6F85C8)),
-  iceBlue('ice_blue', 'Голубой лёд', Color(0xFF5FA3C7)),
-  cyan('cyan', 'Циан', Color(0xFF4EB3A4)),
-  sage('sage', 'Шалфей', Color(0xFF52AD84)),
-  warmSand('warm_sand', 'Тёплый песок', Color(0xFFBA9670));
+  monochrome('monochrome', 'Монохром', Color(0xFFE2E2EA)),
+  purple('purple', 'Фиолетовый', Color(0xFFA884F5)),
+  amethyst('amethyst', 'Аметист', Color(0xFFBD8BF0)),
+  violet('violet', 'Ультрафиолет', Color(0xFF8B78F0)),
+  fuchsia('fuchsia', 'Фуксия', Color(0xFFE87BB8)),
+  crimson('crimson', 'Рубин', Color(0xFFF06578)),
+  slateBlue('slate_blue', 'Индиго', Color(0xFF7696F2)),
+  iceBlue('ice_blue', 'Голубой лёд', Color(0xFF5CB8E8)),
+  cyan('cyan', 'Циан', Color(0xFF3FD1BC)),
+  sage('sage', 'Шалфей', Color(0xFF48CC90)),
+  warmSand('warm_sand', 'Тёплый песок', Color(0xFFE0A96D));
 
   final String token;
   final String label;
@@ -66,30 +66,10 @@ enum DotColorToken {
     lightInk: Color(0xFF3B52C4),
     darkInk: Color(0xFF829CFF),
   ),
-  sky(
-    'sky',
-    'Небо',
-    Color(0xFF52B7E8),
-    lightInk: Color(0xFF0E6894),
-  ),
-  teal(
-    'teal',
-    'Бирюза',
-    Color(0xFF45B5AA),
-    lightInk: Color(0xFF116E66),
-  ),
-  sage(
-    'sage',
-    'Шалфей',
-    Color(0xFF3ECF8E),
-    lightInk: Color(0xFF117045),
-  ),
-  amber(
-    'amber',
-    'Песок',
-    Color(0xFFD4A373),
-    lightInk: Color(0xFF8A5616),
-  ),
+  sky('sky', 'Небо', Color(0xFF52B7E8), lightInk: Color(0xFF0E6894)),
+  teal('teal', 'Бирюза', Color(0xFF45B5AA), lightInk: Color(0xFF116E66)),
+  sage('sage', 'Шалфей', Color(0xFF3ECF8E), lightInk: Color(0xFF117045)),
+  amber('amber', 'Песок', Color(0xFFD4A373), lightInk: Color(0xFF8A5616)),
   coral(
     'coral',
     'Коралл',
@@ -111,12 +91,7 @@ enum DotColorToken {
     lightInk: Color(0xFF643BC4),
     darkInk: Color(0xFFB28EFF),
   ),
-  fuchsia(
-    'fuchsia',
-    'Фуксия',
-    Color(0xFFE879B9),
-    lightInk: Color(0xFF9E2D6E),
-  );
+  fuchsia('fuchsia', 'Фуксия', Color(0xFFE879B9), lightInk: Color(0xFF9E2D6E));
 
   final String token;
   final String label;
@@ -173,7 +148,10 @@ class AppColors extends ThemeExtension<AppColors> {
   /// Calm active nav/filter surface with restrained accent tint.
   Color get activeFill {
     if (!isLight) {
-      return Color.alphaBlend(accentPrimary.withValues(alpha: 0.08), bgSurface3);
+      return Color.alphaBlend(
+        accentPrimary.withValues(alpha: 0.08),
+        bgSurface3,
+      );
     }
     final isMono = (accentPrimary.r - accentPrimary.g).abs() < 0.04 &&
         (accentPrimary.g - accentPrimary.b).abs() < 0.04;
@@ -184,10 +162,10 @@ class AppColors extends ThemeExtension<AppColors> {
   }
 
   /// Elevated card/menu surface (crisp canvas in daylight, elevated surface in dark).
-  Color get cardSurface => isLight ? bgCanvas : bgSurface2;
+  Color get cardSurface => bgSurface2;
 
   /// Default surface for buttons, chips, and inputs.
-  Color get controlSurface => isLight ? bgCanvas : bgSurface2;
+  Color get controlSurface => bgSurface2;
 
   /// Selected surface for pills, segmented controls, and active tabs.
   Color get selectedSurface => isLight ? activeFill : bgSurface3;
@@ -227,9 +205,7 @@ class AppColors extends ThemeExtension<AppColors> {
             : AppThemePreset.dark);
 
     if (resolvedTheme.brightness == Brightness.light) {
-      final isMinimal = resolvedTheme == AppThemePreset.minimalLight;
-      final heatmapBase =
-          isMinimal ? const Color(0xFFF2F2EE) : const Color(0xFFF3F5F9);
+      const heatmapBase = Color(0xFFF3F5F9);
       final Color effectiveAccent;
       if (accent == AccentPreset.monochrome) {
         effectiveAccent = const Color(0xFF22242A);
@@ -252,53 +228,23 @@ class AppColors extends ThemeExtension<AppColors> {
           ? const Color(0xFF0E1016)
           : const Color(0xFFFFFFFF);
 
-      if (isMinimal) {
-        return AppColors(
-          brightness: Brightness.light,
-          bgCanvas: const Color(0xFFFCFCFA),
-          bgSurface1: const Color(0xFFF6F6F4),
-          bgSurface2: const Color(0xFFF2F2EE),
-          bgSurface3: const Color(0xFFEAEAE5),
-          borderSubtle: const Color(0xFFE5E5E0),
-          borderStrong: const Color(0xFFCECEC7),
-          textPrimary: const Color(0xFF1A1A1A),
-          textSecondary: const Color(0xFF4A4A48),
-          textMuted: const Color(0xFF5A5A55),
-          accentPrimary: effectiveAccent,
-          accentForeground: accentFg,
-          semanticSuccess: const Color(0xFF0E774B),
-          semanticWarning: const Color(0xFF965604),
-          semanticDanger: const Color(0xFFC22727),
-          semanticImportant: const Color(0xFF965604),
-          heatmapEmptyBorder: const Color(0xFFDEDED8),
-          heatmapLevels: <Color>[
-            heatmapBase,
-            Color.lerp(heatmapBase, effectiveAccent, 0.26)!,
-            Color.lerp(heatmapBase, effectiveAccent, 0.50)!,
-            Color.lerp(heatmapBase, effectiveAccent, 0.75)!,
-            effectiveAccent,
-          ],
-        );
-      }
-
       return AppColors(
         brightness: Brightness.light,
-        bgCanvas: const Color(0xFFFFFFFF),
-        bgSurface1: const Color(0xFFFFFFFF),
-        bgSurface2: const Color(0xFFFAFBFD),
-        bgSurface3: const Color(0xFFF3F5F9),
-        borderSubtle: const Color(0xFFE7EAF2),
-        borderStrong: const Color(0xFFD0D6E2),
+        bgCanvas: const Color(0xFFFAFAFA),
+        bgSurface1: const Color(0xFFF4F4F5),
+        bgSurface2: const Color(0xFFFFFFFF),
+        bgSurface3: const Color(0xFFECECEE),
+        borderSubtle: const Color(0xFFDCDCE0),
+        borderStrong: const Color(0xFFBFC0C5),
         textPrimary: const Color(0xFF111318),
-        textSecondary: const Color(0xFF424957),
-        // >= 5.6:1 contrast even on bgSurface3 (#F3F5F9) and >= 6.1:1 on white
-        textMuted: const Color(0xFF5A6273),
+        textSecondary: const Color(0xFF41434A),
+        textMuted: const Color(0xFF585B63),
         accentPrimary: effectiveAccent,
         accentForeground: accentFg,
         semanticSuccess: const Color(0xFF0E774B),
-        semanticWarning: const Color(0xFF965604),
-        semanticDanger: const Color(0xFFC22727),
-        semanticImportant: const Color(0xFF965604),
+        semanticWarning: const Color(0xFF7B6341),
+        semanticDanger: const Color(0xFFC93B4B),
+        semanticImportant: const Color(0xFF7B6341),
         heatmapEmptyBorder: const Color(0xFFDCE1EC),
         heatmapLevels: <Color>[
           heatmapBase,
@@ -313,7 +259,7 @@ class AppColors extends ThemeExtension<AppColors> {
     final isMinimalDark = resolvedTheme == AppThemePreset.minimalDark;
     final heatmapBase =
         isMinimalDark ? const Color(0xFF262626) : const Color(0xFF18181C);
-    final accentFg = accent.color.computeLuminance() > 0.185
+    final accentFg = accent.color.computeLuminance() > 0.196
         ? const Color(0xFF0A0A0E)
         : const Color(0xFFFFFFFF);
 
@@ -332,9 +278,9 @@ class AppColors extends ThemeExtension<AppColors> {
         accentPrimary: accent.color,
         accentForeground: accentFg,
         semanticSuccess: const Color(0xFF44B985),
-        semanticWarning: const Color(0xFFD9A441),
-        semanticDanger: const Color(0xFFDF6D6D),
-        semanticImportant: const Color(0xFFD9A441),
+        semanticWarning: const Color(0xFFBDA078),
+        semanticDanger: const Color(0xFFF47280),
+        semanticImportant: const Color(0xFFBDA078),
         heatmapEmptyBorder: const Color(0xFF333333),
         heatmapLevels: <Color>[
           heatmapBase,
@@ -361,9 +307,9 @@ class AppColors extends ThemeExtension<AppColors> {
       accentPrimary: accent.color,
       accentForeground: accentFg,
       semanticSuccess: const Color(0xFF3ECF8E),
-      semanticWarning: const Color(0xFFE5A93C),
-      semanticDanger: const Color(0xFFE66767),
-      semanticImportant: const Color(0xFFE5A93C),
+      semanticWarning: const Color(0xFFBDA078),
+      semanticDanger: const Color(0xFFF47280),
+      semanticImportant: const Color(0xFFBDA078),
       heatmapEmptyBorder: const Color(0xFF26262E),
       heatmapLevels: <Color>[
         heatmapBase,
@@ -433,11 +379,8 @@ class AppColors extends ThemeExtension<AppColors> {
     if (other is! AppColors) return this;
     final lerpedLevels = List<Color>.generate(
       heatmapLevels.length,
-      (i) => Color.lerp(
-            heatmapLevels[i],
-            other.heatmapLevels[i],
-            t,
-          ) ??
+      (i) =>
+          Color.lerp(heatmapLevels[i], other.heatmapLevels[i], t) ??
           heatmapLevels[i],
       growable: false,
     );
@@ -457,8 +400,9 @@ class AppColors extends ThemeExtension<AppColors> {
       textMuted: Color.lerp(textMuted, other.textMuted, t) ?? textMuted,
       accentPrimary:
           Color.lerp(accentPrimary, other.accentPrimary, t) ?? accentPrimary,
-      accentForeground: Color.lerp(accentForeground, other.accentForeground, t) ??
-          accentForeground,
+      accentForeground:
+          Color.lerp(accentForeground, other.accentForeground, t) ??
+              accentForeground,
       semanticSuccess: Color.lerp(semanticSuccess, other.semanticSuccess, t) ??
           semanticSuccess,
       semanticWarning: Color.lerp(semanticWarning, other.semanticWarning, t) ??

@@ -55,26 +55,21 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
     final isCompact = MediaQuery.sizeOf(context).width < 600;
     final cellSize = isCompact ? 24.0 : 28.0;
     final cellGap = isCompact ? 4.0 : 6.0;
-    final isAnti = HabitType.fromValue(widget.habit.habitType) == HabitType.anti;
-    final isAtRisk = widget.evaluation.riskState == HabitRiskState.atRisk;
-    final isAntiLimitAtRisk = isAnti && widget.evaluation.isAntiWeeklyLimit && isAtRisk;
+    final isAnti =
+        HabitType.fromValue(widget.habit.habitType) == HabitType.anti;
+    final isAtRisk =
+        widget.isCurrentWeek && widget.evaluation.riskState == HabitRiskState.atRisk;
     final isWeekFailed =
         widget.evaluation.riskState == HabitRiskState.weekFailed;
-    final showWarningIcon = isAtRisk;
+    final showWarningIcon = isAtRisk || isWeekFailed;
 
     final Color borderColor = widget.selected
         ? c.accentPrimary
-        : ((isAtRisk && !isAntiLimitAtRisk)
-            ? c.semanticWarning.withValues(alpha: 0.45)
-            : (isWeekFailed
-                ? c.semanticDanger.withValues(alpha: 0.35)
-                : (_hovered ? c.borderStrong : c.borderSubtle)));
+        : (_hovered ? c.borderStrong : c.borderSubtle);
 
     final Color bgColor = widget.selected
         ? c.selectedSurface
-        : ((isAtRisk && !isAntiLimitAtRisk)
-            ? c.semanticWarning.withValues(alpha: 0.05)
-            : (_hovered ? c.hoverFill : c.cardSurface));
+        : (_hovered ? c.hoverFill : c.cardSurface);
 
     final hasArea = widget.area != null;
     final habitColor =
@@ -83,10 +78,11 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
         hasArea ? c.dotTextColor(widget.area!.colorToken) : c.textSecondary;
     final isMedication =
         HabitType.fromValue(widget.habit.habitType) == HabitType.medication;
+    final medNote = isMedication ? widget.habit.description?.trim() : null;
     final medDoses = HabitEngine.medicationDoseLabels(widget.habit);
     final medCourse = HabitEngine.medicationCourseInfo(
       widget.habit,
-      widget.today,
+      widget.isCurrentWeek ? widget.today : widget.weekDays.last,
     );
     String? medLabel;
     if (medCourse != null) {
@@ -95,8 +91,6 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
       } else if (medCourse.totalDays != null) {
         final d = medCourse.dayIndex.clamp(1, medCourse.totalDays!);
         medLabel = 'День $d/${medCourse.totalDays}';
-      } else {
-        medLabel = 'Бессрочно';
       }
     }
 
@@ -138,9 +132,7 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
                               Icon(
                                 Icons.block_rounded,
                                 size: 15,
-                                color: isWeekFailed
-                                    ? c.semanticDanger
-                                    : habitColor,
+                                color: habitColor,
                               )
                             else if (hasArea)
                               ColorDot(color: habitColor, size: 7),
@@ -157,17 +149,12 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
                                 ),
                               ),
                             ),
-                            if (showWarningIcon) ...<Widget>[
-                              const SizedBox(width: 6),
-                              Tooltip(
-                                message: 'Под угрозой',
-                                child: Icon(
-                                  Icons.warning_amber_rounded,
-                                  size: 19,
-                                  color: c.semanticWarning,
-                                ),
+                            if (showWarningIcon)
+                              Padding(
+                                padding: const EdgeInsets.only(left: 8),
+                                child: Icon(Icons.warning_amber_rounded,
+                                    size: 18, color: c.textSecondary),
                               ),
-                            ],
                             Icon(
                               Icons.chevron_right_rounded,
                               size: 16,
@@ -175,6 +162,16 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
                             ),
                           ],
                         ),
+                        if (medNote != null && medNote.isNotEmpty) ...<Widget>[
+                          const SizedBox(height: 2),
+                          Text(
+                            medNote,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTypography.meta(c)
+                                .copyWith(color: c.textMuted),
+                          ),
+                        ],
                         const SizedBox(height: 5),
                         Wrap(
                           spacing: 8,
@@ -201,7 +198,8 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
                                       ? (widget.evaluation.relapsesThisWeek >
                                               widget.evaluation.weeklyTarget!
                                           ? c.semanticDanger
-                                          : (widget.evaluation.relapsesThisWeek ==
+                                          : (widget.evaluation
+                                                      .relapsesThisWeek ==
                                                   widget
                                                       .evaluation.weeklyTarget!
                                               ? c.semanticWarning
@@ -226,16 +224,17 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
                             if (widget.area != null)
                               Text(
                                 widget.area!.name,
-                                style: AppTypography.meta(c).copyWith(
-                                  color: c.textMuted,
-                                ),
+                                style: AppTypography.meta(c)
+                                    .copyWith(color: c.textMuted),
                               ),
-                            if (isWeekFailed)
+                            if (isAtRisk ||
+                                (isWeekFailed &&
+                                    !widget.evaluation.isAntiWeeklyLimit))
                               _RiskBadge(
-                                label: widget.evaluation.isAntiWeeklyLimit
-                                    ? 'Лимит превышен'
-                                    : 'Цель недели упущена',
-                                color: c.semanticDanger,
+                                label: isWeekFailed
+                                    ? 'Цель недели упущена'
+                                    : 'Под угрозой',
+                                color: c.textSecondary,
                               ),
                           ],
                         ),
@@ -247,8 +246,7 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
                             habit: widget.habit,
                             doses: medDoses,
                             log: widget.logsByDate[widget.today],
-                            accentColor:
-                                hasArea ? habitColor : c.accentPrimary,
+                            accentColor: hasArea ? habitColor : c.accentPrimary,
                             onToggleDose: widget.onToggleMedicationDose != null
                                 ? (idx) => widget.onToggleMedicationDose!(
                                       widget.today,
@@ -263,7 +261,9 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
                   const SizedBox(height: 10),
                   Row(
                     children: <Widget>[
-                      for (var i = 0; i < widget.weekDays.length; i++) ...<Widget>[
+                      for (var i = 0;
+                          i < widget.weekDays.length;
+                          i++) ...<Widget>[
                         if (i > 0) const SizedBox(width: 6),
                         Expanded(
                           child: Column(
@@ -295,7 +295,8 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
                                     hasArea ? habitColor : c.accentPrimary,
                                 size: 42.0,
                                 fillWidth: true,
-                                onTap: () => widget.onTapDay(widget.weekDays[i]),
+                                onTap: () =>
+                                    widget.onTapDay(widget.weekDays[i]),
                                 onLongPress: () =>
                                     widget.onLongPressDay(widget.weekDays[i]),
                               ),
@@ -329,9 +330,7 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
                                 Icon(
                                   Icons.block_rounded,
                                   size: 15,
-                                  color: isWeekFailed
-                                      ? c.semanticDanger
-                                      : habitColor,
+                                  color: habitColor,
                                 )
                               else if (hasArea)
                                 ColorDot(color: habitColor, size: 7),
@@ -342,13 +341,22 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
                                   widget.habit.name,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: AppTypography.bodyDesktop(c).copyWith(
-                                    fontWeight: FontWeight.w500,
-                                  ),
+                                  style: AppTypography.bodyDesktop(c)
+                                      .copyWith(fontWeight: FontWeight.w500),
                                 ),
                               ),
                             ],
                           ),
+                          if (medNote != null && medNote.isNotEmpty) ...<Widget>[
+                            const SizedBox(height: 2),
+                            Text(
+                              medNote,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: AppTypography.meta(c)
+                                  .copyWith(color: c.textMuted),
+                            ),
+                          ],
                           const SizedBox(height: 5),
                           Wrap(
                             spacing: 8,
@@ -365,7 +373,8 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
                                 ),
                               if (widget.evaluation.currentStreak > 0)
                                 StreakBadge(
-                                    label: widget.evaluation.streakLabel),
+                                  label: widget.evaluation.streakLabel,
+                                ),
                               if (widget.evaluation.weeklyTarget != null)
                                 Text(
                                   widget.evaluation.isAntiWeeklyLimit
@@ -402,16 +411,17 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
                               if (widget.area != null)
                                 Text(
                                   widget.area!.name,
-                                  style: AppTypography.meta(c).copyWith(
-                                    color: c.textMuted,
-                                  ),
+                                  style: AppTypography.meta(c)
+                                      .copyWith(color: c.textMuted),
                                 ),
-                              if (isWeekFailed)
+                              if (isAtRisk ||
+                                  (isWeekFailed &&
+                                      !widget.evaluation.isAntiWeeklyLimit))
                                 _RiskBadge(
-                                  label: widget.evaluation.isAntiWeeklyLimit
-                                      ? 'Лимит превышен'
-                                      : 'Цель недели упущена',
-                                  color: c.semanticDanger,
+                                  label: isWeekFailed
+                                      ? 'Цель недели упущена'
+                                      : 'Под угрозой',
+                                  color: c.textSecondary,
                                 ),
                             ],
                           ),
@@ -425,12 +435,13 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
                               log: widget.logsByDate[widget.today],
                               accentColor:
                                   hasArea ? habitColor : c.accentPrimary,
-                              onToggleDose: widget.onToggleMedicationDose != null
-                                  ? (idx) => widget.onToggleMedicationDose!(
-                                        widget.today,
-                                        idx,
-                                      )
-                                  : null,
+                              onToggleDose:
+                                  widget.onToggleMedicationDose != null
+                                      ? (idx) => widget.onToggleMedicationDose!(
+                                            widget.today,
+                                            idx,
+                                          )
+                                      : null,
                             ),
                           ],
                         ],
@@ -447,7 +458,7 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
                               child: Icon(
                                 Icons.warning_amber_rounded,
                                 size: 20,
-                                color: c.semanticWarning,
+                                color: c.textSecondary,
                               ),
                             ),
                           )
@@ -457,7 +468,9 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: <Widget>[
-                      for (var i = 0; i < widget.weekDays.length; i++) ...<Widget>[
+                      for (var i = 0;
+                          i < widget.weekDays.length;
+                          i++) ...<Widget>[
                         if (i > 0) SizedBox(width: cellGap),
                         _MatrixDayCell(
                           habit: widget.habit,
@@ -491,29 +504,12 @@ class _RiskBadge extends StatelessWidget {
   final String label;
   final Color color;
 
-  const _RiskBadge({
-    required this.label,
-    required this.color,
-  });
+  const _RiskBadge({required this.label, required this.color});
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(5),
-        border: Border.all(color: color.withValues(alpha: 0.35), width: 1),
-      ),
-      child: Text(
-        label,
-        style: AppTypography.meta(c).copyWith(
-          fontSize: 11,
-          color: color,
-        ),
-      ),
-    );
+    return Text(label, style: AppTypography.meta(c).copyWith(color: color));
   }
 }
 
@@ -658,10 +654,10 @@ class _MatrixDayCell extends StatelessWidget {
 
     final isScheduledWeekday =
         HabitScheduleType.fromValue(habit.scheduleType) ==
-            HabitScheduleType.specificWeekdays &&
-        HabitType.fromValue(habit.habitType) != HabitType.anti &&
-        habit.weekdaysMask != null &&
-        ((habit.weekdaysMask! & (1 << (date.weekday - 1))) != 0);
+                HabitScheduleType.specificWeekdays &&
+            HabitType.fromValue(habit.habitType) != HabitType.anti &&
+            habit.weekdaysMask != null &&
+            ((habit.weekdaysMask! & (1 << (date.weekday - 1))) != 0);
 
     Color bg = isScheduledWeekday
         ? Color.alphaBlend(
@@ -679,11 +675,7 @@ class _MatrixDayCell extends StatelessWidget {
     if (completed) {
       bg = habitColor.withValues(alpha: 0.22);
       border = habitColor.withValues(alpha: 0.75);
-      child = Icon(
-        Icons.check_rounded,
-        size: size * 0.56,
-        color: habitColor,
-      );
+      child = Icon(Icons.check_rounded, size: size * 0.56, color: habitColor);
     } else if (relapse) {
       bg = c.semanticDanger.withValues(alpha: 0.16);
       border = c.semanticDanger.withValues(alpha: 0.65);

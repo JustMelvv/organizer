@@ -64,7 +64,7 @@ void main() {
     expect(find.text('Поиск...'), findsOneWidget);
     expect(find.text('Ctrl+K'), findsOneWidget);
     expect(find.text('Сегодня'), findsOneWidget);
-    expect(find.text('Задачи'), findsOneWidget);
+    expect(find.descendant(of: find.byType(DesktopSidebar), matching: find.text('Задачи')), findsOneWidget);
     expect(find.text('Привычки'), findsOneWidget);
     expect(find.text('Цели'), findsOneWidget);
     expect(find.text('Здоровье'), findsOneWidget);
@@ -73,12 +73,12 @@ void main() {
     expect(find.text('Настройки'), findsOneWidget);
 
     // Switch to Tasks
-    await tester.tap(find.text('Задачи'));
+    await tester.tap(find.descendant(of: find.byType(DesktopSidebar), matching: find.text('Задачи')));
     await _pumpFrames(tester);
     expect(find.text('Нет задач в разделе «Входящие»'), findsOneWidget);
 
     // Switch to Habits
-    await tester.tap(find.text('Привычки'));
+    await tester.tap(find.descendant(of: find.byType(DesktopSidebar), matching: find.text('Привычки')));
     await _pumpFrames(tester);
     expect(find.text('Нет активных привычек'), findsOneWidget);
 
@@ -89,7 +89,7 @@ void main() {
     expect(find.text('Нет целей'), findsOneWidget);
 
     // Switch to Health & State
-    await tester.tap(find.text('Здоровье'));
+    await tester.tap(find.descendant(of: find.byType(DesktopSidebar), matching: find.text('Здоровье')));
     await _pumpFrames(tester);
     expect(find.text('Здоровье и состояние'), findsOneWidget);
     expect(find.text('Качество сна (1–5)'), findsOneWidget);
@@ -130,16 +130,16 @@ void main() {
     expect(find.byType(MobileBottomNav), findsOneWidget);
 
     expect(find.text('Сегодня'), findsOneWidget);
-    expect(find.text('Задачи'), findsOneWidget);
+    expect(find.descendant(of: find.byType(MobileBottomNav), matching: find.text('Задачи')), findsOneWidget);
     expect(find.text('Привычки'), findsOneWidget);
     expect(find.text('Цели'), findsOneWidget);
     expect(find.text('Здоровье'), findsOneWidget);
 
-    await tester.tap(find.text('Задачи'));
+    await tester.tap(find.descendant(of: find.byType(MobileBottomNav), matching: find.text('Задачи')));
     await _pumpFrames(tester);
     expect(find.text('Нет задач в разделе «Входящие»'), findsOneWidget);
 
-    await tester.tap(find.text('Привычки'));
+    await tester.tap(find.descendant(of: find.byType(MobileBottomNav), matching: find.text('Привычки')));
     await _pumpFrames(tester);
     expect(find.text('Нет активных привычек'), findsOneWidget);
 
@@ -147,7 +147,7 @@ void main() {
     await _pumpFrames(tester);
     expect(find.text('Цели и ревью'), findsOneWidget);
 
-    await tester.tap(find.text('Здоровье'));
+    await tester.tap(find.descendant(of: find.byType(MobileBottomNav), matching: find.text('Здоровье')));
     await _pumpFrames(tester);
     expect(find.text('Здоровье и состояние'), findsOneWidget);
 
@@ -285,7 +285,7 @@ void main() {
     expect(find.byType(MobileBottomNav), findsOneWidget);
 
     // 3. Switch to Привычки, open HabitDetailPanel bottom sheet -> system Back closes sheet
-    await tester.tap(find.text('Привычки'));
+    await tester.tap(find.descendant(of: find.byType(MobileBottomNav), matching: find.text('Привычки')));
     await _pumpFrames(tester);
     await tester.tap(find.text('Утренняя зарядка'));
     await _pumpFrames(tester);
@@ -338,7 +338,7 @@ void main() {
     await _pumpFrames(tester);
 
     // 1. Delete habit from mobile HabitDetailPanel -> HabitEditorDialog
-    await tester.tap(find.text('Привычки'));
+    await tester.tap(find.descendant(of: find.byType(MobileBottomNav), matching: find.text('Привычки')));
     await _pumpFrames(tester);
     await tester.tap(find.text('Привычка удалить'));
     await _pumpFrames(tester);
@@ -394,7 +394,7 @@ void main() {
     expect(find.text('Привычка архив'), findsNothing);
 
     // 3. Delete area from MobileDrawer (via Edit dialog -> Удалить)
-    await tester.tap(find.text('Задачи'));
+    await tester.tap(find.descendant(of: find.byType(MobileBottomNav), matching: find.text('Задачи')));
     await _pumpFrames(tester);
     await tester.tap(find.byIcon(Icons.menu_rounded));
     await _pumpFrames(tester);

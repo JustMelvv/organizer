@@ -113,9 +113,8 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
                   children: <Widget>[
                     Text(
                       '${habit.name} · ${date.formatShortRussian()}',
-                      style: AppTypography.sectionTitle(dc).copyWith(
-                        color: dc.textPrimary,
-                      ),
+                      style: AppTypography.sectionTitle(dc)
+                          .copyWith(color: dc.textPrimary),
                     ),
                     const SizedBox(height: 12),
                     Wrap(
@@ -134,7 +133,11 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
                                 label: doses[i],
                                 selected: taken,
                                 onTap: () async {
-                                  await repo.toggleMedicationDose(habit, date, i);
+                                  await repo.toggleMedicationDose(
+                                    habit,
+                                    date,
+                                    i,
+                                  );
                                   if (!mounted) return;
                                   final fresh = ref.read(habitLogsMapProvider);
                                   setSheetState(
@@ -187,9 +190,8 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
                 children: <Widget>[
                   Text(
                     '${habit.name} · ${date.formatShortRussian()}',
-                    style: AppTypography.sectionTitle(dc).copyWith(
-                      color: dc.textPrimary,
-                    ),
+                    style: AppTypography.sectionTitle(dc)
+                        .copyWith(color: dc.textPrimary),
                   ),
                   const SizedBox(height: 12),
                   Wrap(
@@ -256,9 +258,8 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
                 children: <Widget>[
                   Text(
                     '${habit.name} (${date.formatShortRussian()})',
-                    style: AppTypography.sectionTitle(ctx.colors).copyWith(
-                      color: ctx.colors.textPrimary,
-                    ),
+                    style: AppTypography.sectionTitle(ctx.colors)
+                        .copyWith(color: ctx.colors.textPrimary),
                   ),
                   const SizedBox(height: 12),
                   AppInput(
@@ -266,8 +267,9 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
                     autofocus: true,
                     hintText: 'Введите значение (${habit.unit ?? ''})',
                     onSubmitted: (v) {
-                      final parsed =
-                          double.tryParse(v.replaceAll(',', '.').trim());
+                      final parsed = double.tryParse(
+                        v.replaceAll(',', '.').trim(),
+                      );
                       Navigator.of(ctx).pop(parsed);
                     },
                   ),
@@ -316,9 +318,13 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
     final isCompact = MediaQuery.sizeOf(context).width < 600;
 
     final today = LocalDate.today();
+    final weekStart = ref.watch(selectedWeekStartProvider);
+    final weekDays = weekStart.weekDays;
+    final isCurrentWeek = weekStart == today.startOfWeek;
+    final filterDate = isCurrentWeek ? today : weekDays.first;
     final habitsAsync = ref.watch(habitsProvider);
     final habits = (habitsAsync.asData?.value ?? const <Habit>[])
-        .where((h) => !HabitEngine.isMedicationExpired(h, today))
+        .where((h) => !HabitEngine.isMedicationExpired(h, filterDate))
         .toList();
     final logsByHabit = ref.watch(habitLogsMapProvider);
     final areas = ref.watch(areasProvider).asData?.value ?? const <Area>[];
@@ -326,8 +332,6 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
     final selectedAreaId = ref.watch(selectedHabitAreaFilterProvider);
     final mode = ref.watch(habitScreenModeProvider);
     final selectedHabitId = ref.watch(selectedHabitIdProvider);
-    final weekStart = ref.watch(selectedWeekStartProvider);
-    final weekDays = weekStart.weekDays;
     final atRiskHour =
         ref.watch(appSettingsProvider).asData?.value?.habitAtRiskHour ?? 19;
 
@@ -335,7 +339,6 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
         ? habits
         : habits.where((h) => h.areaId == selectedAreaId).toList();
 
-    final isCurrentWeek = weekStart == today.startOfWeek;
     final weekRangeLabel =
         '${weekDays.first.formatShortRussian()} – ${weekDays.last.formatShortRussian()}';
 
@@ -345,8 +348,8 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
         bottom: false,
         child: LayoutBuilder(
           builder: (context, constraints) {
-            final showSideInspector =
-                isDesktop && AppSpacing.canShowSideInspector(constraints.maxWidth);
+            final showSideInspector = isDesktop &&
+                AppSpacing.canShowSideInspector(constraints.maxWidth);
 
             void openHabitDetails(String habitId) {
               if (showSideInspector) {
@@ -371,7 +374,7 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
                       String? value,
                       String label,
                       Color? dotColor,
-                      bool selected
+                      bool selected,
                     })>[
                       (
                         value: null,
@@ -412,8 +415,9 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
                             .read(selectedWeekStartProvider.notifier)
                             .goToCurrentWeek(),
                     onPickDate: () async {
-                      final notifier =
-                          ref.read(selectedWeekStartProvider.notifier);
+                      final notifier = ref.read(
+                        selectedWeekStartProvider.notifier,
+                      );
                       final picked = await showDatePicker(
                         context: context,
                         initialDate: DateTime(
@@ -571,8 +575,9 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
                     width: AppSpacing.detailPanelWidth,
                     child: HabitDetailPanel(
                       habitId: selectedHabitId,
-                      onClose: () =>
-                          ref.read(selectedHabitIdProvider.notifier).select(null),
+                      onClose: () => ref
+                          .read(selectedHabitIdProvider.notifier)
+                          .select(null),
                     ),
                   ),
               ],
@@ -610,15 +615,26 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
     required ValueChanged<String> onOpenDetails,
   }) {
     final c = context.colors;
+    final evalDate = isCurrentWeek ? today : weekDays.last;
     final evalById = <String, HabitEvaluation>{
       for (final h in filteredHabits)
         h.id: HabitEngine.evaluate(
           habit: h,
           logsByDate: logsByHabit[h.id] ?? const <LocalDate, HabitLog>{},
-          today: today,
+          today: evalDate,
           defaultAtRiskHour: atRiskHour,
+          isPastWeek: !isCurrentWeek,
         ),
     };
+
+    int compareTrackerHabits(Habit a, Habit b) {
+      if (isCurrentWeek) {
+        final riskCmp = HabitEngine.riskPriority(evalById[a.id]!.riskState)
+            .compareTo(HabitEngine.riskPriority(evalById[b.id]!.riskState));
+        if (riskCmp != 0) return riskCmp;
+      }
+      return HabitEngine.compareWithArea(a, b, areaById);
+    }
 
     final medHabits = <Habit>[];
     final todayHabits = <Habit>[];
@@ -635,7 +651,7 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
           weeklyHabits.add(h);
         }
       }
-      medHabits.sort((a, b) => HabitEngine.compareWithArea(a, b, areaById));
+      medHabits.sort(compareTrackerHabits);
     } else {
       for (final h in filteredHabits) {
         if (HabitType.fromValue(h.habitType) == HabitType.medication) {
@@ -644,7 +660,7 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
           weeklyHabits.add(h);
         }
       }
-      medHabits.sort((a, b) => HabitEngine.compareWithArea(a, b, areaById));
+      medHabits.sort(compareTrackerHabits);
     }
 
     Widget buildHabitRow(Habit habit) {
@@ -653,8 +669,9 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
           HabitEngine.evaluate(
             habit: habit,
             logsByDate: habitLogs,
-            today: today,
+            today: evalDate,
             defaultAtRiskHour: atRiskHour,
+            isPastWeek: !isCurrentWeek,
           );
       return HabitMatrixRow(
         habit: habit,
@@ -665,8 +682,7 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
         isCurrentWeek: isCurrentWeek,
         area: habit.areaId != null ? areaById[habit.areaId] : null,
         selected: selectedHabitId == habit.id,
-        onTapDay: (d) =>
-            _handleDayTap(context, ref, habit, d, habitLogs[d]),
+        onTapDay: (d) => _handleDayTap(context, ref, habit, d, habitLogs[d]),
         onToggleMedicationDose: (d, doseIdx) => ref
             .read(habitRepositoryProvider)
             .toggleMedicationDose(habit, d, doseIdx),
@@ -769,30 +785,42 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
     required ValueChanged<String> onOpenDetails,
   }) {
     final c = context.colors;
+    final evalDate = isCurrentWeek ? today : weekDays.last;
     final groupHabits = habits
         .where((h) => HabitTimeOfDay.fromValue(h.timeOfDay) == timeOfDay)
         .toList()
-      ..sort((a, b) => HabitEngine.compareWithArea(a, b, areaById));
+      ..sort((a, b) {
+        if (isCurrentWeek) {
+          final ra = evalById[a.id]?.riskState;
+          final rb = evalById[b.id]?.riskState;
+          if (ra != null && rb != null) {
+            final riskCmp =
+                HabitEngine.riskPriority(ra).compareTo(HabitEngine.riskPriority(rb));
+            if (riskCmp != 0) return riskCmp;
+          }
+        }
+        return HabitEngine.compareWithArea(a, b, areaById);
+      });
     if (groupHabits.isEmpty) return const <Widget>[];
 
     return <Widget>[
-      Padding(
-        padding: const EdgeInsets.fromLTRB(4, 8, 4, 6),
-        child: Text(
-          timeOfDay.label,
-          style: AppTypography.sectionTitle(c),
+      if (timeOfDay != HabitTimeOfDay.anytime)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 8, 4, 6),
+          child: Text(timeOfDay.label, style: AppTypography.sectionTitle(c)),
         ),
-      ),
       for (final habit in groupHabits)
         Builder(
           builder: (ctx) {
-            final habitLogs = logsByHabit[habit.id] ?? const <LocalDate, HabitLog>{};
+            final habitLogs =
+                logsByHabit[habit.id] ?? const <LocalDate, HabitLog>{};
             final eval = evalById[habit.id] ??
                 HabitEngine.evaluate(
                   habit: habit,
                   logsByDate: habitLogs,
-                  today: today,
+                  today: evalDate,
                   defaultAtRiskHour: atRiskHour,
+                  isPastWeek: !isCurrentWeek,
                 );
             return HabitMatrixRow(
               habit: habit,
@@ -803,8 +831,7 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
               isCurrentWeek: isCurrentWeek,
               area: habit.areaId != null ? areaById[habit.areaId] : null,
               selected: selectedHabitId == habit.id,
-              onTapDay: (d) =>
-                  _handleDayTap(ctx, ref, habit, d, habitLogs[d]),
+              onTapDay: (d) => _handleDayTap(ctx, ref, habit, d, habitLogs[d]),
               onToggleMedicationDose: (d, doseIdx) => ref
                   .read(habitRepositoryProvider)
                   .toggleMedicationDose(habit, d, doseIdx),
@@ -849,10 +876,8 @@ class _TrackerSectionHeader extends StatelessWidget {
           const SizedBox(width: 6),
           Text(
             '$count',
-            style: AppTypography.meta(c).copyWith(
-              fontSize: 11,
-              color: c.textMuted,
-            ),
+            style: AppTypography.meta(c)
+                .copyWith(fontSize: 11, color: c.textMuted),
           ),
         ],
       ),
@@ -864,10 +889,7 @@ class _HabitModeSwitcher extends StatelessWidget {
   final HabitScreenMode current;
   final ValueChanged<HabitScreenMode> onSelect;
 
-  const _HabitModeSwitcher({
-    required this.current,
-    required this.onSelect,
-  });
+  const _HabitModeSwitcher({required this.current, required this.onSelect});
 
   @override
   Widget build(BuildContext context) {
@@ -1009,9 +1031,8 @@ class _WeekPagerControl extends StatelessWidget {
                           Icon(
                             Icons.calendar_today_rounded,
                             size: 13,
-                            color: isCurrentWeek
-                                ? c.textSecondary
-                                : c.textPrimary,
+                            color:
+                                isCurrentWeek ? c.textSecondary : c.textPrimary,
                           ),
                           const SizedBox(width: 6),
                           Text(
