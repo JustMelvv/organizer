@@ -120,58 +120,122 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: <Widget>[
-                        Row(
-                          children: <Widget>[
-                            if (isMedication)
-                              Icon(
-                                Icons.medication_outlined,
-                                size: 15,
-                                color: habitColor,
-                              )
-                            else if (isAnti)
-                              Icon(
-                                Icons.block_rounded,
-                                size: 15,
-                                color: habitColor,
-                              )
-                            else if (hasArea)
-                              ColorDot(color: habitColor, size: 7),
-                            if (isMedication || isAnti || hasArea)
-                              const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                widget.habit.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: AppTypography.bodyDesktop(c).copyWith(
-                                  fontWeight: FontWeight.w500,
-                                  fontSize: 14.5,
-                                ),
-                              ),
-                            ),
-                            if (showWarningIcon)
-                              Padding(
-                                padding: const EdgeInsets.only(left: 8),
-                                child: Icon(Icons.warning_amber_rounded,
-                                    size: 18, color: c.textSecondary),
-                              ),
-                            Icon(
-                              Icons.chevron_right_rounded,
-                              size: 16,
+                        LayoutBuilder(
+                          builder: (context, box) {
+                            final hasNote =
+                                medNote != null && medNote.isNotEmpty;
+                            final nameStyle =
+                                AppTypography.bodyDesktop(c).copyWith(
+                              fontWeight: FontWeight.w500,
+                              fontSize: 14.5,
+                            );
+                            final noteStyle = AppTypography.meta(c).copyWith(
                               color: c.textMuted,
-                            ),
-                          ],
+                            );
+                            final leadingWidth = (isMedication || isAnti)
+                                ? 23.0
+                                : (hasArea ? 15.0 : 0.0);
+                            final trailingWidth =
+                                (showWarningIcon ? 26.0 : 0.0) + 16.0;
+                            final availTextWidth =
+                                box.maxWidth - leadingWidth - trailingWidth;
+
+                            var showInlineNote = false;
+                            if (hasNote &&
+                                box.maxWidth.isFinite &&
+                                availTextWidth > 0) {
+                              final scaler = MediaQuery.textScalerOf(context);
+                              final nameTp = TextPainter(
+                                text: TextSpan(
+                                  text: widget.habit.name,
+                                  style: nameStyle,
+                                ),
+                                maxLines: 1,
+                                textScaler: scaler,
+                                textDirection: TextDirection.ltr,
+                              )..layout();
+                              final noteTp = TextPainter(
+                                text: TextSpan(text: medNote, style: noteStyle),
+                                maxLines: 1,
+                                textScaler: scaler,
+                                textDirection: TextDirection.ltr,
+                              )..layout();
+                              showInlineNote =
+                                  nameTp.width + 8.0 + noteTp.width <=
+                                      availTextWidth;
+                            }
+
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                Row(
+                                  children: <Widget>[
+                                    if (isMedication)
+                                      Icon(
+                                        Icons.medication_outlined,
+                                        size: 15,
+                                        color: habitColor,
+                                      )
+                                    else if (isAnti)
+                                      Icon(
+                                        Icons.block_rounded,
+                                        size: 15,
+                                        color: habitColor,
+                                      )
+                                    else if (hasArea)
+                                      ColorDot(color: habitColor, size: 7),
+                                    if (isMedication || isAnti || hasArea)
+                                      const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Row(
+                                        children: <Widget>[
+                                          Flexible(
+                                            child: Text(
+                                              widget.habit.name,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: nameStyle,
+                                            ),
+                                          ),
+                                          if (hasNote &&
+                                              showInlineNote) ...<Widget>[
+                                            const SizedBox(width: 8),
+                                            Text(
+                                              medNote,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: noteStyle,
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                    ),
+                                    if (showWarningIcon)
+                                      Padding(
+                                        padding: const EdgeInsets.only(left: 8),
+                                        child: Icon(Icons.warning_amber_rounded,
+                                            size: 18, color: c.textSecondary),
+                                      ),
+                                    Icon(
+                                      Icons.chevron_right_rounded,
+                                      size: 16,
+                                      color: c.textMuted,
+                                    ),
+                                  ],
+                                ),
+                                if (hasNote && !showInlineNote) ...<Widget>[
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    medNote,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: noteStyle,
+                                  ),
+                                ],
+                              ],
+                            );
+                          },
                         ),
-                        if (medNote != null && medNote.isNotEmpty) ...<Widget>[
-                          const SizedBox(height: 2),
-                          Text(
-                            medNote,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: AppTypography.meta(c)
-                                .copyWith(color: c.textMuted),
-                          ),
-                        ],
                         const SizedBox(height: 5),
                         Wrap(
                           spacing: 8,
@@ -318,45 +382,107 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: <Widget>[
-                          Row(
-                            children: <Widget>[
-                              if (isMedication)
-                                Icon(
-                                  Icons.medication_outlined,
-                                  size: 15,
-                                  color: habitColor,
-                                )
-                              else if (isAnti)
-                                Icon(
-                                  Icons.block_rounded,
-                                  size: 15,
-                                  color: habitColor,
-                                )
-                              else if (hasArea)
-                                ColorDot(color: habitColor, size: 7),
-                              if (isMedication || isAnti || hasArea)
-                                const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  widget.habit.name,
+                          LayoutBuilder(
+                            builder: (context, box) {
+                              final hasNote =
+                                  medNote != null && medNote.isNotEmpty;
+                              final nameStyle = AppTypography.bodyDesktop(c)
+                                  .copyWith(fontWeight: FontWeight.w500);
+                              final noteStyle = AppTypography.meta(c).copyWith(
+                                color: c.textMuted,
+                              );
+                              final leadingWidth = (isMedication || isAnti)
+                                  ? 23.0
+                                  : (hasArea ? 15.0 : 0.0);
+                              final availTextWidth =
+                                  box.maxWidth - leadingWidth;
+
+                              var showInlineNote = false;
+                              if (hasNote &&
+                                  box.maxWidth.isFinite &&
+                                  availTextWidth > 0) {
+                                final scaler = MediaQuery.textScalerOf(context);
+                                final nameTp = TextPainter(
+                                  text: TextSpan(
+                                    text: widget.habit.name,
+                                    style: nameStyle,
+                                  ),
                                   maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: AppTypography.bodyDesktop(c)
-                                      .copyWith(fontWeight: FontWeight.w500),
-                                ),
-                              ),
-                            ],
+                                  textScaler: scaler,
+                                  textDirection: TextDirection.ltr,
+                                )..layout();
+                                final noteTp = TextPainter(
+                                  text:
+                                      TextSpan(text: medNote, style: noteStyle),
+                                  maxLines: 1,
+                                  textScaler: scaler,
+                                  textDirection: TextDirection.ltr,
+                                )..layout();
+                                showInlineNote =
+                                    nameTp.width + 8.0 + noteTp.width <=
+                                        availTextWidth;
+                              }
+
+                              return Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: <Widget>[
+                                  Row(
+                                    children: <Widget>[
+                                      if (isMedication)
+                                        Icon(
+                                          Icons.medication_outlined,
+                                          size: 15,
+                                          color: habitColor,
+                                        )
+                                      else if (isAnti)
+                                        Icon(
+                                          Icons.block_rounded,
+                                          size: 15,
+                                          color: habitColor,
+                                        )
+                                      else if (hasArea)
+                                        ColorDot(color: habitColor, size: 7),
+                                      if (isMedication || isAnti || hasArea)
+                                        const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Row(
+                                          children: <Widget>[
+                                            Flexible(
+                                              child: Text(
+                                                widget.habit.name,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: nameStyle,
+                                              ),
+                                            ),
+                                            if (hasNote &&
+                                                showInlineNote) ...<Widget>[
+                                              const SizedBox(width: 8),
+                                              Text(
+                                                medNote,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: noteStyle,
+                                              ),
+                                            ],
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  if (hasNote && !showInlineNote) ...<Widget>[
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      medNote,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: noteStyle,
+                                    ),
+                                  ],
+                                ],
+                              );
+                            },
                           ),
-                          if (medNote != null && medNote.isNotEmpty) ...<Widget>[
-                            const SizedBox(height: 2),
-                            Text(
-                              medNote,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: AppTypography.meta(c)
-                                  .copyWith(color: c.textMuted),
-                            ),
-                          ],
                           const SizedBox(height: 5),
                           Wrap(
                             spacing: 8,

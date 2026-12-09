@@ -385,14 +385,55 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
             final habitsSection = Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (daily.isNotEmpty) ...[
-                  _TodaySectionHeader(title: 'Привычки', count: daily.length),
-                  for (final item in daily) habitTile(item),
-                ],
+                if (daily.isNotEmpty)
+                  AppSurface(
+                    level: AppSurfaceLevel.surface1,
+                    padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _TodaySectionHeader(
+                          title: 'Привычки',
+                          count: daily.length,
+                        ),
+                        for (var i = 0; i < daily.length; i++) ...[
+                          if (i > 0)
+                            Divider(
+                              color: c.borderSubtle,
+                              height: 1,
+                              indent: 8,
+                              endIndent: 8,
+                            ),
+                          habitTile(daily[i]),
+                        ],
+                      ],
+                    ),
+                  ),
                 if (weekly.isNotEmpty) ...[
-                  if (daily.isNotEmpty) const SizedBox(height: 16),
-                  _TodaySectionHeader(title: 'На неделе', count: weekly.length),
-                  for (final item in weekly) habitTile(item),
+                  if (daily.isNotEmpty) const SizedBox(height: 12),
+                  AppSurface(
+                    level: AppSurfaceLevel.surface1,
+                    padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _TodaySectionHeader(
+                          title: 'На неделе',
+                          count: weekly.length,
+                        ),
+                        for (var i = 0; i < weekly.length; i++) ...[
+                          if (i > 0)
+                            Divider(
+                              color: c.borderSubtle,
+                              height: 1,
+                              indent: 8,
+                              endIndent: 8,
+                            ),
+                          habitTile(weekly[i]),
+                        ],
+                      ],
+                    ),
+                  ),
                 ],
               ],
             );
@@ -667,11 +708,49 @@ class _TodayHabitRow extends StatelessWidget {
                       ),
                       const SizedBox(width: 8),
                       Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Row(
+                        child: LayoutBuilder(
+                          builder: (context, box) {
+                            final medNote = type == HabitType.medication
+                                ? habit.description?.trim()
+                                : null;
+                            final hasNote =
+                                medNote != null && medNote.isNotEmpty;
+                            final nameStyle =
+                                AppTypography.bodyDesktop(c).copyWith(
+                              color: done || relapse
+                                  ? c.textSecondary
+                                  : c.textPrimary,
+                            );
+                            final noteStyle = AppTypography.meta(c).copyWith(
+                              color: c.textMuted,
+                            );
+
+                            var showInlineNote = false;
+                            if (hasNote && box.maxWidth.isFinite) {
+                              final scaler = MediaQuery.textScalerOf(context);
+                              final nameTp = TextPainter(
+                                text: TextSpan(
+                                  text: habit.name,
+                                  style: nameStyle,
+                                ),
+                                maxLines: 1,
+                                textScaler: scaler,
+                                textDirection: TextDirection.ltr,
+                              )..layout();
+                              final noteTp = TextPainter(
+                                text: TextSpan(text: medNote, style: noteStyle),
+                                maxLines: 1,
+                                textScaler: scaler,
+                                textDirection: TextDirection.ltr,
+                              )..layout();
+                              final iconSpace =
+                                  type == HabitType.medication ? 20.0 : 0.0;
+                              showInlineNote =
+                                  nameTp.width + iconSpace + 8.0 + noteTp.width <=
+                                      box.maxWidth;
+                            }
+
+                            final nameRow = Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 Flexible(
@@ -681,12 +760,7 @@ class _TodayHabitRow extends StatelessWidget {
                                       habit.name,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: AppTypography.bodyDesktop(c)
-                                          .copyWith(
-                                        color: done || relapse
-                                            ? c.textSecondary
-                                            : c.textPrimary,
-                                      ),
+                                      style: nameStyle,
                                     ),
                                   ),
                                 ),
@@ -698,22 +772,37 @@ class _TodayHabitRow extends StatelessWidget {
                                     color: c.textMuted,
                                   ),
                                 ],
+                                if (hasNote && showInlineNote) ...[
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    medNote,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: noteStyle,
+                                  ),
+                                ],
                               ],
-                            ),
-                            if (type == HabitType.medication &&
-                                (habit.description?.trim().isNotEmpty ??
-                                    false)) ...[
-                              const SizedBox(height: 1),
-                              Text(
-                                habit.description!.trim(),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: AppTypography.meta(c).copyWith(
-                                  color: c.textMuted,
+                            );
+
+                            if (!hasNote || showInlineNote) {
+                              return nameRow;
+                            }
+
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                nameRow,
+                                const SizedBox(height: 1),
+                                Text(
+                                  medNote,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: noteStyle,
                                 ),
-                              ),
-                            ],
-                          ],
+                              ],
+                            );
+                          },
                         ),
                       ),
                       if (time != null) ...[
