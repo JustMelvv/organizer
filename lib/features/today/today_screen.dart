@@ -35,7 +35,7 @@ class TodayScreen extends ConsumerStatefulWidget {
 class _TodayScreenState extends ConsumerState<TodayScreen> {
   bool _medicationsExpanded = true;
   bool _habitsExpanded = true;
-  bool _completedHabitsExpanded = true;
+  bool _completedHabitsExpanded = false;
   bool _overdueExpanded = true;
   bool _completedTodayExpanded = false;
   String? _selectedTodayTaskId;
@@ -86,18 +86,38 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
     final autoUrgentDays = settings?.autoUrgentDays ?? 2;
     final atRiskHour = settings?.habitAtRiskHour ?? 19;
 
+    final allTasksAsync = ref.watch(allTasksProvider);
+    final habitsAsync = ref.watch(habitsProvider);
+    if ((allTasksAsync.hasError && !allTasksAsync.hasValue) ||
+        (habitsAsync.hasError && !habitsAsync.hasValue)) {
+      return ColoredBox(
+        color: c.bgCanvas,
+        child: EmptyState(
+          icon: Icons.error_outline_rounded,
+          title: 'Не удалось загрузить данные дня',
+          description: 'Проверьте базу данных и повторите.',
+          action: AppButton(
+            label: 'Повторить',
+            onPressed: () {
+              ref.invalidate(allTasksProvider);
+              ref.invalidate(habitsProvider);
+            },
+          ),
+        ),
+      );
+    }
+
     final areas = ref.watch(areasProvider).asData?.value ?? const <Area>[];
     final projects =
         ref.watch(projectsProvider).asData?.value ?? const <Project>[];
     final tags = ref.watch(tagsProvider).asData?.value ?? const <Tag>[];
-    final allTasks =
-        ref.watch(allTasksProvider).asData?.value ?? const <Task>[];
+    final allTasks = allTasksAsync.asData?.value ?? const <Task>[];
     final allSubtasks =
         ref.watch(allSubtasksProvider).asData?.value ?? const <Subtask>[];
     final allTaskTags =
         ref.watch(allTaskTagsProvider).asData?.value ?? const <TaskTag>[];
 
-    final habits = (ref.watch(habitsProvider).asData?.value ?? const <Habit>[])
+    final habits = (habitsAsync.asData?.value ?? const <Habit>[])
         .where((h) => !HabitEngine.isMedicationExpired(h, today))
         .toList();
     final logsByHabit = ref.watch(habitLogsMapProvider);
@@ -278,7 +298,7 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
 
     final taskRepo = ref.read(taskRepositoryProvider);
 
-    Widget buildTaskTile(Task t) {
+    Widget buildTaskTile(Task t, {required bool showSideInspector}) {
       final subs = subtasksByTask[t.id] ?? const <Subtask>[];
       return TaskRow(
         task: t,
@@ -289,16 +309,17 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
         subtaskTotal: subs.length,
         autoUrgentDays: autoUrgentDays,
         today: today,
-        selected: isDesktop && _selectedTodayTaskId == t.id,
+        hideScheduledDateIf: today,
+        selected: showSideInspector && _selectedTodayTaskId == t.id,
         onToggleComplete: () => taskRepo.toggleTaskCompletion(t, today: today),
         onTap: () {
-          if (isDesktop) {
+          if (showSideInspector) {
             setState(() => _selectedTodayTaskId = t.id);
           } else {
             openTaskDetailObsidian(context, taskId: t.id);
           }
         },
-        onDoubleTap: isDesktop
+        onDoubleTap: showSideInspector
             ? () {
                 setState(() => _selectedTodayTaskId = t.id);
                 ref.read(fullWindowTaskIdProvider.notifier).select(t.id);
@@ -330,7 +351,21 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
 
     Widget buildMedicationsSection({required bool compactPanel}) {
       if (medicationItems.isEmpty) return const SizedBox.shrink();
-      final totalMeds = medicationItems.length;
+      var takenDoses = 0;
+      var totalDoses = 0;
+      for (final item in medicationItems) {
+        final doseCount = HabitEngine.medicationDoseCount(item.habit);
+        if (doseCount <= 1) {
+          totalDoses += 1;
+          if (item.eval.isCompletedToday) takenDoses += 1;
+        } else {
+          totalDoses += doseCount;
+          takenDoses += HabitEngine.medicationDosesDoneCount(
+            item.habit,
+            item.logs[today],
+          );
+        }
+      }
       final activeMeds =
           medicationItems.where((i) => !i.eval.isCompletedToday).toList();
       final doneMeds =
@@ -342,10 +377,10 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
         children: <Widget>[
           _CollapsibleSectionHeader(
             title: 'Лекарства',
-            countLabel: '$medsDone/$totalMeds',
-            accentColor: totalMeds > 0 && medsDone == totalMeds
+            countLabel: '$takenDoses/$totalDoses',
+            accentColor: totalDoses > 0 && takenDoses == totalDoses
                 ? c.semanticSuccess
-                : c.accentPrimary,
+                : c.textSecondary,
             expanded: _medicationsExpanded,
             onToggle: () =>
                 setState(() => _medicationsExpanded = !_medicationsExpanded),
@@ -436,55 +471,110 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
                 ),
               )
             else ...<Widget>[
-              for (final tod in HabitTimeOfDay.values)
-                Builder(
-                  builder: (_) {
-                    final group = activeDaily
-                        .where(
+              Builder(
+                builder: (_) {
+                  final nonEmptyTimeGroups = HabitTimeOfDay.values
+                      .where(
+                        (tod) => activeDaily.any(
                           (i) =>
                               HabitTimeOfDay.fromValue(i.habit.timeOfDay) ==
                               tod,
-                        )
-                        .toList();
-                    if (group.isEmpty) return const SizedBox.shrink();
-                    return Padding(
-                      padding: const EdgeInsets.only(bottom: 10),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: <Widget>[
-                          _TodaySubgroupLabel(
-                            title: tod.label,
-                            count: group.length,
-                            icon: timeOfDayIcon(tod),
+                        ),
+                      )
+                      .toList();
+                  final showTimeSubgroups = activeDaily.length > 3 &&
+                      nonEmptyTimeGroups.length >= 2;
+                  if (!showTimeSubgroups) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: <Widget>[
+                        for (var idx = 0;
+                            idx < activeDaily.length;
+                            idx++) ...<Widget>[
+                          if (idx > 0) const SizedBox(height: 6),
+                          _TodayHabitTile(
+                            habit: activeDaily[idx].habit,
+                            eval: activeDaily[idx].eval,
+                            todayLog: activeDaily[idx].logs[today],
+                            today: today,
+                            area: activeDaily[idx].habit.areaId != null
+                                ? areaById[activeDaily[idx].habit.areaId]
+                                : null,
+                            compactPanel: compactPanel,
+                            onTap: () =>
+                                _tapHabitChip(activeDaily[idx].habit, today),
+                            onToggleDose: (doseIdx) => ref
+                                .read(habitRepositoryProvider)
+                                .toggleMedicationDose(
+                                  activeDaily[idx].habit,
+                                  today,
+                                  doseIdx,
+                                ),
                           ),
-                          for (var idx = 0; idx < group.length; idx++) ...<Widget>[
-                            if (idx > 0) const SizedBox(height: 6),
-                            _TodayHabitTile(
-                              habit: group[idx].habit,
-                              eval: group[idx].eval,
-                              todayLog: group[idx].logs[today],
-                              today: today,
-                              area: group[idx].habit.areaId != null
-                                  ? areaById[group[idx].habit.areaId]
-                                  : null,
-                              compactPanel: compactPanel,
-                              onTap: () =>
-                                  _tapHabitChip(group[idx].habit, today),
-                              onToggleDose: (doseIdx) => ref
-                                  .read(habitRepositoryProvider)
-                                  .toggleMedicationDose(
-                                    group[idx].habit,
-                                    today,
-                                    doseIdx,
-                                  ),
-                            ),
-                          ],
                         ],
-                      ),
+                      ],
                     );
-                  },
-                ),
+                  }
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      for (final tod in nonEmptyTimeGroups)
+                        Builder(
+                          builder: (_) {
+                            final group = activeDaily
+                                .where(
+                                  (i) =>
+                                      HabitTimeOfDay.fromValue(
+                                        i.habit.timeOfDay,
+                                      ) ==
+                                      tod,
+                                )
+                                .toList();
+                            return Padding(
+                              padding: const EdgeInsets.only(bottom: 10),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: <Widget>[
+                                  _TodaySubgroupLabel(
+                                    title: tod.label,
+                                    count: group.length,
+                                    icon: timeOfDayIcon(tod),
+                                  ),
+                                  for (var idx = 0;
+                                      idx < group.length;
+                                      idx++) ...<Widget>[
+                                    if (idx > 0) const SizedBox(height: 6),
+                                    _TodayHabitTile(
+                                      habit: group[idx].habit,
+                                      eval: group[idx].eval,
+                                      todayLog: group[idx].logs[today],
+                                      today: today,
+                                      area: group[idx].habit.areaId != null
+                                          ? areaById[group[idx].habit.areaId]
+                                          : null,
+                                      compactPanel: compactPanel,
+                                      onTap: () =>
+                                          _tapHabitChip(group[idx].habit, today),
+                                      onToggleDose: (doseIdx) => ref
+                                          .read(habitRepositoryProvider)
+                                          .toggleMedicationDose(
+                                            group[idx].habit,
+                                            today,
+                                            doseIdx,
+                                          ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            );
+                          },
+                        ),
+                    ],
+                  );
+                },
+              ),
               if (doneDaily.isNotEmpty) ...<Widget>[
+                if (activeDaily.isNotEmpty) const SizedBox(height: 8),
                 GestureDetector(
                   behavior: HitTestBehavior.opaque,
                   onTap: () => setState(
@@ -503,11 +593,10 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
                         ),
                         const SizedBox(width: 4),
                         Text(
-                          'ВЫПОЛНЕНО',
+                          'Выполнено',
                           style: AppTypography.meta(c).copyWith(
-                            fontSize: 10.5,
+                            fontSize: 11.5,
                             fontWeight: FontWeight.w600,
-                            letterSpacing: 0.5,
                             color: c.semanticSuccess,
                           ),
                         ),
@@ -607,7 +696,61 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
       );
     }
 
-    Widget buildTasksSections() {
+    Widget buildTasksSections({required bool showSideInspector}) {
+      Future<void> confirmAndRescheduleOverdue() async {
+        final count = overdueTasks.length;
+        if (count == 0) return;
+        final messenger = ScaffoldMessenger.maybeOf(context);
+        final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (ctx) {
+            final dc = ctx.colors;
+            return AlertDialog(
+              backgroundColor: dc.bgSurface2,
+              title: Text(
+                'Перенести $count на сегодня?',
+                style: AppTypography.sectionTitle(dc).copyWith(fontSize: 16),
+              ),
+              content: Text(
+                'Будет обновлена плановая дата у $count просроченных задач. '
+                'Дедлайны останутся без изменений.',
+                style: AppTypography.bodyDesktop(dc),
+              ),
+              actions: <Widget>[
+                AppButton(
+                  label: 'Отмена',
+                  variant: AppButtonVariant.ghost,
+                  onPressed: () => Navigator.of(ctx).pop(false),
+                ),
+                AppButton(
+                  label: 'Перенести',
+                  variant: AppButtonVariant.primary,
+                  onPressed: () => Navigator.of(ctx).pop(true),
+                ),
+              ],
+            );
+          },
+        );
+        if (confirmed != true || !mounted) return;
+        final prevDates = <String, String?>{
+          for (final t in overdueTasks) t.id: t.scheduledDate,
+        };
+        await taskRepo.rescheduleOverdueToToday(overdueTasks, today);
+        if (!mounted) return;
+        messenger?.hideCurrentSnackBar();
+        messenger?.showSnackBar(
+          SnackBar(
+            content: Text('Перенесено на сегодня: $count'),
+            action: SnackBarAction(
+              label: 'Отменить',
+              onPressed: () {
+                taskRepo.restoreScheduledDates(prevDates);
+              },
+            ),
+          ),
+        );
+      }
+
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
@@ -620,15 +763,16 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
               onToggle: () =>
                   setState(() => _overdueExpanded = !_overdueExpanded),
               trailing: AppButton(
-                label: 'Перенести всё на сегодня',
+                label: 'Перенести ${overdueTasks.length} на сегодня…',
+                variant: AppButtonVariant.ghost,
                 size: AppButtonSize.sm,
-                onPressed: () =>
-                    taskRepo.rescheduleOverdueToToday(overdueTasks, today),
+                onPressed: confirmAndRescheduleOverdue,
               ),
             ),
             if (_overdueExpanded) ...<Widget>[
               const SizedBox(height: 6),
-              for (final t in overdueTasks) buildTaskTile(t),
+              for (final t in overdueTasks)
+                buildTaskTile(t, showSideInspector: showSideInspector),
             ],
             const SizedBox(height: 18),
           ],
@@ -651,15 +795,22 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
                 style: AppTypography.meta(c),
               ),
             )
-          else ...<Widget>[
+          else if (dueTodayTasks.length > 3 &&
+              [
+                    timedTodayTasks.isNotEmpty,
+                    focusTodayTasks.isNotEmpty,
+                    regularTodayTasks.isNotEmpty,
+                  ].where((e) => e).length >=
+                  2) ...<Widget>[
             if (timedTodayTasks.isNotEmpty) ...<Widget>[
               _TodaySubgroupLabel(
                 title: 'События и по времени',
                 count: timedTodayTasks.length,
                 icon: Icons.schedule_rounded,
-                accentColor: c.accentPrimary,
+                accentColor: c.textSecondary,
               ),
-              for (final t in timedTodayTasks) buildTaskTile(t),
+              for (final t in timedTodayTasks)
+                buildTaskTile(t, showSideInspector: showSideInspector),
               if (focusTodayTasks.isNotEmpty || regularTodayTasks.isNotEmpty)
                 const SizedBox(height: 10),
             ],
@@ -670,18 +821,26 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
                 icon: Icons.flag_rounded,
                 accentColor: c.semanticImportant,
               ),
-              for (final t in focusTodayTasks) buildTaskTile(t),
+              for (final t in focusTodayTasks)
+                buildTaskTile(t, showSideInspector: showSideInspector),
               if (regularTodayTasks.isNotEmpty) const SizedBox(height: 10),
             ],
             if (regularTodayTasks.isNotEmpty) ...<Widget>[
-              if (timedTodayTasks.isNotEmpty || focusTodayTasks.isNotEmpty)
-                _TodaySubgroupLabel(
-                  title: 'План на сегодня',
-                  count: regularTodayTasks.length,
-                  icon: Icons.checklist_rounded,
-                ),
-              for (final t in regularTodayTasks) buildTaskTile(t),
+              _TodaySubgroupLabel(
+                title: 'План на сегодня',
+                count: regularTodayTasks.length,
+                icon: Icons.checklist_rounded,
+              ),
+              for (final t in regularTodayTasks)
+                buildTaskTile(t, showSideInspector: showSideInspector),
             ],
+          ] else ...<Widget>[
+            for (final t in [
+              ...timedTodayTasks,
+              ...focusTodayTasks,
+              ...regularTodayTasks,
+            ])
+              buildTaskTile(t, showSideInspector: showSideInspector),
           ],
           if (completedTodayTaskList.isNotEmpty) ...<Widget>[
             const SizedBox(height: 14),
@@ -695,14 +854,15 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
             ),
             if (_completedTodayExpanded) ...<Widget>[
               const SizedBox(height: 6),
-              for (final t in completedTodayTaskList) buildTaskTile(t),
+              for (final t in completedTodayTaskList)
+                buildTaskTile(t, showSideInspector: showSideInspector),
             ],
           ],
         ],
       );
     }
 
-    final mainColumn = Column(
+    Widget buildMainColumn({required bool showSideInspector}) => Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         ScreenHeader(
@@ -713,7 +873,7 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
         Expanded(
           child: LayoutBuilder(
             builder: (context, constraints) {
-              if (constraints.maxWidth >= 760) {
+              if (constraints.maxWidth >= 900) {
                 return Padding(
                   padding: const EdgeInsets.fromLTRB(
                     AppSpacing.pagePaddingDesktop,
@@ -725,54 +885,38 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
                       Expanded(
-                        flex: 11,
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: c.bgSurface1,
-                            borderRadius: BorderRadius.circular(
-                              AppSpacing.radiusCard,
+                        flex: 2,
+                        child: ListView(
+                          padding: const EdgeInsets.only(right: 12),
+                          children: <Widget>[
+                            buildTasksSections(
+                              showSideInspector: showSideInspector,
                             ),
-                            border: Border.all(
-                              color: c.borderSubtle,
-                              width: 1,
-                            ),
-                          ),
-                          child: ListView(
-                            padding: const EdgeInsets.all(16),
-                            children: <Widget>[buildTasksSections()],
-                          ),
+                          ],
                         ),
                       ),
-                      const SizedBox(width: 16),
+                      VerticalDivider(
+                        width: 24,
+                        thickness: 1,
+                        color: c.borderSubtle,
+                      ),
                       Expanded(
-                        flex: 9,
+                        flex: 1,
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: <Widget>[
                             Expanded(
-                              child: DecoratedBox(
-                                decoration: BoxDecoration(
-                                  color: c.bgSurface1,
-                                  borderRadius: BorderRadius.circular(
-                                    AppSpacing.radiusCard,
-                                  ),
-                                  border: Border.all(
-                                    color: c.borderSubtle,
-                                    width: 1,
-                                  ),
-                                ),
-                                child: ListView(
-                                  padding: const EdgeInsets.all(16),
-                                  children: <Widget>[
-                                    if (medicationItems.isNotEmpty) ...<Widget>[
-                                      buildMedicationsSection(
-                                        compactPanel: true,
-                                      ),
-                                      const SizedBox(height: 16),
-                                    ],
-                                    buildHabitsSections(compactPanel: true),
+                              child: ListView(
+                                padding: const EdgeInsets.only(left: 4),
+                                children: <Widget>[
+                                  if (medicationItems.isNotEmpty) ...<Widget>[
+                                    buildMedicationsSection(
+                                      compactPanel: true,
+                                    ),
+                                    const SizedBox(height: 16),
                                   ],
-                                ),
+                                  buildHabitsSections(compactPanel: true),
+                                ],
                               ),
                             ),
                             const SizedBox(height: 12),
@@ -790,7 +934,7 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
                   vertical: AppSpacing.lg,
                 ),
                 children: <Widget>[
-                  buildTasksSections(),
+                  buildTasksSections(showSideInspector: showSideInspector),
                   if (medicationItems.isNotEmpty) ...<Widget>[
                     const SizedBox(height: 18),
                     buildMedicationsSection(compactPanel: false),
@@ -823,8 +967,7 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
           child: SafeArea(
             top: false,
             child: QuickCaptureInput(
-              hintText:
-                  '+ Быстрая задача (завтра, до пт, !важно, #тег, @проект)',
+              hintText: '+ Новая задача',
               submitLabel: 'Добавить',
               submitVariant: AppButtonVariant.secondary,
               defaultScheduledDate: today,
@@ -838,20 +981,28 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
       color: c.bgCanvas,
       child: SafeArea(
         bottom: false,
-        child: Row(
-          children: <Widget>[
-            Expanded(child: mainColumn),
-            if (isDesktop &&
-                _selectedTodayTaskId != null &&
-                allTasks.any((t) => t.id == _selectedTodayTaskId))
-              SizedBox(
-                width: AppSpacing.detailPanelWidth,
-                child: TaskDetailPanel(
-                  taskId: _selectedTodayTaskId!,
-                  onClose: () => setState(() => _selectedTodayTaskId = null),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final showSideInspector =
+                isDesktop && AppSpacing.canShowSideInspector(constraints.maxWidth);
+            return Row(
+              children: <Widget>[
+                Expanded(
+                  child: buildMainColumn(showSideInspector: showSideInspector),
                 ),
-              ),
-          ],
+                if (showSideInspector &&
+                    _selectedTodayTaskId != null &&
+                    allTasks.any((t) => t.id == _selectedTodayTaskId))
+                  SizedBox(
+                    width: AppSpacing.detailPanelWidth,
+                    child: TaskDetailPanel(
+                      taskId: _selectedTodayTaskId!,
+                      onClose: () => setState(() => _selectedTodayTaskId = null),
+                    ),
+                  ),
+              ],
+            );
+          },
         ),
       ),
     );
@@ -882,11 +1033,10 @@ class _TodaySubgroupLabel extends StatelessWidget {
           Icon(icon, size: 13, color: tint),
           const SizedBox(width: 6),
           Text(
-            title.toUpperCase(),
+            title,
             style: AppTypography.meta(c).copyWith(
-              fontSize: 10.5,
+              fontSize: 11.5,
               fontWeight: FontWeight.w600,
-              letterSpacing: 0.5,
               color: accentColor ?? c.textSecondary,
             ),
           ),
@@ -1009,6 +1159,8 @@ class _TodayHabitTileState extends State<_TodayHabitTile> {
     final hasArea = area != null;
     final habitColor =
         hasArea ? c.dotColor(area.colorToken) : c.accentPrimary;
+    final habitInk =
+        hasArea ? c.dotTextColor(area.colorToken) : c.textPrimary;
 
     final Color border = _focused
         ? c.accentPrimary
@@ -1100,33 +1252,41 @@ class _TodayHabitTileState extends State<_TodayHabitTile> {
               : (hasArea ? habitColor : c.textSecondary));
     }
 
+    final hasMultipleDoses = medDoses.length > 1;
+    final cardTap = hasMultipleDoses ? null : widget.onTap;
+
     return Semantics(
-      button: true,
+      button: !hasMultipleDoses,
       checked: isDone,
       label: habit.name,
       child: FocusableActionDetector(
-        mouseCursor: SystemMouseCursors.click,
+        mouseCursor:
+            hasMultipleDoses ? SystemMouseCursors.basic : SystemMouseCursors.click,
         onShowHoverHighlight: (v) {
           if (_hovered != v) setState(() => _hovered = v);
         },
         onShowFocusHighlight: (v) {
           if (_focused != v) setState(() => _focused = v);
         },
-        shortcuts: const <ShortcutActivator, Intent>{
-          SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
-          SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
-        },
-        actions: <Type, Action<Intent>>{
-          ActivateIntent: CallbackAction<ActivateIntent>(
-            onInvoke: (_) {
-              widget.onTap();
-              return null;
-            },
-          ),
-        },
+        shortcuts: hasMultipleDoses
+            ? const <ShortcutActivator, Intent>{}
+            : const <ShortcutActivator, Intent>{
+                SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
+                SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
+              },
+        actions: hasMultipleDoses
+            ? const <Type, Action<Intent>>{}
+            : <Type, Action<Intent>>{
+                ActivateIntent: CallbackAction<ActivateIntent>(
+                  onInvoke: (_) {
+                    widget.onTap();
+                    return null;
+                  },
+                ),
+              },
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTap: widget.onTap,
+          onTap: cardTap,
           child: AnimatedContainer(
             duration: AppSpacing.anim(context),
             curve: AppSpacing.animCurve,
@@ -1187,7 +1347,7 @@ class _TodayHabitTileState extends State<_TodayHabitTile> {
                                 medLabel,
                                 style: AppTypography.meta(c).copyWith(
                                   fontSize: 11,
-                                  color: habitColor,
+                                  color: habitInk,
                                   fontWeight: FontWeight.w500,
                                 ),
                               ),
@@ -1346,7 +1506,7 @@ class _TodayHabitTileState extends State<_TodayHabitTile> {
                           AppTypography.meta(c).copyWith(
                             fontSize: 11,
                             fontWeight: FontWeight.w600,
-                            color: habitColor,
+                            color: habitInk,
                           ),
                         ),
                       ),
@@ -1476,7 +1636,7 @@ class _TodayNoteFooterButton extends ConsumerWidget {
           Icon(
             Icons.edit_note_rounded,
             size: 18,
-            color: hasNote ? c.accentPrimary : c.textSecondary,
+            color: hasNote ? c.textPrimary : c.textSecondary,
           ),
           const SizedBox(width: 10),
           Expanded(
@@ -1506,13 +1666,13 @@ class _TodayNoteFooterButton extends ConsumerWidget {
           const SizedBox(width: 8),
           Text(
             hasNote ? 'Открыть' : 'Написать',
-            style: AppTypography.meta(c).copyWith(color: c.accentPrimary),
+            style: AppTypography.meta(c).copyWith(color: c.textSecondary),
           ),
           const SizedBox(width: 2),
           Icon(
             Icons.chevron_right_rounded,
             size: 16,
-            color: c.accentPrimary,
+            color: c.textSecondary,
           ),
         ],
       ),

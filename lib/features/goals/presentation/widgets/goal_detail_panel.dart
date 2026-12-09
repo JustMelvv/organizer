@@ -22,6 +22,7 @@ Future<void> showGoalDetailBottomSheet(
   BuildContext context, {
   required String goalId,
 }) {
+  var popped = false;
   return showModalBottomSheet<void>(
     context: context,
     useRootNavigator: true,
@@ -35,7 +36,11 @@ Future<void> showGoalDetailBottomSheet(
       builder: (_, controller) => GoalDetailPanel(
         goalId: goalId,
         scrollController: controller,
-        onClose: () => Navigator.of(ctx).pop(),
+        onClose: () {
+          if (popped) return;
+          popped = true;
+          safePopModalRoute<void>(ctx);
+        },
         isBottomSheet: true,
       ),
     ),
@@ -65,6 +70,15 @@ class GoalDetailPanel extends ConsumerStatefulWidget {
 class _GoalDetailPanelState extends ConsumerState<GoalDetailPanel> {
   final _manualValController = TextEditingController();
   String? _loadedGoalId;
+  bool _autoClosed = false;
+
+  @override
+  void didUpdateWidget(covariant GoalDetailPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.goalId != widget.goalId) {
+      _autoClosed = false;
+    }
+  }
 
   @override
   void dispose() {
@@ -158,9 +172,12 @@ class _GoalDetailPanelState extends ConsumerState<GoalDetailPanel> {
         );
 
     if (goal == null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) widget.onClose();
-      });
+      if (!_autoClosed) {
+        _autoClosed = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) widget.onClose();
+        });
+      }
       return const SizedBox.shrink();
     }
 

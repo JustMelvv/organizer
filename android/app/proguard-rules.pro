@@ -1,7 +1,6 @@
-# Keep Organizer native classes, HomeWidget providers, Health Connect, and Notifications
+# Keep Organizer native classes, HomeWidget providers, and Notifications
 -keep class dev.personal.personal_os.** { *; }
 -keep class es.antonborri.home_widget.** { *; }
--keep class androidx.health.connect.** { *; }
 -keep class com.dexterous.flutterlocalnotifications.** { *; }
 -keep class io.flutter.** { *; }
 -keepclassmembers class * {

@@ -1,0 +1,41 @@
+{
+  "created": 25,
+  "projectTotalAtVerification": 36,
+  "priorities": {
+    "P1": 13,
+    "P2": 11,
+    "P3": 1
+  },
+  "verifiedCreatedIds": [
+    "01a259f7-09c1-72cd-a5d6-fd8fd433e96f",
+    "01a259f7-0ae9-7a16-97c8-fe881d132c63",
+    "01a259f7-0b78-7d65-a686-2b7405e09718",
+    "01a259f7-0c13-7bcc-91af-e5583d09fd24",
+    "01a259f7-0cd7-7a3c-8b44-3d92410d40ce",
+    "01a259f7-0d82-7e0d-968c-0259c2f952f3",
+    "01a259f7-0e20-7035-8555-c7f9236a84a8",
+    "01a259f7-0eb4-70aa-bfcc-3b6b79dc3002",
+    "01a259f7-0f4b-7e7d-ad26-5278a925a6f9",
+    "01a259f7-0fe6-76a9-8c47-aeddb8a6044e",
+    "01a259f7-107c-7414-85bf-0d8076511a36",
+    "01a259f7-110e-75a0-8fd4-db3866e4dc6f",
+    "01a259f7-119c-7405-bc9b-b4354b9041fe",
+    "01a259f7-1230-7ddc-8b58-9ff4fad1c6c5",
+    "01a259f7-12c3-7d58-8c3f-c4391e3f0315",
+    "01a259f7-1350-7f9c-906d-f497914201ef",
+    "01a259f7-13e0-72d3-a926-13819705be09",
+    "01a259f7-146f-70a3-9696-b404c5e1b496",
+    "01a259f7-1500-7a0d-bf6e-d422d281e046",
+    "01a259f7-1591-7bbb-b754-e1de78585a98",
+    "01a259f7-1623-7c11-899b-1932055aaea4",
+    "01a259f7-16b7-7107-a891-c0c5eafcdb94",
+    "01a259f7-1748-7484-a549-e0aa8653d26f",
+    "01a259f7-17d9-7588-a787-8e2e8fc5e44f",
+    "01a259f7-1864-757f-85f7-16a55f6064b9"
+  ],
+  "dbPath": "D:\\Users\\JustMelvv\\Documents\\personal_os.sqlite",
+  "firstBackup": "D:\\Users\\JustMelvv\\Documents\\tasks\\agent_backups\\personal_os_20261209_134131_825200.sqlite",
+  "lastRefinementBackup": "D:\\Users\\JustMelvv\\Documents\\tasks\\agent_backups\\personal_os_20261209_140751_159695.sqlite",
+  "existingTasksModified": false,
+  "allBackupsExist": true
+}

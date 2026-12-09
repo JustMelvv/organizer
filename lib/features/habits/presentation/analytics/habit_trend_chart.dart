@@ -88,14 +88,22 @@ class _HabitTrendChartState extends State<HabitTrendChart> {
                   child: GestureDetector(
                     onTapDown: (d) =>
                         setState(() => _hoveredIndex = indexAt(d.localPosition)),
-                    child: RepaintBoundary(
-                      child: CustomPaint(
-                        size: Size(width, 120),
-                        painter: _TrendPainter(
-                          points: widget.points,
-                          hoveredIndex: _hoveredIndex,
-                          colors: c,
-                          lineColor: lineColor,
+                    child: Semantics(
+                      label: '${widget.title}, график динамики за 12 недель',
+                      value: selected != null
+                          ? 'Неделя от ${selected.weekStart.formatShortRussian()}: ${selected.percent}% (${selected.completed} из ${selected.due})'
+                          : (widget.points.isNotEmpty
+                              ? 'Текущая неделя: ${widget.points.last.percent}%'
+                              : 'Нет данных'),
+                      child: RepaintBoundary(
+                        child: CustomPaint(
+                          size: Size(width, 120),
+                          painter: _TrendPainter(
+                            points: widget.points,
+                            hoveredIndex: _hoveredIndex,
+                            colors: c,
+                            lineColor: lineColor,
+                          ),
                         ),
                       ),
                     ),

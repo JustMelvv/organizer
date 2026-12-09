@@ -71,6 +71,17 @@ class HealthRepository {
     return patchDailyLog(date, const <String, Object?>{'sleepHours': null});
   }
 
+  Future<void> clearSleepQuality(LocalDate date) {
+    return patchDailyLog(date, const <String, Object?>{'sleepQuality': null});
+  }
+
+  Future<void> clearSleep(LocalDate date) {
+    return patchDailyLog(date, const <String, Object?>{
+      'sleepHours': null,
+      'sleepQuality': null,
+    });
+  }
+
   Future<void> setMood(LocalDate date, int? mood) {
     return patchDailyLog(date, <String, Object?>{
       'mood': mood?.clamp(1, 5),

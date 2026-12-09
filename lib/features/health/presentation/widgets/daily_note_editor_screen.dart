@@ -49,6 +49,8 @@ class _DailyNoteEditorScreenState extends ConsumerState<DailyNoteEditorScreen> {
   bool _dirty = false;
   bool _saving = false;
   String _lastPersisted = '';
+  int _editRevision = 0;
+  String? _saveError;
 
   @override
   void initState() {
@@ -73,30 +75,57 @@ class _DailyNoteEditorScreenState extends ConsumerState<DailyNoteEditorScreen> {
 
   void _onChanged(String _) {
     _saveDebounce?.cancel();
+    _editRevision++;
     if (mounted) {
-      setState(() => _dirty = true);
+      setState(() {
+        _dirty = true;
+        _saveError = null;
+      });
     }
     _saveDebounce = Timer(const Duration(milliseconds: 450), _flushSave);
   }
 
   Future<void> _flushSave() async {
     _saveDebounce?.cancel();
-    final trimmed = _controller.text.trim();
-    if (trimmed == _lastPersisted) {
-      if (mounted && _dirty) {
+    final rev = _editRevision;
+    final rawText = _controller.text;
+    final trimmed = rawText.trim();
+    if (trimmed == _lastPersisted && _saveError == null) {
+      if (mounted && _dirty && rev == _editRevision) {
         setState(() => _dirty = false);
       }
       return;
     }
     if (mounted) {
-      setState(() => _saving = true);
+      setState(() {
+        _saving = true;
+        _saveError = null;
+      });
     }
-    await _repo.setNotes(widget.date, _controller.text);
-    _lastPersisted = trimmed;
-    if (mounted) {
+    try {
+      await _repo.setNotes(widget.date, rawText);
+      _lastPersisted = trimmed;
+      if (!mounted) return;
+      if (rev == _editRevision) {
+        setState(() {
+          _saving = false;
+          _dirty = false;
+        });
+      } else {
+        // User continued editing while write was in flight; schedule follow-up save
+        setState(() {
+          _saving = false;
+          _dirty = true;
+        });
+        _saveDebounce?.cancel();
+        _saveDebounce = Timer(const Duration(milliseconds: 300), _flushSave);
+      }
+    } catch (_) {
+      if (!mounted) return;
       setState(() {
         _saving = false;
-        _dirty = false;
+        _dirty = true;
+        _saveError = 'Ошибка сохранения';
       });
     }
   }
@@ -191,14 +220,40 @@ class _DailyNoteEditorScreenState extends ConsumerState<DailyNoteEditorScreen> {
                             ),
                           ),
                           const SizedBox(height: 1),
-                          Text(
-                            _saving || _dirty
-                                ? 'Сохранение...'
-                                : 'Заметка дня · Markdown',
-                            style: AppTypography.meta(c).copyWith(
-                              fontSize: 11.5,
-                              color: c.textMuted,
-                            ),
+                          Row(
+                            children: <Widget>[
+                              Flexible(
+                                child: Text(
+                                  _saveError != null
+                                      ? _saveError!
+                                      : (_saving || _dirty
+                                          ? 'Сохранение...'
+                                          : 'Заметка дня · Markdown'),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: AppTypography.meta(c).copyWith(
+                                    fontSize: 11.5,
+                                    color: _saveError != null
+                                        ? c.semanticDanger
+                                        : c.textMuted,
+                                  ),
+                                ),
+                              ),
+                              if (_saveError != null) ...<Widget>[
+                                const SizedBox(width: 8),
+                                GestureDetector(
+                                  onTap: _flushSave,
+                                  child: Text(
+                                    'Повторить',
+                                    style: AppTypography.meta(c).copyWith(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: c.accentPrimary,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
                           ),
                         ],
                       ),
@@ -253,31 +308,31 @@ class _DailyNoteEditorScreenState extends ConsumerState<DailyNoteEditorScreen> {
                         ),
                         const SizedBox(width: 6),
                         _MdFormatChip(
-                          label: 'Жирный',
+                          label: isMobile ? 'B' : 'Жирный',
                           tooltip: 'Жирный текст',
                           onTap: () => _insertSnippet('**', suffix: '**'),
                         ),
                         const SizedBox(width: 6),
                         _MdFormatChip(
-                          label: 'Курсив',
+                          label: isMobile ? 'I' : 'Курсив',
                           tooltip: 'Курсив',
                           onTap: () => _insertSnippet('*', suffix: '*'),
                         ),
                         const SizedBox(width: 6),
                         _MdFormatChip(
-                          label: 'Список',
+                          label: isMobile ? '•' : 'Список',
                           tooltip: 'Пункт списка',
                           onTap: () => _insertSnippet('- '),
                         ),
                         const SizedBox(width: 6),
                         _MdFormatChip(
-                          label: 'Чекбокс',
+                          label: isMobile ? '☐' : 'Чекбокс',
                           tooltip: 'Задача в заметке',
                           onTap: () => _insertSnippet('- [ ] '),
                         ),
                         const SizedBox(width: 6),
                         _MdFormatChip(
-                          label: 'Цитата',
+                          label: isMobile ? '>' : 'Цитата',
                           tooltip: 'Цитата',
                           onTap: () => _insertSnippet('> '),
                         ),

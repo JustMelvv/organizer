@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'app/app.dart';
 import 'app/state/ui_prefs_provider.dart';
+import 'app/theme/app_colors.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -21,18 +22,20 @@ Future<void> main() async {
     initialPrefs = await UiPrefsStorage.load();
   } catch (_) {}
 
+  final initialColors = AppColors.fromAccent(
+    AccentPreset.monochrome,
+    theme: initialPrefs.themePreset,
+  );
   final isLight = initialPrefs.isLightTheme;
   SystemChrome.setSystemUIOverlayStyle(
     SystemUiOverlayStyle(
       statusBarColor: const Color(0x00000000),
       statusBarIconBrightness: isLight ? Brightness.dark : Brightness.light,
       statusBarBrightness: isLight ? Brightness.light : Brightness.dark,
-      systemNavigationBarColor:
-          isLight ? const Color(0xFFF6F7FA) : const Color(0xFF111114),
+      systemNavigationBarColor: initialColors.bgSurface1,
       systemNavigationBarIconBrightness:
           isLight ? Brightness.dark : Brightness.light,
-      systemNavigationBarDividerColor:
-          isLight ? const Color(0xFFE2E5EE) : const Color(0xFF24242B),
+      systemNavigationBarDividerColor: initialColors.borderSubtle,
     ),
   );
 

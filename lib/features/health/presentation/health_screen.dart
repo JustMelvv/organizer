@@ -2,13 +2,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../../app/state/ui_prefs_provider.dart';
 import '../../../app/theme/app_colors.dart';
 import '../../../app/theme/app_spacing.dart';
 import '../../../app/theme/app_typography.dart';
 import '../../../core/date/local_date.dart';
 import '../../../core/widgets/widgets.dart';
-import '../../../platform/android/health_connect_service.dart';
 import '../../../platform/platform_info.dart';
 import '../domain/health_analytics.dart';
 import 'health_correlations_view.dart';
@@ -116,11 +114,57 @@ class _HealthScreenState extends ConsumerState<HealthScreen> {
                         ),
                         const SizedBox(width: 10),
                         Expanded(
-                          child: Text(
-                            selectedDate.formatFullRussian(),
-                            style: AppTypography.sectionTitle(c).copyWith(
-                              color: c.textPrimary,
-                              fontSize: 15,
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(6),
+                            onTap: () async {
+                              final picked = await showDatePicker(
+                                context: context,
+                                initialDate: DateTime(
+                                  selectedDate.year,
+                                  selectedDate.month,
+                                  selectedDate.day,
+                                ),
+                                firstDate: DateTime(2020),
+                                lastDate: DateTime(
+                                  today.year,
+                                  today.month,
+                                  today.day,
+                                ),
+                              );
+                              if (picked != null && context.mounted) {
+                                ref
+                                    .read(selectedHealthDateProvider.notifier)
+                                    .select(LocalDate.fromDateTime(picked));
+                              }
+                            },
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 4,
+                                vertical: 4,
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: <Widget>[
+                                  Icon(
+                                    Icons.calendar_today_rounded,
+                                    size: 14,
+                                    color: c.textSecondary,
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Flexible(
+                                    child: Text(
+                                      selectedDate.formatFullRussian(),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: AppTypography.sectionTitle(c)
+                                          .copyWith(
+                                        color: c.textPrimary,
+                                        fontSize: 15,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                         ),
@@ -171,10 +215,6 @@ class _HealthScreenState extends ConsumerState<HealthScreen> {
                       ],
                     ),
                     const SizedBox(height: 16),
-                    if (PlatformInfo.isAndroid) ...<Widget>[
-                      _MiBandSyncStrip(),
-                      const SizedBox(height: 12),
-                    ],
                     // Sleep card
                     AppSurface(
                       level: AppSurfaceLevel.surface1,
@@ -191,16 +231,17 @@ class _HealthScreenState extends ConsumerState<HealthScreen> {
                                   color: c.textPrimary,
                                 ),
                               ),
-                              Text(
-                                activeLog?.sleepHours != null
-                                    ? '${activeLog!.sleepHours!.toStringAsFixed(1)} ч'
-                                    : 'Не указано',
-                                style: AppTypography.meta(c).copyWith(
-                                  color: activeLog?.sleepHours != null
-                                      ? c.textPrimary
-                                      : c.textMuted,
+                              if (activeLog?.sleepHours != null ||
+                                  activeLog?.sleepQuality != null)
+                                AppButton(
+                                  label: 'Сбросить',
+                                  size: AppButtonSize.sm,
+                                  variant: AppButtonVariant.ghost,
+                                  onPressed: () {
+                                    _haptic();
+                                    repo.clearSleep(selectedDate);
+                                  },
                                 ),
-                              ),
                             ],
                           ),
                           const SizedBox(height: 10),
@@ -271,7 +312,9 @@ class _HealthScreenState extends ConsumerState<HealthScreen> {
                             ),
                           ),
                           const SizedBox(height: 6),
-                          Row(
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
                             children: <Widget>[
                               for (final preset in const <double>[
                                 6.0,
@@ -279,25 +322,25 @@ class _HealthScreenState extends ConsumerState<HealthScreen> {
                                 7.5,
                                 8.0,
                                 9.0,
-                              ]) ...<Widget>[
-                                if (preset != 6.0) const SizedBox(width: 6),
-                                Expanded(
-                                  child: _MiniChoiceChip(
-                                    label: preset == preset.roundToDouble()
-                                        ? '${preset.toInt()} ч'
-                                        : '$preset ч',
-                                    selected: activeLog?.sleepHours == preset,
-                                    centered: true,
-                                    onTap: () {
-                                      _haptic();
+                              ])
+                                _MiniChoiceChip(
+                                  label: preset == preset.roundToDouble()
+                                      ? '${preset.toInt()} ч'
+                                      : '$preset ч',
+                                  selected: activeLog?.sleepHours == preset,
+                                  centered: true,
+                                  onTap: () {
+                                    _haptic();
+                                    if (activeLog?.sleepHours == preset) {
+                                      repo.clearSleepHours(selectedDate);
+                                    } else {
                                       repo.setSleep(
                                         selectedDate,
                                         sleepHours: preset,
                                       );
-                                    },
-                                  ),
+                                    }
+                                  },
                                 ),
-                              ],
                             ],
                           ),
                           const SizedBox(height: 14),
@@ -307,7 +350,11 @@ class _HealthScreenState extends ConsumerState<HealthScreen> {
                             value: activeLog?.sleepQuality,
                             onSelect: (v) {
                               _haptic();
-                              repo.setSleep(selectedDate, sleepQuality: v);
+                              if (activeLog?.sleepQuality == v) {
+                                repo.clearSleepQuality(selectedDate);
+                              } else {
+                                repo.setSleep(selectedDate, sleepQuality: v);
+                              }
                             },
                           ),
                         ],
@@ -473,98 +520,7 @@ class _MiniChoiceChip extends StatelessWidget {
       selected: selected,
       onTap: onTap,
       centered: centered,
-      activeBorderColor: c.accentPrimary,
-    );
-  }
-}
-
-class _MiBandSyncStrip extends ConsumerStatefulWidget {
-  @override
-  ConsumerState<_MiBandSyncStrip> createState() => _MiBandSyncStripState();
-}
-
-class _MiBandSyncStripState extends ConsumerState<_MiBandSyncStrip> {
-  bool _syncing = false;
-  bool? _hasPerm;
-  String? _statusNote;
-
-  @override
-  void initState() {
-    super.initState();
-    Future.microtask(_loadStatus);
-  }
-
-  Future<void> _loadStatus() async {
-    final perm = await ref.read(healthConnectServiceProvider).hasPermissions();
-    if (!mounted) return;
-    setState(() => _hasPerm = perm);
-  }
-
-  Future<void> _syncNow() async {
-    if (_syncing) return;
-    setState(() {
-      _syncing = true;
-      _statusNote = null;
-    });
-    final res = await ref
-        .read(healthConnectServiceProvider)
-        .autoSyncIfNeeded(force: true);
-    final perm = await ref.read(healthConnectServiceProvider).hasPermissions();
-    if (!mounted) return;
-    setState(() {
-      _syncing = false;
-      _hasPerm = perm;
-      _statusNote = res.synced
-          ? 'Синхронизировано дней: ${res.daysUpdated}'
-          : res.errorMessage;
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    final prefs = ref.watch(uiPrefsProvider);
-
-    return AppSurface(
-      level: AppSurfaceLevel.surface2,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      child: Row(
-        children: <Widget>[
-          Icon(
-            Icons.watch_rounded,
-            size: 18,
-            color: _hasPerm == true ? c.semanticSuccess : c.accentPrimary,
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Text(
-                  'Mi Band · Health Connect',
-                  style: AppTypography.sectionTitle(c).copyWith(fontSize: 13.5),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  _statusNote ??
-                      (_hasPerm == true
-                          ? 'Автосинхронизация сна раз в день${prefs.lastHealthConnectSyncDate != null ? ' (посл.: ${prefs.lastHealthConnectSyncDate})' : ''}'
-                          : 'Подключите Health Connect для автоимпорта сна и тренировок с Mi Band'),
-                  style: AppTypography.meta(c),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          AppButton(
-            label: _syncing
-                ? '...'
-                : (_hasPerm == true ? 'Обновить' : 'Подключить'),
-            size: AppButtonSize.sm,
-            onPressed: _syncing ? null : _syncNow,
-          ),
-        ],
-      ),
+      activeBorderColor: c.borderStrong,
     );
   }
 }

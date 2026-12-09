@@ -638,7 +638,7 @@ void main() {
     final sundayLabel = find.text('Вс ${today.weekDays.last.day}');
     expect(sundayLabel, findsOneWidget);
     final sundayCell = find.byType(GestureDetector).last;
-    expect(tester.getSize(sundayCell).height, 42.0);
+    expect(tester.getSize(sundayCell).height, 48.0);
     await tester.tap(sundayCell);
     await tester.pump();
     expect(tappedDate, today.weekDays.last);
@@ -1052,7 +1052,8 @@ void main() {
       );
       await tester.pump();
 
-      expect(find.text('Выполненные'), findsOneWidget);
+      // Fulfilled weekly habit remains in place without jumping into a separate Выполненные section (UX-31)
+      expect(find.text('Выполненные'), findsNothing);
       expect(find.text('Медитация'), findsOneWidget);
     } finally {
       await tester.pumpWidget(const SizedBox.shrink());
@@ -1344,6 +1345,10 @@ void main() {
         title: 'Обычное дело',
         scheduledDate: today,
       );
+      await taskRepo.createTask(
+        title: 'Четвёртое дело',
+        scheduledDate: today,
+      );
       final doneId = await taskRepo.createTask(
         title: 'Закрытая задача',
         scheduledDate: today,
@@ -1378,13 +1383,16 @@ void main() {
       );
       await tester.pump();
 
-      expect(find.text('СОБЫТИЯ И ПО ВРЕМЕНИ'), findsOneWidget);
-      expect(find.text('В ФОКУСЕ'), findsOneWidget);
-      expect(find.text('ПЛАН НА СЕГОДНЯ'), findsOneWidget);
+      expect(find.text('События и по времени'), findsOneWidget);
+      expect(find.text('В фокусе'), findsOneWidget);
+      expect(find.text('План на сегодня'), findsOneWidget);
       expect(find.text('Выполнено сегодня'), findsOneWidget);
+      // Tasks due today hide the redundant 'Сегодня' chip (UX User Task #6)
+      expect(find.text('Сегодня'), findsNothing);
       expect(find.text('Синхронизация команды'), findsOneWidget);
       expect(find.text('Важный отчёт'), findsOneWidget);
       expect(find.text('Обычное дело'), findsOneWidget);
+      expect(find.text('Четвёртое дело'), findsOneWidget);
       // Completed today is collapsed by default
       expect(find.text('Закрытая задача'), findsNothing);
       await tester.tap(find.text('Выполнено сегодня'));
@@ -1914,15 +1922,21 @@ void main() {
       await tester.pump();
 
       expect(find.text('Лекарства'), findsOneWidget);
-      expect(find.text('ВЕЧЕР'), findsOneWidget);
-      expect(find.text('ВЫПОЛНЕНО'), findsOneWidget);
+      // Only 1 active daily habit (<= 3), so no redundant time-of-day subgroup header
+      expect(find.text('Вечер'), findsNothing);
+      expect(find.text('ВЕЧЕР'), findsNothing);
+      // Completed habits section is collapsed by default
+      expect(find.text('Выполнено'), findsOneWidget);
+      expect(find.text('Вода утром'), findsNothing);
       expect(find.text('Недельные цели'), findsOneWidget);
       expect(find.text('Витамин D'), findsOneWidget);
       expect(find.text('День 1/10'), findsOneWidget);
       expect(find.text('Здоровье'), findsAtLeastNWidgets(1));
       expect(find.text('Растяжка'), findsOneWidget);
-      expect(find.text('Вода утром'), findsOneWidget);
       expect(find.text('Пробежка'), findsOneWidget);
+      await tester.tap(find.text('Выполнено'));
+      await tester.pump();
+      expect(find.text('Вода утром'), findsOneWidget);
       expect(tester.takeException(), isNull);
 
       // Mobile viewport check without overflow

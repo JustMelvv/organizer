@@ -22,7 +22,6 @@ class AppBrandMark extends StatelessWidget {
       child: CustomPaint(
         painter: _AppBrandMarkPainter(
           accent: color ?? c.accentPrimary,
-          highlight: c.textPrimary,
         ),
       ),
     );
@@ -31,11 +30,9 @@ class AppBrandMark extends StatelessWidget {
 
 class _AppBrandMarkPainter extends CustomPainter {
   final Color accent;
-  final Color highlight;
 
   const _AppBrandMarkPainter({
     required this.accent,
-    required this.highlight,
   });
 
   @override
@@ -57,11 +54,7 @@ class _AppBrandMarkPainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeWidth = size.width <= 16 ? 2.0 : 2.4
       ..strokeCap = StrokeCap.round
-      ..shader = LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: <Color>[highlight, accent],
-      ).createShader(Rect.fromLTWH(0, 0, w, h));
+      ..color = accent;
 
     canvas.drawPath(path, paint);
 
@@ -77,6 +70,6 @@ class _AppBrandMarkPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _AppBrandMarkPainter oldDelegate) {
-    return oldDelegate.accent != accent || oldDelegate.highlight != highlight;
+    return oldDelegate.accent != accent;
   }
 }

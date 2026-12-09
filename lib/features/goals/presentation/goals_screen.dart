@@ -30,7 +30,8 @@ class GoalsScreen extends ConsumerWidget {
     final today = LocalDate.today();
 
     final mode = ref.watch(goalScreenModeProvider);
-    final goals = ref.watch(goalsProvider).asData?.value ?? const <Goal>[];
+    final goalsAsync = ref.watch(goalsProvider);
+    final goals = goalsAsync.asData?.value ?? const <Goal>[];
     final links =
         ref.watch(entityLinksProvider).asData?.value ?? const <EntityLink>[];
     final areas = ref.watch(areasProvider).asData?.value ?? const <Area>[];
@@ -73,199 +74,261 @@ class GoalsScreen extends ConsumerWidget {
       onChanged: (m) => ref.read(goalScreenModeProvider.notifier).setMode(m),
     );
 
-    final mainColumn = Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        ScreenHeader(
-          title: 'Цели и ревью',
-          subtitle: isCompact
-              ? null
-              : 'Активных: $activeCount · Достигнуто: $achievedCount',
-          trailing: mode == GoalScreenMode.goals
-              ? AppButton(
-                  label: isCompact ? 'Цель' : 'Новая цель',
-                  icon: Icons.add_rounded,
-                  variant: AppButtonVariant.primary,
-                  size: AppButtonSize.sm,
-                  onPressed: () => showGoalEditorDialog(context),
-                )
-              : null,
-        ),
-        // Single compact toolbar for mode & dropdown filters
-        Container(
-          padding: EdgeInsets.symmetric(
-            horizontal: AppSpacing.pagePadding(isDesktop),
-            vertical: 8,
-          ),
-          decoration: BoxDecoration(
-            color: c.bgCanvas,
-            border: Border(
-              bottom: BorderSide(color: c.borderSubtle, width: 1),
-            ),
-          ),
-          child: HorizontalWheelScrollView(
-            child: Row(
-              children: <Widget>[
-                modeSwitcher,
-                if (mode == GoalScreenMode.goals) ...<Widget>[
-                  const SizedBox(width: 8),
-                  AppFilterMenuButton<GoalHorizon?>(
-                    label: selectedHorizon == null
-                        ? 'Все сроки'
-                        : selectedHorizon.label,
-                    active: selectedHorizon != null,
-                    tooltip: 'Срок цели',
-                    items: <({
-                      GoalHorizon? value,
-                      String label,
-                      Color? dotColor,
-                      bool selected
-                    })>[
-                      (
-                        value: null,
-                        label: 'Все сроки',
-                        dotColor: null,
-                        selected: selectedHorizon == null,
-                      ),
-                      for (final h in GoalHorizon.values)
-                        (
-                          value: h,
-                          label: h.label,
-                          dotColor: null,
-                          selected: selectedHorizon == h,
-                        ),
-                    ],
-                    onSelected: (h) => ref
-                        .read(selectedGoalHorizonFilterProvider.notifier)
-                        .select(h),
-                  ),
-                  if (areas.isNotEmpty) ...<Widget>[
-                    const SizedBox(width: 6),
-                    AppFilterMenuButton<String?>(
-                      label: selectedAreaId == null
-                          ? 'Все сферы'
-                          : (areaById[selectedAreaId]?.name ?? 'Сфера'),
-                      dotColor: selectedAreaId != null
-                          ? c.dotColor(areaById[selectedAreaId]?.colorToken)
-                          : null,
-                      active: selectedAreaId != null,
-                      tooltip: 'Сфера',
-                      items: <({
-                        String? value,
-                        String label,
-                        Color? dotColor,
-                        bool selected
-                      })>[
-                        (
-                          value: null,
-                          label: 'Все сферы',
-                          dotColor: null,
-                          selected: selectedAreaId == null,
-                        ),
-                        for (final a in areas)
-                          (
-                            value: a.id,
-                            label: a.name,
-                            dotColor: c.dotColor(a.colorToken),
-                            selected: selectedAreaId == a.id,
-                          ),
-                      ],
-                      onSelected: (id) => ref
-                          .read(selectedGoalAreaFilterProvider.notifier)
-                          .select(id),
-                    ),
-                  ],
-                  const SizedBox(width: 6),
-                  AppChoiceChip(
-                    label: showClosed ? 'Закрытые: вкл' : 'Закрытые',
-                    selected: showClosed,
-                    onTap: () =>
-                        ref.read(showClosedGoalsProvider.notifier).toggle(),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ),
-        if (mode == GoalScreenMode.goals) ...<Widget>[
-          Expanded(
-            child: filteredGoals.isEmpty
-                ? EmptyState(
-                    icon: Icons.flag_outlined,
-                    title: 'Нет целей',
-                    description:
-                        'Создайте цель со сроком или бессрочную цель и свяжите её с проектами, задачами или привычками.',
-                    action: AppButton(
-                      label: 'Создать первую цель',
-                      icon: Icons.add_rounded,
-                      variant: AppButtonVariant.primary,
-                      onPressed: () => showGoalEditorDialog(context),
-                    ),
-                  )
-                : ListView.separated(
-                    padding: EdgeInsets.symmetric(
-                      horizontal: AppSpacing.pagePadding(isDesktop),
-                      vertical: AppSpacing.lg,
-                    ),
-                    itemCount: filteredGoals.length,
-                    separatorBuilder: (_, _) => const SizedBox(height: 10),
-                    itemBuilder: (ctx, i) {
-                      final goal = filteredGoals[i];
-                      final summary = GoalEngine.evaluateGoal(
-                        goal: goal,
-                        links: links,
-                        projects: projects,
-                        tasks: tasks,
-                        habits: habits,
-                        habitLogsByHabit: habitLogs,
-                        today: today,
-                      );
-                      final area =
-                          goal.areaId != null ? areaById[goal.areaId] : null;
-                      return _GoalCard(
-                        goal: goal,
-                        summary: summary,
-                        area: area,
-                        today: today,
-                        selected: isDesktop && selectedGoalId == goal.id,
-                        onTap: () {
-                          if (isDesktop) {
-                            ref
-                                .read(selectedGoalIdProvider.notifier)
-                                .select(goal.id);
-                          } else {
-                            showGoalDetailBottomSheet(context, goalId: goal.id);
-                          }
-                        },
-                      );
-                    },
-                  ),
-          ),
-        ] else
-          const Expanded(child: ReviewsView()),
-      ],
-    );
-
     return ColoredBox(
       color: c.bgCanvas,
       child: SafeArea(
         bottom: false,
-        child: Row(
-          children: <Widget>[
-            Expanded(child: mainColumn),
-            if (isDesktop &&
-                mode == GoalScreenMode.goals &&
-                selectedGoalId != null &&
-                goals.any((g) => g.id == selectedGoalId))
-              SizedBox(
-                width: AppSpacing.detailPanelWidth,
-                child: GoalDetailPanel(
-                  goalId: selectedGoalId,
-                  onClose: () =>
-                      ref.read(selectedGoalIdProvider.notifier).select(null),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final showSideInspector =
+                isDesktop && AppSpacing.canShowSideInspector(constraints.maxWidth);
+
+            final mainColumn = Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                ScreenHeader(
+                  title: 'Цели и ревью',
+                  subtitle: isCompact
+                      ? null
+                      : 'Активных: $activeCount · Достигнуто: $achievedCount',
+                  trailing: mode == GoalScreenMode.goals
+                      ? AppButton(
+                          label: isCompact ? 'Цель' : 'Новая цель',
+                          icon: Icons.add_rounded,
+                          variant: AppButtonVariant.primary,
+                          size: AppButtonSize.sm,
+                          onPressed: () => showGoalEditorDialog(context),
+                        )
+                      : null,
                 ),
-              ),
-          ],
+                Container(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: AppSpacing.pagePadding(isDesktop),
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: c.bgCanvas,
+                    border: Border(
+                      bottom: BorderSide(color: c.borderSubtle, width: 1),
+                    ),
+                  ),
+                  child: HorizontalWheelScrollView(
+                    child: Row(
+                      children: <Widget>[
+                        modeSwitcher,
+                        if (mode == GoalScreenMode.goals) ...<Widget>[
+                          const SizedBox(width: 8),
+                          AppFilterMenuButton<GoalHorizon?>(
+                            label: selectedHorizon == null
+                                ? 'Все сроки'
+                                : selectedHorizon.label,
+                            active: selectedHorizon != null,
+                            tooltip: 'Срок цели',
+                            items: <({
+                              GoalHorizon? value,
+                              String label,
+                              Color? dotColor,
+                              bool selected
+                            })>[
+                              (
+                                value: null,
+                                label: 'Все сроки',
+                                dotColor: null,
+                                selected: selectedHorizon == null,
+                              ),
+                              for (final h in GoalHorizon.values)
+                                (
+                                  value: h,
+                                  label: h.label,
+                                  dotColor: null,
+                                  selected: selectedHorizon == h,
+                                ),
+                            ],
+                            onSelected: (h) => ref
+                                .read(
+                                  selectedGoalHorizonFilterProvider.notifier,
+                                )
+                                .select(h),
+                          ),
+                          if (areas.isNotEmpty) ...<Widget>[
+                            const SizedBox(width: 6),
+                            AppFilterMenuButton<String?>(
+                              label: selectedAreaId == null
+                                  ? 'Все сферы'
+                                  : (areaById[selectedAreaId]?.name ?? 'Сфера'),
+                              dotColor: selectedAreaId != null
+                                  ? c.dotColor(
+                                      areaById[selectedAreaId]?.colorToken,
+                                    )
+                                  : null,
+                              active: selectedAreaId != null,
+                              tooltip: 'Сфера',
+                              items: <({
+                                String? value,
+                                String label,
+                                Color? dotColor,
+                                bool selected
+                              })>[
+                                (
+                                  value: null,
+                                  label: 'Все сферы',
+                                  dotColor: null,
+                                  selected: selectedAreaId == null,
+                                ),
+                                for (final a in areas)
+                                  (
+                                    value: a.id,
+                                    label: a.name,
+                                    dotColor: c.dotColor(a.colorToken),
+                                    selected: selectedAreaId == a.id,
+                                  ),
+                              ],
+                              onSelected: (id) => ref
+                                  .read(selectedGoalAreaFilterProvider.notifier)
+                                  .select(id),
+                            ),
+                          ],
+                          const SizedBox(width: 6),
+                          AppChoiceChip(
+                            label: showClosed ? 'Закрытые: вкл' : 'Закрытые',
+                            selected: showClosed,
+                            onTap: () => ref
+                                .read(showClosedGoalsProvider.notifier)
+                                .toggle(),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+                if (mode == GoalScreenMode.goals) ...<Widget>[
+                  Expanded(
+                    child: goalsAsync.hasError && !goalsAsync.hasValue
+                        ? EmptyState(
+                            icon: Icons.error_outline_rounded,
+                            title: 'Не удалось загрузить цели',
+                            description: 'Попробуйте обновить список целей.',
+                            action: AppButton(
+                              label: 'Повторить',
+                              onPressed: () => ref.invalidate(goalsProvider),
+                            ),
+                          )
+                        : goalsAsync.isLoading && !goalsAsync.hasValue
+                            ? const Center(child: CircularProgressIndicator())
+                            : filteredGoals.isEmpty
+                                ? (goals.isEmpty
+                                    ? EmptyState(
+                                        icon: Icons.flag_outlined,
+                                        title: 'Нет целей',
+                                        description:
+                                            'Создайте цель со сроком или бессрочную цель и свяжите её с проектами, задачами или привычками.',
+                                        action: AppButton(
+                                          label: 'Создать первую цель',
+                                          icon: Icons.add_rounded,
+                                          variant: AppButtonVariant.primary,
+                                          onPressed: () =>
+                                              showGoalEditorDialog(context),
+                                        ),
+                                      )
+                                    : EmptyState(
+                                        icon: Icons.filter_list_off_rounded,
+                                        title: 'Нет целей по выбранным фильтрам',
+                                        description:
+                                            'Измените срок, сферу или статус закрытых целей.',
+                                        action: AppButton(
+                                          label: 'Сбросить фильтры',
+                                          onPressed: () {
+                                            ref
+                                                .read(
+                                                  selectedGoalHorizonFilterProvider
+                                                      .notifier,
+                                                )
+                                                .select(null);
+                                            ref
+                                                .read(
+                                                  selectedGoalAreaFilterProvider
+                                                      .notifier,
+                                                )
+                                                .select(null);
+                                            if (!showClosed) {
+                                              ref
+                                                  .read(
+                                                    showClosedGoalsProvider
+                                                        .notifier,
+                                                  )
+                                                  .toggle();
+                                            }
+                                          },
+                                        ),
+                                      ))
+                                : ListView.separated(
+                            padding: EdgeInsets.symmetric(
+                              horizontal: AppSpacing.pagePadding(isDesktop),
+                              vertical: AppSpacing.lg,
+                            ),
+                            itemCount: filteredGoals.length,
+                            separatorBuilder: (_, _) =>
+                                const SizedBox(height: 10),
+                            itemBuilder: (ctx, i) {
+                              final goal = filteredGoals[i];
+                              final summary = GoalEngine.evaluateGoal(
+                                goal: goal,
+                                links: links,
+                                projects: projects,
+                                tasks: tasks,
+                                habits: habits,
+                                habitLogsByHabit: habitLogs,
+                                today: today,
+                              );
+                              final area = goal.areaId != null
+                                  ? areaById[goal.areaId]
+                                  : null;
+                              return _GoalCard(
+                                goal: goal,
+                                summary: summary,
+                                area: area,
+                                today: today,
+                                selected: showSideInspector &&
+                                    selectedGoalId == goal.id,
+                                onTap: () {
+                                  if (showSideInspector) {
+                                    ref
+                                        .read(selectedGoalIdProvider.notifier)
+                                        .select(goal.id);
+                                  } else {
+                                    showGoalDetailBottomSheet(
+                                      context,
+                                      goalId: goal.id,
+                                    );
+                                  }
+                                },
+                              );
+                            },
+                          ),
+                  ),
+                ] else
+                  const Expanded(child: ReviewsView()),
+              ],
+            );
+
+            return Row(
+              children: <Widget>[
+                Expanded(child: mainColumn),
+                if (showSideInspector &&
+                    mode == GoalScreenMode.goals &&
+                    selectedGoalId != null &&
+                    goals.any((g) => g.id == selectedGoalId))
+                  SizedBox(
+                    width: AppSpacing.detailPanelWidth,
+                    child: GoalDetailPanel(
+                      goalId: selectedGoalId,
+                      onClose: () =>
+                          ref.read(selectedGoalIdProvider.notifier).select(null),
+                    ),
+                  ),
+              ],
+            );
+          },
         ),
       ),
     );
@@ -311,11 +374,14 @@ class _GoalCard extends StatelessWidget {
         ? rangeText
         : '$rangeText · $remainingText';
 
+    final showOverdueDanger =
+        status == GoalStatus.active && summary.isOverdue;
+
     return AppSurface(
       level: AppSurfaceLevel.surface2,
       borderColor: selected
           ? c.borderStrong
-          : (summary.isOverdue
+          : (showOverdueDanger
               ? c.semanticDanger.withValues(alpha: 0.45)
               : c.borderSubtle),
       padding: const EdgeInsets.all(14),
@@ -325,10 +391,6 @@ class _GoalCard extends StatelessWidget {
         children: <Widget>[
           Row(
             children: <Widget>[
-              if (hasArea) ...<Widget>[
-                ColorDot(color: goalColor, size: 8),
-                const SizedBox(width: 9),
-              ],
               Expanded(
                 child: Text(
                   goal.title,
@@ -371,7 +433,7 @@ class _GoalCard extends StatelessWidget {
             expectedProgress: summary.expectedProgress,
             color: (status == GoalStatus.achieved || summary.isReadyToComplete)
                 ? c.semanticSuccess
-                : (summary.isOverdue ? c.semanticDanger : goalColor),
+                : (showOverdueDanger ? c.semanticDanger : goalColor),
             height: 4,
           ),
           const SizedBox(height: 8),
@@ -383,7 +445,7 @@ class _GoalCard extends StatelessWidget {
               Text(
                 dateMeta,
                 style: AppTypography.meta(c).copyWith(
-                  color: summary.isOverdue ? c.semanticDanger : c.textMuted,
+                  color: showOverdueDanger ? c.semanticDanger : c.textMuted,
                 ),
               ),
               if (summary.breakdownLabel.isNotEmpty)

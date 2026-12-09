@@ -1,0 +1,458 @@
+[
+  {
+    "title": "P1 Адаптировать инспекторы к оставшейся ширине окна",
+    "id": "01a259f7-09c1-72cd-a5d6-fd8fd433e96f",
+    "backupPath": "D:\\Users\\JustMelvv\\Documents\\tasks\\agent_backups\\personal_os_20261209_134131_825200.sqlite",
+    "syncEventFiles": [
+      "C:\\Users\\JustMelvv\\AppData\\Roaming\\dev.personal\\Organizer\\organizer_webdav_spool\\events\\win-01a2190a\\2026-12.jsonl",
+      "D:\\Users\\JustMelvv\\Documents\\tasks\\events\\win-01a2190a\\2026-12.jsonl"
+    ],
+    "findings": [
+      "UX-01"
+    ],
+    "status": "todo",
+    "isImportant": true,
+    "scheduledDate": null,
+    "deadline": null,
+    "refinementBackupPath": "D:\\Users\\JustMelvv\\Documents\\tasks\\agent_backups\\personal_os_20261209_140747_444049.sqlite"
+  },
+  {
+    "title": "P1 Согласовать область задач и счетчики всех представлений",
+    "id": "01a259f7-0ae9-7a16-97c8-fe881d132c63",
+    "backupPath": "D:\\Users\\JustMelvv\\Documents\\tasks\\agent_backups\\personal_os_20261209_134132_129593.sqlite",
+    "syncEventFiles": [
+      "C:\\Users\\JustMelvv\\AppData\\Roaming\\dev.personal\\Organizer\\organizer_webdav_spool\\events\\win-01a2190a\\2026-12.jsonl",
+      "D:\\Users\\JustMelvv\\Documents\\tasks\\events\\win-01a2190a\\2026-12.jsonl"
+    ],
+    "findings": [
+      "UX-14"
+    ],
+    "status": "todo",
+    "isImportant": true,
+    "scheduledDate": null,
+    "deadline": null,
+    "refinementBackupPath": "D:\\Users\\JustMelvv\\Documents\\tasks\\agent_backups\\personal_os_20261209_140747_592988.sqlite"
+  },
+  {
+    "title": "P1 Защитить черновики обзоров при смене периода и выходе",
+    "id": "01a259f7-0b78-7d65-a686-2b7405e09718",
+    "backupPath": "D:\\Users\\JustMelvv\\Documents\\tasks\\agent_backups\\personal_os_20261209_134132_274046.sqlite",
+    "syncEventFiles": [
+      "C:\\Users\\JustMelvv\\AppData\\Roaming\\dev.personal\\Organizer\\organizer_webdav_spool\\events\\win-01a2190a\\2026-12.jsonl",
+      "D:\\Users\\JustMelvv\\Documents\\tasks\\events\\win-01a2190a\\2026-12.jsonl"
+    ],
+    "findings": [
+      "UX-35"
+    ],
+    "status": "todo",
+    "isImportant": true,
+    "scheduledDate": null,
+    "deadline": null,
+    "refinementBackupPath": "D:\\Users\\JustMelvv\\Documents\\tasks\\agent_backups\\personal_os_20261209_140747_743048.sqlite"
+  },
+  {
+    "title": "P1 Исправить поиск, активацию результата и создание задачи",
+    "id": "01a259f7-0c13-7bcc-91af-e5583d09fd24",
+    "backupPath": "D:\\Users\\JustMelvv\\Documents\\tasks\\agent_backups\\personal_os_20261209_134132_426198.sqlite",
+    "syncEventFiles": [
+      "C:\\Users\\JustMelvv\\AppData\\Roaming\\dev.personal\\Organizer\\organizer_webdav_spool\\events\\win-01a2190a\\2026-12.jsonl",
+      "D:\\Users\\JustMelvv\\Documents\\tasks\\events\\win-01a2190a\\2026-12.jsonl"
+    ],
+    "findings": [
+      "UX-25",
+      "UX-26"
+    ],
+    "status": "todo",
+    "isImportant": true,
+    "scheduledDate": null,
+    "deadline": null,
+    "refinementBackupPath": "D:\\Users\\JustMelvv\\Documents\\tasks\\agent_backups\\personal_os_20261209_140747_904026.sqlite"
+  },
+  {
+    "title": "P1 Увеличить мобильные области нажатия и добавить pressed-состояния",
+    "id": "01a259f7-0cd7-7a3c-8b44-3d92410d40ce",
+    "backupPath": "D:\\Users\\JustMelvv\\Documents\\tasks\\agent_backups\\personal_os_20261209_134132_596520.sqlite",
+    "syncEventFiles": [
+      "C:\\Users\\JustMelvv\\AppData\\Roaming\\dev.personal\\Organizer\\organizer_webdav_spool\\events\\win-01a2190a\\2026-12.jsonl",
+      "D:\\Users\\JustMelvv\\Documents\\tasks\\events\\win-01a2190a\\2026-12.jsonl"
+    ],
+    "findings": [
+      "UX-29",
+      "UX-49"
+    ],
+    "status": "todo",
+    "isImportant": true,
+    "scheduledDate": null,
+    "deadline": null,
+    "refinementBackupPath": "D:\\Users\\JustMelvv\\Documents\\tasks\\agent_backups\\personal_os_20261209_140748_086551.sqlite"
+  },
+  {
+    "title": "P1 Согласовать тексты корзины, архива и окончательного удаления",
+    "id": "01a259f7-0d82-7e0d-968c-0259c2f952f3",
+    "backupPath": "D:\\Users\\JustMelvv\\Documents\\tasks\\agent_backups\\personal_os_20261209_134132_791900.sqlite",
+    "syncEventFiles": [
+      "C:\\Users\\JustMelvv\\AppData\\Roaming\\dev.personal\\Organizer\\organizer_webdav_spool\\events\\win-01a2190a\\2026-12.jsonl",
+      "D:\\Users\\JustMelvv\\Documents\\tasks\\events\\win-01a2190a\\2026-12.jsonl"
+    ],
+    "findings": [
+      "UX-44"
+    ],
+    "status": "todo",
+    "isImportant": true,
+    "scheduledDate": null,
+    "deadline": null,
+    "refinementBackupPath": "D:\\Users\\JustMelvv\\Documents\\tasks\\agent_backups\\personal_os_20261209_140748_246785.sqlite"
+  },
+  {
+    "title": "P1 Сохранять быстрый ввод при ошибке и исключить повторную отправку",
+    "id": "01a259f7-0e20-7035-8555-c7f9236a84a8",
+    "backupPath": "D:\\Users\\JustMelvv\\Documents\\tasks\\agent_backups\\personal_os_20261209_134132_951934.sqlite",
+    "syncEventFiles": [
+      "C:\\Users\\JustMelvv\\AppData\\Roaming\\dev.personal\\Organizer\\organizer_webdav_spool\\events\\win-01a2190a\\2026-12.jsonl",
+      "D:\\Users\\JustMelvv\\Documents\\tasks\\events\\win-01a2190a\\2026-12.jsonl"
+    ],
+    "findings": [
+      "UX-22"
+    ],
+    "status": "todo",
+    "isImportant": true,
+    "scheduledDate": null,
+    "deadline": null,
+    "refinementBackupPath": "D:\\Users\\JustMelvv\\Documents\\tasks\\agent_backups\\personal_os_20261209_140748_410437.sqlite"
+  },
+  {
+    "title": "P2 Показывать дату свойства и контекст проекта один раз",
+    "id": "01a259f7-0eb4-70aa-bfcc-3b6b79dc3002",
+    "backupPath": "D:\\Users\\JustMelvv\\Documents\\tasks\\agent_backups\\personal_os_20261209_134133_103183.sqlite",
+    "syncEventFiles": [
+      "C:\\Users\\JustMelvv\\AppData\\Roaming\\dev.personal\\Organizer\\organizer_webdav_spool\\events\\win-01a2190a\\2026-12.jsonl",
+      "D:\\Users\\JustMelvv\\Documents\\tasks\\events\\win-01a2190a\\2026-12.jsonl"
+    ],
+    "findings": [
+      "UX-07",
+      "UX-19"
+    ],
+    "status": "todo",
+    "isImportant": false,
+    "scheduledDate": null,
+    "deadline": null,
+    "refinementBackupPath": "D:\\Users\\JustMelvv\\Documents\\tasks\\agent_backups\\personal_os_20261209_140748_565683.sqlite"
+  },
+  {
+    "title": "P2 Упростить шапку задач, выбор раздела и параметры вида",
+    "id": "01a259f7-0f4b-7e7d-ad26-5278a925a6f9",
+    "backupPath": "D:\\Users\\JustMelvv\\Documents\\tasks\\agent_backups\\personal_os_20261209_134133_249629.sqlite",
+    "syncEventFiles": [
+      "C:\\Users\\JustMelvv\\AppData\\Roaming\\dev.personal\\Organizer\\organizer_webdav_spool\\events\\win-01a2190a\\2026-12.jsonl",
+      "D:\\Users\\JustMelvv\\Documents\\tasks\\events\\win-01a2190a\\2026-12.jsonl"
+    ],
+    "findings": [
+      "UX-12",
+      "UX-13",
+      "UX-15"
+    ],
+    "status": "todo",
+    "isImportant": false,
+    "scheduledDate": null,
+    "deadline": null,
+    "refinementBackupPath": "D:\\Users\\JustMelvv\\Documents\\tasks\\agent_backups\\personal_os_20261209_140748_718860.sqlite"
+  },
+  {
+    "title": "P2 Упростить группировки, сводку и колонки экрана Сегодня",
+    "id": "01a259f7-0fe6-76a9-8c47-aeddb8a6044e",
+    "backupPath": "D:\\Users\\JustMelvv\\Documents\\tasks\\agent_backups\\personal_os_20261209_134133_405206.sqlite",
+    "syncEventFiles": [
+      "C:\\Users\\JustMelvv\\AppData\\Roaming\\dev.personal\\Organizer\\organizer_webdav_spool\\events\\win-01a2190a\\2026-12.jsonl",
+      "D:\\Users\\JustMelvv\\Documents\\tasks\\events\\win-01a2190a\\2026-12.jsonl"
+    ],
+    "findings": [
+      "UX-08",
+      "UX-09",
+      "UX-10"
+    ],
+    "status": "todo",
+    "isImportant": false,
+    "scheduledDate": null,
+    "deadline": null,
+    "refinementBackupPath": "D:\\Users\\JustMelvv\\Documents\\tasks\\agent_backups\\personal_os_20261209_140748_868416.sqlite"
+  },
+  {
+    "title": "P2 Сократить постоянные действия и маркеры в общей оболочке",
+    "id": "01a259f7-107c-7414-85bf-0d8076511a36",
+    "backupPath": "D:\\Users\\JustMelvv\\Documents\\tasks\\agent_backups\\personal_os_20261209_134133_557826.sqlite",
+    "syncEventFiles": [
+      "C:\\Users\\JustMelvv\\AppData\\Roaming\\dev.personal\\Organizer\\organizer_webdav_spool\\events\\win-01a2190a\\2026-12.jsonl",
+      "D:\\Users\\JustMelvv\\Documents\\tasks\\events\\win-01a2190a\\2026-12.jsonl"
+    ],
+    "findings": [
+      "UX-02",
+      "UX-03",
+      "UX-04",
+      "UX-11"
+    ],
+    "status": "todo",
+    "isImportant": false,
+    "scheduledDate": null,
+    "deadline": null,
+    "refinementBackupPath": "D:\\Users\\JustMelvv\\Documents\\tasks\\agent_backups\\personal_os_20261209_140749_018645.sqlite"
+  },
+  {
+    "title": "P1 Сохранять рабочие даты и единый путь возврата между разделами",
+    "id": "01a259f7-110e-75a0-8fd4-db3866e4dc6f",
+    "backupPath": "D:\\Users\\JustMelvv\\Documents\\tasks\\agent_backups\\personal_os_20261209_134133_700101.sqlite",
+    "syncEventFiles": [
+      "C:\\Users\\JustMelvv\\AppData\\Roaming\\dev.personal\\Organizer\\organizer_webdav_spool\\events\\win-01a2190a\\2026-12.jsonl",
+      "D:\\Users\\JustMelvv\\Documents\\tasks\\events\\win-01a2190a\\2026-12.jsonl"
+    ],
+    "findings": [
+      "UX-05",
+      "UX-06",
+      "UX-27"
+    ],
+    "status": "todo",
+    "isImportant": true,
+    "scheduledDate": null,
+    "deadline": null,
+    "refinementBackupPath": "D:\\Users\\JustMelvv\\Documents\\tasks\\agent_backups\\personal_os_20261209_140749_167626.sqlite"
+  },
+  {
+    "title": "P1 Согласовать дату и действия привычек и приема лекарств",
+    "id": "01a259f7-119c-7405-bc9b-b4354b9041fe",
+    "backupPath": "D:\\Users\\JustMelvv\\Documents\\tasks\\agent_backups\\personal_os_20261209_134133_847994.sqlite",
+    "syncEventFiles": [
+      "C:\\Users\\JustMelvv\\AppData\\Roaming\\dev.personal\\Organizer\\organizer_webdav_spool\\events\\win-01a2190a\\2026-12.jsonl",
+      "D:\\Users\\JustMelvv\\Documents\\tasks\\events\\win-01a2190a\\2026-12.jsonl"
+    ],
+    "findings": [
+      "UX-28",
+      "UX-30",
+      "UX-31",
+      "UX-32"
+    ],
+    "status": "todo",
+    "isImportant": true,
+    "scheduledDate": null,
+    "deadline": null,
+    "refinementBackupPath": "D:\\Users\\JustMelvv\\Documents\\tasks\\agent_backups\\personal_os_20261209_140749_317940.sqlite"
+  },
+  {
+    "title": "P2 Упростить иерархию инспектора задачи и подсказки ввода",
+    "id": "01a259f7-1230-7ddc-8b58-9ff4fad1c6c5",
+    "backupPath": "D:\\Users\\JustMelvv\\Documents\\tasks\\agent_backups\\personal_os_20261209_134133_991896.sqlite",
+    "syncEventFiles": [
+      "C:\\Users\\JustMelvv\\AppData\\Roaming\\dev.personal\\Organizer\\organizer_webdav_spool\\events\\win-01a2190a\\2026-12.jsonl",
+      "D:\\Users\\JustMelvv\\Documents\\tasks\\events\\win-01a2190a\\2026-12.jsonl"
+    ],
+    "findings": [
+      "UX-20",
+      "UX-21",
+      "UX-23"
+    ],
+    "status": "todo",
+    "isImportant": false,
+    "scheduledDate": null,
+    "deadline": null,
+    "refinementBackupPath": "D:\\Users\\JustMelvv\\Documents\\tasks\\agent_backups\\personal_os_20261209_140749_467401.sqlite"
+  },
+  {
+    "title": "P2 Сократить панели календаря, таблицы и сводку перед обзором",
+    "id": "01a259f7-12c3-7d58-8c3f-c4391e3f0315",
+    "backupPath": "D:\\Users\\JustMelvv\\Documents\\tasks\\agent_backups\\personal_os_20261209_134134_138192.sqlite",
+    "syncEventFiles": [
+      "C:\\Users\\JustMelvv\\AppData\\Roaming\\dev.personal\\Organizer\\organizer_webdav_spool\\events\\win-01a2190a\\2026-12.jsonl",
+      "D:\\Users\\JustMelvv\\Documents\\tasks\\events\\win-01a2190a\\2026-12.jsonl"
+    ],
+    "findings": [
+      "UX-16",
+      "UX-17",
+      "UX-18",
+      "UX-36"
+    ],
+    "status": "todo",
+    "isImportant": false,
+    "scheduledDate": null,
+    "deadline": null,
+    "refinementBackupPath": "D:\\Users\\JustMelvv\\Documents\\tasks\\agent_backups\\personal_os_20261209_140749_615179.sqlite"
+  },
+  {
+    "title": "P1 Восстанавливать формы после ошибки и различать состояния данных",
+    "id": "01a259f7-1350-7f9c-906d-f497914201ef",
+    "backupPath": "D:\\Users\\JustMelvv\\Documents\\tasks\\agent_backups\\personal_os_20261209_134134_275452.sqlite",
+    "syncEventFiles": [
+      "C:\\Users\\JustMelvv\\AppData\\Roaming\\dev.personal\\Organizer\\organizer_webdav_spool\\events\\win-01a2190a\\2026-12.jsonl",
+      "D:\\Users\\JustMelvv\\Documents\\tasks\\events\\win-01a2190a\\2026-12.jsonl"
+    ],
+    "findings": [
+      "UX-24",
+      "UX-51"
+    ],
+    "status": "todo",
+    "isImportant": true,
+    "scheduledDate": null,
+    "deadline": null,
+    "refinementBackupPath": "D:\\Users\\JustMelvv\\Documents\\tasks\\agent_backups\\personal_os_20261209_140749_764956.sqlite"
+  },
+  {
+    "title": "P2 Упростить дневник здоровья и сделать автосохранение заметок надежным",
+    "id": "01a259f7-13e0-72d3-a926-13819705be09",
+    "backupPath": "D:\\Users\\JustMelvv\\Documents\\tasks\\agent_backups\\personal_os_20261209_134134_423855.sqlite",
+    "syncEventFiles": [
+      "C:\\Users\\JustMelvv\\AppData\\Roaming\\dev.personal\\Organizer\\organizer_webdav_spool\\events\\win-01a2190a\\2026-12.jsonl",
+      "D:\\Users\\JustMelvv\\Documents\\tasks\\events\\win-01a2190a\\2026-12.jsonl"
+    ],
+    "findings": [
+      "UX-37",
+      "UX-38",
+      "UX-39"
+    ],
+    "status": "todo",
+    "isImportant": false,
+    "scheduledDate": null,
+    "deadline": null,
+    "refinementBackupPath": "D:\\Users\\JustMelvv\\Documents\\tasks\\agent_backups\\personal_os_20261209_140749_918952.sqlite"
+  },
+  {
+    "title": "P1 Исправить контраст цветного текста категорий в светлой теме",
+    "id": "01a259f7-146f-70a3-9696-b404c5e1b496",
+    "backupPath": "D:\\Users\\JustMelvv\\Documents\\tasks\\agent_backups\\personal_os_20261209_134134_565124.sqlite",
+    "syncEventFiles": [
+      "C:\\Users\\JustMelvv\\AppData\\Roaming\\dev.personal\\Organizer\\organizer_webdav_spool\\events\\win-01a2190a\\2026-12.jsonl",
+      "D:\\Users\\JustMelvv\\Documents\\tasks\\events\\win-01a2190a\\2026-12.jsonl"
+    ],
+    "findings": [
+      "UX-47"
+    ],
+    "status": "todo",
+    "isImportant": true,
+    "scheduledDate": null,
+    "deadline": null,
+    "refinementBackupPath": "D:\\Users\\JustMelvv\\Documents\\tasks\\agent_backups\\personal_os_20261209_140750_075743.sqlite"
+  },
+  {
+    "title": "P2 Упростить метаданные целей и отличить пустой фильтр от пустого списка",
+    "id": "01a259f7-1500-7a0d-bf6e-d422d281e046",
+    "backupPath": "D:\\Users\\JustMelvv\\Documents\\tasks\\agent_backups\\personal_os_20261209_134134_712267.sqlite",
+    "syncEventFiles": [
+      "C:\\Users\\JustMelvv\\AppData\\Roaming\\dev.personal\\Organizer\\organizer_webdav_spool\\events\\win-01a2190a\\2026-12.jsonl",
+      "D:\\Users\\JustMelvv\\Documents\\tasks\\events\\win-01a2190a\\2026-12.jsonl"
+    ],
+    "findings": [
+      "UX-33",
+      "UX-34"
+    ],
+    "status": "todo",
+    "isImportant": false,
+    "scheduledDate": null,
+    "deadline": null,
+    "refinementBackupPath": "D:\\Users\\JustMelvv\\Documents\\tasks\\agent_backups\\personal_os_20261209_140750_238575.sqlite"
+  },
+  {
+    "title": "P2 Выровнять отступы, типографику и поведение увеличенного текста",
+    "id": "01a259f7-1591-7bbb-b754-e1de78585a98",
+    "backupPath": "D:\\Users\\JustMelvv\\Documents\\tasks\\agent_backups\\personal_os_20261209_134134_853592.sqlite",
+    "syncEventFiles": [
+      "C:\\Users\\JustMelvv\\AppData\\Roaming\\dev.personal\\Organizer\\organizer_webdav_spool\\events\\win-01a2190a\\2026-12.jsonl",
+      "D:\\Users\\JustMelvv\\Documents\\tasks\\events\\win-01a2190a\\2026-12.jsonl"
+    ],
+    "findings": [
+      "UX-50"
+    ],
+    "status": "todo",
+    "isImportant": false,
+    "scheduledDate": null,
+    "deadline": null,
+    "refinementBackupPath": "D:\\Users\\JustMelvv\\Documents\\tasks\\agent_backups\\personal_os_20261209_140750_392108.sqlite"
+  },
+  {
+    "title": "P2 Подписать шкалы аналитики и расставить приоритеты графиков",
+    "id": "01a259f7-1623-7c11-899b-1932055aaea4",
+    "backupPath": "D:\\Users\\JustMelvv\\Documents\\tasks\\agent_backups\\personal_os_20261209_134135_001166.sqlite",
+    "syncEventFiles": [
+      "C:\\Users\\JustMelvv\\AppData\\Roaming\\dev.personal\\Organizer\\organizer_webdav_spool\\events\\win-01a2190a\\2026-12.jsonl",
+      "D:\\Users\\JustMelvv\\Documents\\tasks\\events\\win-01a2190a\\2026-12.jsonl"
+    ],
+    "findings": [
+      "UX-40",
+      "UX-41"
+    ],
+    "status": "todo",
+    "isImportant": false,
+    "scheduledDate": null,
+    "deadline": null,
+    "refinementBackupPath": "D:\\Users\\JustMelvv\\Documents\\tasks\\agent_backups\\personal_os_20261209_140750_543118.sqlite"
+  },
+  {
+    "title": "P1 Адаптировать архив и явно определить область очистки корзины",
+    "id": "01a259f7-16b7-7107-a891-c0c5eafcdb94",
+    "backupPath": "D:\\Users\\JustMelvv\\Documents\\tasks\\agent_backups\\personal_os_20261209_134135_148844.sqlite",
+    "syncEventFiles": [
+      "C:\\Users\\JustMelvv\\AppData\\Roaming\\dev.personal\\Organizer\\organizer_webdav_spool\\events\\win-01a2190a\\2026-12.jsonl",
+      "D:\\Users\\JustMelvv\\Documents\\tasks\\events\\win-01a2190a\\2026-12.jsonl"
+    ],
+    "findings": [
+      "UX-42",
+      "UX-43"
+    ],
+    "status": "todo",
+    "isImportant": true,
+    "scheduledDate": null,
+    "deadline": null,
+    "refinementBackupPath": "D:\\Users\\JustMelvv\\Documents\\tasks\\agent_backups\\personal_os_20261209_140750_696393.sqlite"
+  },
+  {
+    "title": "P2 Организовать настройки и скрыть вторичные технические подробности",
+    "id": "01a259f7-1748-7484-a549-e0aa8653d26f",
+    "backupPath": "D:\\Users\\JustMelvv\\Documents\\tasks\\agent_backups\\personal_os_20261209_134135_296246.sqlite",
+    "syncEventFiles": [
+      "C:\\Users\\JustMelvv\\AppData\\Roaming\\dev.personal\\Organizer\\organizer_webdav_spool\\events\\win-01a2190a\\2026-12.jsonl",
+      "D:\\Users\\JustMelvv\\Documents\\tasks\\events\\win-01a2190a\\2026-12.jsonl"
+    ],
+    "findings": [
+      "UX-45",
+      "UX-46"
+    ],
+    "status": "todo",
+    "isImportant": false,
+    "scheduledDate": null,
+    "deadline": null,
+    "refinementBackupPath": "D:\\Users\\JustMelvv\\Documents\\tasks\\agent_backups\\personal_os_20261209_140750_848480.sqlite"
+  },
+  {
+    "title": "P1 Обеспечить семантику, фокус и клавиатурные альтернативы",
+    "id": "01a259f7-17d9-7588-a787-8e2e8fc5e44f",
+    "backupPath": "D:\\Users\\JustMelvv\\Documents\\tasks\\agent_backups\\personal_os_20261209_134135_439329.sqlite",
+    "syncEventFiles": [
+      "C:\\Users\\JustMelvv\\AppData\\Roaming\\dev.personal\\Organizer\\organizer_webdav_spool\\events\\win-01a2190a\\2026-12.jsonl",
+      "D:\\Users\\JustMelvv\\Documents\\tasks\\events\\win-01a2190a\\2026-12.jsonl"
+    ],
+    "findings": [
+      "UX-48"
+    ],
+    "status": "todo",
+    "isImportant": true,
+    "scheduledDate": null,
+    "deadline": null,
+    "refinementBackupPath": "D:\\Users\\JustMelvv\\Documents\\tasks\\agent_backups\\personal_os_20261209_140751_003415.sqlite"
+  },
+  {
+    "title": "P3 Согласовать язык, локаль, пиктограммы и сокращение движения",
+    "id": "01a259f7-1864-757f-85f7-16a55f6064b9",
+    "backupPath": "D:\\Users\\JustMelvv\\Documents\\tasks\\agent_backups\\personal_os_20261209_134135_576958.sqlite",
+    "syncEventFiles": [
+      "C:\\Users\\JustMelvv\\AppData\\Roaming\\dev.personal\\Organizer\\organizer_webdav_spool\\events\\win-01a2190a\\2026-12.jsonl",
+      "D:\\Users\\JustMelvv\\Documents\\tasks\\events\\win-01a2190a\\2026-12.jsonl"
+    ],
+    "findings": [
+      "UX-52",
+      "UX-53",
+      "UX-54",
+      "UX-55",
+      "UX-56"
+    ],
+    "status": "todo",
+    "isImportant": false,
+    "scheduledDate": null,
+    "deadline": null,
+    "refinementBackupPath": "D:\\Users\\JustMelvv\\Documents\\tasks\\agent_backups\\personal_os_20261209_140751_159695.sqlite"
+  }
+]

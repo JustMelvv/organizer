@@ -58,6 +58,18 @@ class HabitsStatisticsView extends StatelessWidget {
         vertical: AppSpacing.lg,
       ),
       children: <Widget>[
+        // Primary hierarchy: Heatmap first, then summary KPI cards & trend
+        HabitHeatmapWidget(
+          title: 'Общая тепловая карта привычек',
+          initialMonths: isDesktop ? 12 : 6,
+          cellsBuilder: (weeks) => HabitAnalyticsEngine.buildGlobalHeatmap(
+            habits: habits,
+            logsByHabit: logsByHabit,
+            today: today,
+            weeks: weeks,
+          ),
+        ),
+        const SizedBox(height: 16),
         // Summary metric cards in balanced rectangular grid
         LayoutBuilder(
           builder: (context, constraints) {
@@ -102,17 +114,6 @@ class HabitsStatisticsView extends StatelessWidget {
               ],
             );
           },
-        ),
-        const SizedBox(height: 16),
-        HabitHeatmapWidget(
-          title: 'Общая тепловая карта привычек',
-          initialMonths: isDesktop ? 12 : 6,
-          cellsBuilder: (weeks) => HabitAnalyticsEngine.buildGlobalHeatmap(
-            habits: habits,
-            logsByHabit: logsByHabit,
-            today: today,
-            weeks: weeks,
-          ),
         ),
         const SizedBox(height: 16),
         HabitTrendChart(

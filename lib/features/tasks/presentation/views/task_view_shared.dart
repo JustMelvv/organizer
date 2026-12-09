@@ -410,7 +410,7 @@ class _CompactTaskCardState extends State<CompactTaskCard> {
                         '#${tag.name}',
                         style: AppTypography.meta(c).copyWith(
                           fontSize: 11,
-                          color: c.dotColor(tag.colorToken),
+                          color: c.dotTextColor(tag.colorToken),
                         ),
                       ),
                   ],

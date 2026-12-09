@@ -287,7 +287,7 @@ void main() {
   });
 
   testWidgets(
-      'Empty QuickCaptureInput opens detailed TaskEditorDialog on submit',
+      'QuickCaptureInput keeps empty submit quiet and opens TaskEditorDialog via explicit Подробно button',
       (tester) async {
     final db = AppDatabase(NativeDatabase.memory());
     await tester.pumpWidget(
@@ -296,14 +296,20 @@ void main() {
         child: MaterialApp(
           theme: buildAppTheme(),
           home: const Scaffold(
-            body: QuickCaptureInput(hintText: '+ Добавить...'),
+            body: QuickCaptureInput(hintText: '+ Новая задача'),
           ),
         ),
       ),
     );
     await tester.pump();
 
+    // Empty submit does nothing (no unexpected modal)
     await tester.tap(find.text('Добавить'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TaskEditorDialog), findsNothing);
+
+    // Explicit 'Подробно' opens detailed form
+    await tester.tap(find.byTooltip('Подробно'));
     await tester.pumpAndSettle();
 
     expect(find.byType(TaskEditorDialog), findsOneWidget);
@@ -878,7 +884,12 @@ void main() {
       );
       await tester.pump();
 
-      // Verify Day calendar shrink-wraps events to content width (< 260px on 1280px wide screen)
+      // Switch scope via ScreenHeader title to Все, verify Day calendar event
+      await tester.tap(find.text('Входящие').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Все'));
+      await tester.pumpAndSettle();
+
       await tester.tap(find.text('Календарь'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('День'));
@@ -887,7 +898,11 @@ void main() {
       expect(eventText, findsOneWidget);
       expect(tester.getRect(eventText).width, lessThan(200));
 
-      // Switch back to List (defaults to Входящие), open task -> expand icon sets fullWindowTaskIdProvider
+      // Switch scope back to Входящие and switch back to List, open task -> expand icon sets fullWindowTaskIdProvider
+      await tester.tap(find.text('Все задач' 'и').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Входящие'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Список'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Глубокая заметка'));

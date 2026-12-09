@@ -40,8 +40,12 @@ class AppSurface extends StatefulWidget {
 class _AppSurfaceState extends State<AppSurface> {
   bool _hovered = false;
   bool _focused = false;
+  bool _pressed = false;
 
   Color _resolveBackground(AppColors c) {
+    if (_pressed && widget.onTap != null) {
+      return c.selectedSurface;
+    }
     if (_hovered && widget.onTap != null) {
       return widget.hoverColor ?? (c.isLight ? c.bgSurface2 : c.bgSurface3);
     }
@@ -105,6 +109,11 @@ class _AppSurfaceState extends State<AppSurface> {
         },
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
+          onTapDown: (_) => setState(() => _pressed = true),
+          onTapUp: (_) => setState(() => _pressed = false),
+          onTapCancel: () {
+            if (_pressed) setState(() => _pressed = false);
+          },
           onTap: widget.onTap,
           child: container,
         ),

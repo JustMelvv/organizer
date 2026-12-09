@@ -24,6 +24,7 @@ class HabitMatrixRow extends StatefulWidget {
   final void Function(LocalDate date) onLongPressDay;
   final VoidCallback onEdit;
   final bool selected;
+  final bool isCurrentWeek;
 
   const HabitMatrixRow({
     super.key,
@@ -38,6 +39,7 @@ class HabitMatrixRow extends StatefulWidget {
     this.onToggleMedicationDose,
     this.area,
     this.selected = false,
+    this.isCurrentWeek = true,
   });
 
   @override
@@ -77,6 +79,8 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
     final hasArea = widget.area != null;
     final habitColor =
         hasArea ? c.dotColor(widget.area!.colorToken) : c.textSecondary;
+    final habitInk =
+        hasArea ? c.dotTextColor(widget.area!.colorToken) : c.textSecondary;
     final isMedication =
         HabitType.fromValue(widget.habit.habitType) == HabitType.medication;
     final medDoses = HabitEngine.medicationDoseLabels(widget.habit);
@@ -181,7 +185,7 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
                               Text(
                                 medLabel,
                                 style: AppTypography.meta(c).copyWith(
-                                  color: habitColor,
+                                  color: habitInk,
                                   fontWeight: FontWeight.w500,
                                 ),
                               ),
@@ -190,7 +194,7 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
                             if (widget.evaluation.weeklyTarget != null)
                               Text(
                                 widget.evaluation.isAntiWeeklyLimit
-                                    ? 'Можно: ${widget.evaluation.relapsesThisWeek}/${widget.evaluation.weeklyTarget} нед'
+                                    ? 'Случаев: ${widget.evaluation.relapsesThisWeek}/${widget.evaluation.weeklyTarget}'
                                     : '${widget.evaluation.doneThisWeek}/${widget.evaluation.weeklyTarget}',
                                 style: AppTypography.meta(c).copyWith(
                                   color: widget.evaluation.isAntiWeeklyLimit
@@ -208,8 +212,9 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
                                           : c.textSecondary),
                                 ),
                               ),
-                            if (HabitType.fromValue(widget.habit.habitType) ==
-                                HabitType.quantitative)
+                            if (widget.isCurrentWeek &&
+                                HabitType.fromValue(widget.habit.habitType) ==
+                                    HabitType.quantitative)
                               Text(
                                 _formatQuantLabel(
                                   widget.logsByDate[widget.today]?.value ?? 0,
@@ -234,7 +239,9 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
                               ),
                           ],
                         ),
-                        if (isMedication && medDoses.length > 1) ...<Widget>[
+                        if (widget.isCurrentWeek &&
+                            isMedication &&
+                            medDoses.length > 1) ...<Widget>[
                           const SizedBox(height: 8),
                           _MedicationDoseChipsRow(
                             habit: widget.habit,
@@ -352,7 +359,7 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
                                 Text(
                                   medLabel,
                                   style: AppTypography.meta(c).copyWith(
-                                    color: habitColor,
+                                    color: habitInk,
                                     fontWeight: FontWeight.w500,
                                   ),
                                 ),
@@ -362,7 +369,7 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
                               if (widget.evaluation.weeklyTarget != null)
                                 Text(
                                   widget.evaluation.isAntiWeeklyLimit
-                                      ? 'Можно: ${widget.evaluation.relapsesThisWeek}/${widget.evaluation.weeklyTarget} нед'
+                                      ? 'Случаев: ${widget.evaluation.relapsesThisWeek}/${widget.evaluation.weeklyTarget}'
                                       : '${widget.evaluation.doneThisWeek}/${widget.evaluation.weeklyTarget}',
                                   style: AppTypography.meta(c).copyWith(
                                     color: widget.evaluation.isAntiWeeklyLimit
@@ -381,8 +388,9 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
                                             : c.textSecondary),
                                   ),
                                 ),
-                              if (HabitType.fromValue(widget.habit.habitType) ==
-                                  HabitType.quantitative)
+                              if (widget.isCurrentWeek &&
+                                  HabitType.fromValue(widget.habit.habitType) ==
+                                      HabitType.quantitative)
                                 Text(
                                   _formatQuantLabel(
                                     widget.logsByDate[widget.today]?.value ?? 0,
@@ -407,7 +415,9 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
                                 ),
                             ],
                           ),
-                          if (isMedication && medDoses.length > 1) ...<Widget>[
+                          if (widget.isCurrentWeek &&
+                              isMedication &&
+                              medDoses.length > 1) ...<Widget>[
                             const SizedBox(height: 8),
                             _MedicationDoseChipsRow(
                               habit: widget.habit,
@@ -712,39 +722,65 @@ class _MatrixDayCell extends StatelessWidget {
             ? '${date.formatShortRussian()} · $statusLabel\nКлик — чистый день · ПКМ/удержание — отметить случай'
             : '${date.formatShortRussian()} · $statusLabel');
 
-    return Tooltip(
-      message: tooltip,
-      child: MouseRegion(
-        cursor:
-            isFuture ? SystemMouseCursors.basic : SystemMouseCursors.click,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: isFuture
-              ? null
-              : () {
-                  if (PlatformInfo.isMobile) {
-                    HapticFeedback.lightImpact();
-                  }
-                  onTap();
-                },
-          onLongPress: isFuture ? null : onLongPress,
-          onSecondaryTap: isFuture ? null : onLongPress,
-          child: Opacity(
-            opacity: isFuture ? 0.35 : 1.0,
-            child: AnimatedContainer(
-              duration: AppSpacing.anim(context),
-              curve: AppSpacing.animCurve,
-              width: fillWidth ? double.infinity : size,
-              height: size,
-              decoration: BoxDecoration(
-                color: bg,
-                borderRadius: BorderRadius.circular(fillWidth ? 10 : 6),
-                border: Border.all(
-                  color: border,
-                  width: isToday && !completed && !relapse ? 1.5 : 1,
+    return Semantics(
+      button: true,
+      enabled: !isFuture,
+      label: '${habit.name}, ${date.formatShortRussian()}: $statusLabel',
+      child: Tooltip(
+        message: tooltip,
+        child: FocusableActionDetector(
+          enabled: !isFuture,
+          mouseCursor:
+              isFuture ? SystemMouseCursors.basic : SystemMouseCursors.click,
+          shortcuts: const <ShortcutActivator, Intent>{
+            SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
+            SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
+          },
+          actions: <Type, Action<Intent>>{
+            ActivateIntent: CallbackAction<ActivateIntent>(
+              onInvoke: (_) {
+                if (!isFuture) onTap();
+                return null;
+              },
+            ),
+          },
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: isFuture
+                ? null
+                : () {
+                    if (PlatformInfo.isMobile) {
+                      HapticFeedback.lightImpact();
+                    }
+                    onTap();
+                  },
+            onLongPress: isFuture ? null : onLongPress,
+            onSecondaryTap: isFuture ? null : onLongPress,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                minWidth: fillWidth ? 0 : size,
+                minHeight: fillWidth ? AppSpacing.touchTargetMobile : size,
+              ),
+              child: Center(
+                child: Opacity(
+                  opacity: isFuture ? 0.35 : 1.0,
+                  child: AnimatedContainer(
+                    duration: AppSpacing.anim(context),
+                    curve: AppSpacing.animCurve,
+                    width: fillWidth ? double.infinity : size,
+                    height: size,
+                    decoration: BoxDecoration(
+                      color: bg,
+                      borderRadius: BorderRadius.circular(fillWidth ? 10 : 6),
+                      border: Border.all(
+                        color: border,
+                        width: isToday && !completed && !relapse ? 1.5 : 1,
+                      ),
+                    ),
+                    child: child,
+                  ),
                 ),
               ),
-              child: child,
             ),
           ),
         ),

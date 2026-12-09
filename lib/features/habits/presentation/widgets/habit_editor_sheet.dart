@@ -67,7 +67,44 @@ class _HabitEditorDialogState extends ConsumerState<HabitEditorDialog> {
   int _reminderWeekdaysMask = 0x1F; // Mon..Fri
   LocalDate? _reminderDate;
   String? _nameError;
+  String? _submitError;
   bool _saving = false;
+  bool _closing = false;
+
+  bool get _hasUnsavedChanges {
+    final existing = widget.existing;
+    if (existing == null) {
+      return _nameController.text.trim().isNotEmpty;
+    }
+    return _nameController.text.trim() != existing.name.trim() ||
+        _habitType != HabitType.fromValue(existing.habitType) ||
+        _scheduleType != HabitScheduleType.fromValue(existing.scheduleType) ||
+        _timeOfDay != HabitTimeOfDay.fromValue(existing.timeOfDay) ||
+        _areaId != existing.areaId;
+  }
+
+  Future<void> _confirmDiscard() async {
+    if (_saving || _closing) return;
+    if (!_hasUnsavedChanges) {
+      _closeDialog();
+      return;
+    }
+    final discard = await showConfirmDeleteDialog(
+      context,
+      title: 'Закрыть без сохранения?',
+      message: 'Изменения привычки не сохранятся.',
+      confirmLabel: 'Закрыть',
+    );
+    if (discard && mounted) {
+      _closeDialog();
+    }
+  }
+
+  void _closeDialog() {
+    if (_closing || !mounted) return;
+    _closing = true;
+    safePopModalRoute<void>(context);
+  }
 
   @override
   void initState() {
@@ -140,116 +177,140 @@ class _HabitEditorDialogState extends ConsumerState<HabitEditorDialog> {
       setState(() => _nameError = 'Введите название привычки');
       return;
     }
-    setState(() {
-      _nameError = null;
-      _saving = true;
-    });
-
-    final repo = ref.read(habitRepositoryProvider);
-    final areas = ref.read(areasProvider).asData?.value ?? const <Area>[];
-    final areaColor = _areaId != null
-        ? (areas.where((a) => a.id == _areaId).firstOrNull?.colorToken ?? '')
-        : '';
 
     final isQuant = _habitType == HabitType.quantitative;
     final isMed = _habitType == HabitType.medication;
-    final targetVal = isQuant
-        ? (double.tryParse(_targetValueController.text.replaceAll(',', '.')) ??
-            1.0)
-        : (isMed ? _medicationDoseCount.toDouble() : null);
-    final stepVal = isQuant
-        ? (double.tryParse(_stepValueController.text.replaceAll(',', '.')) ??
-            1.0)
-        : null;
-    final unit = isQuant ? _unitController.text.trim() : null;
-    final reminder = isMed
-        ? HabitEngine.formatReminderTimes(_medicationTimes)
-        : _reminderTime;
-    final int? effectiveReminderMask = !isMed &&
-            reminder != null &&
-            _reminderCadence == _HabitReminderCadence.weekdays
-        ? _reminderWeekdaysMask
-        : null;
-    final String? effectiveReminderDate = !isMed &&
-            reminder != null &&
-            _reminderCadence == _HabitReminderCadence.specificDate
-        ? (_reminderDate ?? LocalDate.today()).toIsoString()
-        : null;
-
-    final effectiveSchedule = _habitType == HabitType.anti
-        ? HabitScheduleType.daily
-        : _scheduleType;
-    final int? effectiveTargetPerWeek = _habitType == HabitType.anti
-        ? (_antiAllowedPerWeek > 0 ? _antiAllowedPerWeek : null)
-        : (effectiveSchedule == HabitScheduleType.timesPerWeek
-            ? _targetPerWeek
-            : null);
-
-    final parsedDays = int.tryParse(_courseDurationController.text.trim());
-    final int? effectiveDurationDays = isMed && !_courseIndefinite
-        ? ((parsedDays != null && parsedDays >= 1) ? parsedDays.clamp(1, 3650) : 7)
-        : null;
-    final String? effectiveCourseStart =
-        isMed ? _courseStartDate.toIsoString() : null;
-
-    if (widget.existing == null) {
-      await repo.createHabit(
-        name: name,
-        colorToken: areaColor,
-        areaId: _areaId,
-        habitType: _habitType,
-        scheduleType: effectiveSchedule,
-        targetPerWeek: effectiveTargetPerWeek,
-        weekdaysMask:
-            effectiveSchedule == HabitScheduleType.specificWeekdays
-                ? _weekdaysMask
-                : null,
-        intervalDays:
-            effectiveSchedule == HabitScheduleType.everyNDays
-                ? _intervalDays
-                : null,
-        anchorDate: isMed ? _courseStartDate : null,
-        timeOfDay: _timeOfDay,
-        targetValue: targetVal,
-        stepValue: stepVal,
-        unit: unit,
-        reminderTime: reminder,
-        reminderWeekdaysMask: effectiveReminderMask,
-        reminderDate: effectiveReminderDate,
-        courseStartDate: effectiveCourseStart,
-        courseDurationDays: effectiveDurationDays,
-      );
-    } else {
-      await repo.updateHabit(widget.existing!.id, <String, Object?>{
-        'name': name,
-        'colorToken': areaColor,
-        'areaId': _areaId,
-        'habitType': _habitType.value,
-        'scheduleType': effectiveSchedule.value,
-        'targetPerWeek': effectiveTargetPerWeek,
-        'weekdaysMask':
-            effectiveSchedule == HabitScheduleType.specificWeekdays
-                ? _weekdaysMask
-                : null,
-        'intervalDays':
-            effectiveSchedule == HabitScheduleType.everyNDays
-                ? _intervalDays
-                : null,
-        if (isMed) 'anchorDate': effectiveCourseStart,
-        'timeOfDay': _timeOfDay.value,
-        'targetValue': targetVal,
-        'stepValue': stepVal,
-        'unit': unit,
-        'reminderTime': reminder,
-        'reminderWeekdaysMask': effectiveReminderMask,
-        'reminderDate': effectiveReminderDate,
-        'courseStartDate': effectiveCourseStart,
-        'courseDurationDays': effectiveDurationDays,
-      });
+    double? targetVal;
+    double? stepVal;
+    if (isQuant) {
+      targetVal = double.tryParse(_targetValueController.text.replaceAll(',', '.').trim());
+      stepVal = double.tryParse(_stepValueController.text.replaceAll(',', '.').trim());
+      if (targetVal == null || targetVal <= 0) {
+        setState(() => _submitError = 'Целевое значение должно быть больше 0');
+        return;
+      }
+      if (stepVal == null || stepVal <= 0) {
+        setState(() => _submitError = 'Шаг должен быть больше 0');
+        return;
+      }
+    } else if (isMed) {
+      targetVal = _medicationDoseCount.toDouble();
+    }
+    int? effectiveDurationDays;
+    if (isMed && !_courseIndefinite) {
+      final parsedDays = int.tryParse(_courseDurationController.text.trim());
+      if (parsedDays == null || parsedDays < 1) {
+        setState(() => _submitError = 'Длительность курса должна быть от 1 дня');
+        return;
+      }
+      effectiveDurationDays = parsedDays.clamp(1, 3650);
     }
 
-    if (mounted) {
-      Navigator.of(context).pop();
+    setState(() {
+      _nameError = null;
+      _submitError = null;
+      _saving = true;
+    });
+
+    try {
+      final repo = ref.read(habitRepositoryProvider);
+      final areas = ref.read(areasProvider).asData?.value ?? const <Area>[];
+      final areaColor = _areaId != null
+          ? (areas.where((a) => a.id == _areaId).firstOrNull?.colorToken ?? '')
+          : '';
+
+      final unit = isQuant ? _unitController.text.trim() : null;
+      final reminder = isMed
+          ? HabitEngine.formatReminderTimes(_medicationTimes)
+          : _reminderTime;
+      final int? effectiveReminderMask = !isMed &&
+              reminder != null &&
+              _reminderCadence == _HabitReminderCadence.weekdays
+          ? _reminderWeekdaysMask
+          : null;
+      final String? effectiveReminderDate = !isMed &&
+              reminder != null &&
+              _reminderCadence == _HabitReminderCadence.specificDate
+          ? (_reminderDate ?? LocalDate.today()).toIsoString()
+          : null;
+
+      final effectiveSchedule = _habitType == HabitType.anti
+          ? HabitScheduleType.daily
+          : _scheduleType;
+      final int? effectiveTargetPerWeek = _habitType == HabitType.anti
+          ? (_antiAllowedPerWeek > 0 ? _antiAllowedPerWeek : null)
+          : (effectiveSchedule == HabitScheduleType.timesPerWeek
+              ? _targetPerWeek
+              : null);
+
+      final String? effectiveCourseStart =
+          isMed ? _courseStartDate.toIsoString() : null;
+
+      if (widget.existing == null) {
+        await repo.createHabit(
+          name: name,
+          colorToken: areaColor,
+          areaId: _areaId,
+          habitType: _habitType,
+          scheduleType: effectiveSchedule,
+          targetPerWeek: effectiveTargetPerWeek,
+          weekdaysMask:
+              effectiveSchedule == HabitScheduleType.specificWeekdays
+                  ? _weekdaysMask
+                  : null,
+          intervalDays:
+              effectiveSchedule == HabitScheduleType.everyNDays
+                  ? _intervalDays
+                  : null,
+          anchorDate: isMed ? _courseStartDate : null,
+          timeOfDay: _timeOfDay,
+          targetValue: targetVal,
+          stepValue: stepVal,
+          unit: unit,
+          reminderTime: reminder,
+          reminderWeekdaysMask: effectiveReminderMask,
+          reminderDate: effectiveReminderDate,
+          courseStartDate: effectiveCourseStart,
+          courseDurationDays: effectiveDurationDays,
+        );
+      } else {
+        await repo.updateHabit(widget.existing!.id, <String, Object?>{
+          'name': name,
+          'colorToken': areaColor,
+          'areaId': _areaId,
+          'habitType': _habitType.value,
+          'scheduleType': effectiveSchedule.value,
+          'targetPerWeek': effectiveTargetPerWeek,
+          'weekdaysMask':
+              effectiveSchedule == HabitScheduleType.specificWeekdays
+                  ? _weekdaysMask
+                  : null,
+          'intervalDays':
+              effectiveSchedule == HabitScheduleType.everyNDays
+                  ? _intervalDays
+                  : null,
+          if (isMed) 'anchorDate': effectiveCourseStart,
+          'timeOfDay': _timeOfDay.value,
+          'targetValue': targetVal,
+          'stepValue': stepVal,
+          'unit': unit,
+          'reminderTime': reminder,
+          'reminderWeekdaysMask': effectiveReminderMask,
+          'reminderDate': effectiveReminderDate,
+          'courseStartDate': effectiveCourseStart,
+          'courseDurationDays': effectiveDurationDays,
+        });
+      }
+
+      if (mounted) {
+        _closeDialog();
+      }
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _submitError = 'Не удалось сохранить привычку. Попробуйте ещё раз.';
+      });
     }
   }
 
@@ -261,7 +322,14 @@ class _HabitEditorDialogState extends ConsumerState<HabitEditorDialog> {
     final screenSize = MediaQuery.sizeOf(context);
     final isMobile = screenSize.width < AppSpacing.desktopBreakpoint;
 
-    return Dialog(
+    return PopScope(
+      canPop: _closing || !_hasUnsavedChanges,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) {
+          _confirmDiscard();
+        }
+      },
+      child: Dialog(
       insetPadding: isMobile
           ? const EdgeInsets.symmetric(horizontal: 10, vertical: 16)
           : const EdgeInsets.symmetric(horizontal: 40, vertical: 24),
@@ -278,16 +346,19 @@ class _HabitEditorDialogState extends ConsumerState<HabitEditorDialog> {
             children: <Widget>[
               Row(
                 children: <Widget>[
-                  Text(
-                    isEdit ? 'Редактировать привычку' : 'Новая привычка',
-                    style: TextStyle(
-                      fontFamily: AppTypography.fontFamily,
-                      fontSize: 16,
-                      fontWeight: FontWeight.w600,
-                      color: c.textPrimary,
+                  Expanded(
+                    child: Text(
+                      isEdit ? 'Редактировать привычку' : 'Новая привычка',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontFamily: AppTypography.fontFamily,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                        color: c.textPrimary,
+                      ),
                     ),
                   ),
-                  const Spacer(),
                   if (isEdit)
                     Tooltip(
                       message: 'Удалить привычку',
@@ -315,7 +386,7 @@ class _HabitEditorDialogState extends ConsumerState<HabitEditorDialog> {
                                 .select(null);
                           }
                           if (context.mounted) {
-                            Navigator.of(context).pop();
+                            _closeDialog();
                           }
                         },
                       ),
@@ -964,6 +1035,15 @@ class _HabitEditorDialogState extends ConsumerState<HabitEditorDialog> {
                   ),
                 ),
               ),
+              if (_submitError != null) ...<Widget>[
+                const SizedBox(height: 10),
+                Text(
+                  _submitError!,
+                  style: AppTypography.meta(c).copyWith(
+                    color: c.semanticDanger,
+                  ),
+                ),
+              ],
               const SizedBox(height: 18),
               Row(
                 mainAxisAlignment: MainAxisAlignment.end,
@@ -971,13 +1051,13 @@ class _HabitEditorDialogState extends ConsumerState<HabitEditorDialog> {
                   AppButton(
                     label: 'Отмена',
                     variant: AppButtonVariant.ghost,
-                    onPressed: () => Navigator.of(context).pop(),
+                    onPressed: _saving ? null : _confirmDiscard,
                   ),
                   const SizedBox(width: 8),
                   AppButton(
                     label: isEdit ? 'Сохранить' : 'Создать',
                     variant: AppButtonVariant.primary,
-                    onPressed: _save,
+                    onPressed: _saving ? null : _save,
                   ),
                 ],
               ),
@@ -985,6 +1065,7 @@ class _HabitEditorDialogState extends ConsumerState<HabitEditorDialog> {
           ),
         ),
       ),
+    ),
     );
   }
 }

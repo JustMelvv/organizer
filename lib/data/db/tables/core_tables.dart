@@ -69,7 +69,7 @@ class AppSettings extends Table {
   TextColumn get defaultTaskRemindersJson =>
       text().withDefault(const Constant('[0]'))();
   TextColumn get accentColorToken =>
-      text().withDefault(const Constant('slate_blue'))();
+      text().withDefault(const Constant('monochrome'))();
   TextColumn get syncFolderPath => text().nullable()();
   TextColumn get deviceId => text()();
   TextColumn get globalHotkey =>

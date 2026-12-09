@@ -10,8 +10,10 @@ import '../../data/db/app_database.dart';
 import '../../data/sync/sync_providers.dart';
 import '../../features/goals/domain/goal_models.dart';
 import '../../features/goals/presentation/goals_providers.dart';
+import '../../features/goals/presentation/widgets/goal_detail_panel.dart';
 import '../../features/habits/domain/habit_engine.dart';
 import '../../features/habits/domain/habit_models.dart';
+import '../../features/habits/presentation/analytics/habit_detail_panel.dart';
 import '../../features/habits/presentation/habits_providers.dart';
 import '../../features/health/presentation/health_providers.dart';
 import '../../features/tasks/domain/task_models.dart';
@@ -30,7 +32,10 @@ Future<void> showCommandPalette(
   return showDialog<void>(
     context: context,
     barrierColor: Colors.black.withValues(alpha: isLight ? 0.35 : 0.72),
-    builder: (ctx) => _CommandPaletteDialog(onSelectBranch: onSelectBranch),
+    builder: (ctx) => _CommandPaletteDialog(
+      onSelectBranch: onSelectBranch,
+      hostContext: context,
+    ),
   );
 }
 
@@ -43,6 +48,8 @@ class _PaletteEntry {
   final String? shortcut;
   final bool closeOnActivate;
   final Future<void> Function() onActivate;
+  final VoidCallback? onSecondaryAction;
+  final String? secondaryTooltip;
 
   const _PaletteEntry({
     required this.group,
@@ -53,13 +60,19 @@ class _PaletteEntry {
     this.iconColor,
     this.shortcut,
     this.closeOnActivate = true,
+    this.onSecondaryAction,
+    this.secondaryTooltip,
   });
 }
 
 class _CommandPaletteDialog extends ConsumerStatefulWidget {
   final ValueChanged<int> onSelectBranch;
+  final BuildContext hostContext;
 
-  const _CommandPaletteDialog({required this.onSelectBranch});
+  const _CommandPaletteDialog({
+    required this.onSelectBranch,
+    required this.hostContext,
+  });
 
   @override
   ConsumerState<_CommandPaletteDialog> createState() =>
@@ -70,7 +83,24 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog> {
   final _queryController = TextEditingController();
   final _inputFocus = FocusNode();
   final _listScrollController = ScrollController();
+  final Map<int, GlobalKey> _entryKeys = <int, GlobalKey>{};
   int _selectedIndex = 0;
+
+  void _scrollToSelected(int index) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final key = _entryKeys[index];
+      final ctx = key?.currentContext;
+      if (ctx != null) {
+        Scrollable.ensureVisible(
+          ctx,
+          duration: AppSpacing.anim(context),
+          curve: AppSpacing.animCurve,
+          alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+        );
+      }
+    });
+  }
 
   @override
   void initState() {
@@ -116,8 +146,8 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog> {
 
     final entries = <_PaletteEntry>[];
 
-    // 1. Instant Quick Capture task creation
-    if (createQuery.isNotEmpty) {
+    _PaletteEntry? buildCreateEntry() {
+      if (createQuery.isEmpty) return null;
       final parsed = RussianQuickCaptureParser.parse(
         createQuery,
         relativeTo: today,
@@ -129,7 +159,7 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog> {
           parsed.scheduledDate!.formatRelativeRussian(relativeTo: today),
         if (parsed.scheduledTime != null) parsed.scheduledTime!,
         if (parsed.deadline != null)
-          '⚑ ${parsed.deadline!.formatRelativeRussian(relativeTo: today)}',
+          'До ${parsed.deadline!.formatRelativeRussian(relativeTo: today)}',
         if (parsed.isImportant) 'Важно',
         if (parsed.isUrgent) 'Срочно',
         if (parsed.projectName != null) '@${parsed.projectName}',
@@ -138,39 +168,43 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog> {
       final titleToCreate =
           parsed.cleanTitle.isEmpty ? createQuery : parsed.cleanTitle;
 
-      entries.add(
-        _PaletteEntry(
-          group: 'СОЗДАТЬ ЗАДАЧУ',
-          title: 'Добавить: «$titleToCreate»',
-          subtitle: summaryParts.isEmpty ? null : summaryParts.join(' · '),
-          icon: Icons.add_circle_outline_rounded,
-          iconColor: c.accentPrimary,
-          shortcut: 'Enter',
-          onActivate: () async {
-            final effective = parsed.cleanTitle.isEmpty
-                ? QuickCaptureParseResult(
-                    cleanTitle: createQuery,
-                    scheduledDate: null,
-                    scheduledTime: null,
-                    deadline: null,
-                    isImportant: false,
-                    isUrgent: false,
-                    tags: const <String>[],
-                    projectName: null,
-                    tokens: const <ParsedTokenSpan>[],
-                  )
-                : parsed;
-            await createTaskFromQuickCapture(
-              repo: ref.read(taskRepositoryProvider),
-              parsed: effective,
-              projects: projects,
-            );
-          },
-        ),
+      return _PaletteEntry(
+        group: 'Создать задачу',
+        title: isExplicitCreate
+            ? 'Добавить: «$titleToCreate»'
+            : 'Создать задачу: «$titleToCreate»',
+        subtitle: summaryParts.isEmpty ? null : summaryParts.join(' · '),
+        icon: Icons.add_circle_outline_rounded,
+        iconColor: c.accentPrimary,
+        shortcut: isExplicitCreate ? 'Enter' : null,
+        onActivate: () async {
+          final effective = parsed.cleanTitle.isEmpty
+              ? QuickCaptureParseResult(
+                  cleanTitle: createQuery,
+                  scheduledDate: null,
+                  scheduledTime: null,
+                  deadline: null,
+                  isImportant: false,
+                  isUrgent: false,
+                  tags: const <String>[],
+                  projectName: null,
+                  tokens: const <ParsedTokenSpan>[],
+                )
+              : parsed;
+          await createTaskFromQuickCapture(
+            repo: ref.read(taskRepositoryProvider),
+            parsed: effective,
+            projects: projects,
+          );
+        },
       );
     }
 
     if (isExplicitCreate) {
+      final createEntry = buildCreateEntry();
+      if (createEntry != null) {
+        entries.add(createEntry);
+      }
       return entries;
     }
 
@@ -212,21 +246,56 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog> {
                 await repo.toggleAntiCleanDay(h, today);
             }
           },
+          secondaryTooltip: 'Открыть детали привычки',
+          onSecondaryAction: () {
+            if (Navigator.of(context).canPop()) {
+              Navigator.of(context).pop();
+            }
+            widget.onSelectBranch(2);
+            final width = MediaQuery.sizeOf(widget.hostContext).width;
+            final canSide = width >= AppSpacing.desktopBreakpoint &&
+                AppSpacing.canShowSideInspector(
+                  width - AppSpacing.sidebarWidth,
+                );
+            if (canSide) {
+              ref.read(selectedHabitIdProvider.notifier).select(h.id);
+            } else {
+              final host = widget.hostContext;
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (host.mounted) {
+                  showHabitDetailBottomSheet(host, habitId: h.id);
+                }
+              });
+            }
+          },
         ),
       );
     }
 
-    // 3. Task search
-    final matchingTasks = tasks
-        .where((t) {
-          if (t.deletedAt != null) return false;
-          if (searchLower.isEmpty) {
-            return !TaskStatus.fromValue(t.status).isClosed;
-          }
-          return t.title.toLowerCase().contains(searchLower) ||
-              (t.descriptionMd ?? '').toLowerCase().contains(searchLower);
-        })
-        .take(searchLower.isEmpty ? 4 : 8);
+    // 3. Task search (ranked: exact > prefix > contains)
+    final matchingTasksList = tasks.where((t) {
+      if (t.deletedAt != null) return false;
+      if (searchLower.isEmpty) {
+        return !TaskStatus.fromValue(t.status).isClosed;
+      }
+      return t.title.toLowerCase().contains(searchLower) ||
+          (t.descriptionMd ?? '').toLowerCase().contains(searchLower);
+    }).toList();
+    if (searchLower.isNotEmpty) {
+      int rankTitle(String title) {
+        final low = title.toLowerCase();
+        if (low == searchLower) return 0;
+        if (low.startsWith(searchLower)) return 1;
+        if (low.contains(searchLower)) return 2;
+        return 3;
+      }
+
+      matchingTasksList.sort(
+        (a, b) => rankTitle(a.title).compareTo(rankTitle(b.title)),
+      );
+    }
+    final matchingTasks =
+        matchingTasksList.take(searchLower.isEmpty ? 4 : 8);
 
     for (final t in matchingTasks) {
       final closed = TaskStatus.fromValue(t.status).isClosed;
@@ -245,14 +314,18 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog> {
                 .setScope(const TaskListScope.all());
             ref.read(taskViewModeProvider.notifier).setMode(TaskViewMode.list);
             widget.onSelectBranch(1);
-            final isDesktop =
-                MediaQuery.sizeOf(context).width >= AppSpacing.desktopBreakpoint;
-            if (isDesktop) {
+            final width = MediaQuery.sizeOf(widget.hostContext).width;
+            final canSide = width >= AppSpacing.desktopBreakpoint &&
+                AppSpacing.canShowSideInspector(
+                  width - AppSpacing.sidebarWidth,
+                );
+            if (canSide) {
               ref.read(selectedTaskIdProvider.notifier).select(t.id);
             } else {
+              final host = widget.hostContext;
               WidgetsBinding.instance.addPostFrameCallback((_) {
-                if (context.mounted) {
-                  openTaskDetailObsidian(context, taskId: t.id);
+                if (host.mounted) {
+                  openTaskDetailObsidian(host, taskId: t.id);
                 }
               });
             }
@@ -343,6 +416,19 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog> {
                   .setMode(GoalScreenMode.goals);
               ref.read(selectedGoalIdProvider.notifier).select(g.id);
               widget.onSelectBranch(4);
+              final width = MediaQuery.sizeOf(widget.hostContext).width;
+              final canSide = width >= AppSpacing.desktopBreakpoint &&
+                  AppSpacing.canShowSideInspector(
+                    width - AppSpacing.sidebarWidth,
+                  );
+              if (!canSide) {
+                final host = widget.hostContext;
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (host.mounted) {
+                    showGoalDetailBottomSheet(host, goalId: g.id);
+                  }
+                });
+              }
             },
           ),
         );
@@ -458,6 +544,11 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog> {
       }
     }
 
+    final fallbackCreate = buildCreateEntry();
+    if (fallbackCreate != null) {
+      entries.add(fallbackCreate);
+    }
+
     return entries;
   }
 
@@ -474,15 +565,16 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog> {
             Navigator.of(context).pop(),
         const SingleActivator(LogicalKeyboardKey.arrowDown): () {
           if (entries.isNotEmpty) {
-            setState(() => _selectedIndex = (safeIdx + 1) % entries.length);
+            final nextIdx = (safeIdx + 1) % entries.length;
+            setState(() => _selectedIndex = nextIdx);
+            _scrollToSelected(nextIdx);
           }
         },
         const SingleActivator(LogicalKeyboardKey.arrowUp): () {
           if (entries.isNotEmpty) {
-            setState(
-              () => _selectedIndex =
-                  (safeIdx - 1 + entries.length) % entries.length,
-            );
+            final prevIdx = (safeIdx - 1 + entries.length) % entries.length;
+            setState(() => _selectedIndex = prevIdx);
+            _scrollToSelected(prevIdx);
           }
         },
       },
@@ -610,8 +702,13 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog> {
                             final showGroup = index == 0 ||
                                 entries[index - 1].group != item.group;
                             final isSelected = index == safeIdx;
+                            final entryKey = _entryKeys.putIfAbsent(
+                              index,
+                              GlobalKey.new,
+                            );
 
                             return Column(
+                              key: entryKey,
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: <Widget>[
                                 if (showGroup)
@@ -705,6 +802,27 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog> {
                                             ],
                                           ),
                                         ),
+                                        if (item.onSecondaryAction != null) ...<Widget>[
+                                          const SizedBox(width: 6),
+                                          Tooltip(
+                                            message: item.secondaryTooltip ??
+                                                'Открыть',
+                                            child: InkWell(
+                                              onTap: item.onSecondaryAction,
+                                              borderRadius:
+                                                  BorderRadius.circular(6),
+                                              child: Padding(
+                                                padding:
+                                                    const EdgeInsets.all(6),
+                                                child: Icon(
+                                                  Icons.open_in_new_rounded,
+                                                  size: 15,
+                                                  color: c.textSecondary,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ],
                                         if (item.shortcut != null)
                                           Container(
                                             padding: const EdgeInsets.symmetric(

@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_os/core/date/local_date.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/platform/notifications/notification_scheduler.dart';
+import 'package:personal_os/platform/notifications/notification_service.dart';
 
 Task _task({
   required String id,
@@ -425,6 +426,31 @@ void main() {
       expect(planned[0].body, 'Скоро событие (за 15 мин)');
       expect(planned[1].body, 'Событие наступило');
       expect(planned[1].payload, 'event:ev-1:2026-11-28');
+    });
+
+    test('parseMarkDonePayload supports Android and Windows actionId formats',
+        () {
+      expect(
+        NotificationService.parseMarkDonePayload(
+          actionId: 'mark_done',
+          payload: 'task:abc:2026-12-09',
+        ),
+        'task:abc:2026-12-09',
+      );
+      expect(
+        NotificationService.parseMarkDonePayload(
+          actionId: 'mark_done:habit:xyz:2026-12-09',
+          payload: 'mark_done:habit:xyz:2026-12-09',
+        ),
+        'habit:xyz:2026-12-09',
+      );
+      expect(
+        NotificationService.parseMarkDonePayload(
+          actionId: null,
+          payload: 'task:abc:2026-12-09',
+        ),
+        isNull,
+      );
     });
   });
 }

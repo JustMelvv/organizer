@@ -166,6 +166,88 @@ class _TaskTableViewState extends ConsumerState<TaskTableView> {
     }
   }
 
+  Future<void> _openMobileFilterSheet() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: context.colors.bgSurface2,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (sheetCtx) {
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            final dc = ctx.colors;
+            return SafeArea(
+              top: false,
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                  16,
+                  14,
+                  16,
+                  16 + MediaQuery.viewInsetsOf(ctx).bottom,
+                ),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: MediaQuery.sizeOf(ctx).height * 0.78,
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      Row(
+                        children: <Widget>[
+                          Text(
+                            'Фильтры таблицы',
+                            style: AppTypography.sectionTitle(dc)
+                                .copyWith(fontSize: 16),
+                          ),
+                          const Spacer(),
+                          if (_config.hasActiveFilters)
+                            AppButton(
+                              label: 'Сбросить',
+                              variant: AppButtonVariant.ghost,
+                              size: AppButtonSize.sm,
+                              onPressed: () {
+                                _searchController.clear();
+                                _updateConfig(const TaskFilterConfig());
+                                setSheetState(() {});
+                              },
+                            ),
+                          const SizedBox(width: 6),
+                          AppButton(
+                            label: 'Готово',
+                            size: AppButtonSize.sm,
+                            onPressed: () => Navigator.of(ctx).pop(),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      Flexible(
+                        child: SingleChildScrollView(
+                          child: _FilterBuilderPanel(
+                            config: _config,
+                            areas: widget.areas,
+                            projects: widget.projects,
+                            tags: widget.tags,
+                            onChanged: (next) {
+                              _updateConfig(next);
+                              setSheetState(() {});
+                            },
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
   List<(String, List<Task>)> _groupTasks(List<Task> items) {
     if (_config.groupBy == TaskGroupBy.none) {
       return <(String, List<Task>)>[('', items)];
@@ -262,12 +344,19 @@ class _TaskTableViewState extends ConsumerState<TaskTableView> {
                   const SizedBox(width: 6),
                   _CompactToolbarIconButton(
                     icon: Icons.filter_list_rounded,
-                    tooltip: _filtersExpanded
-                        ? 'Скрыть фильтры'
-                        : 'Показать фильтры',
-                    active: _filtersExpanded || _config.hasActiveFilters,
+                    tooltip: widget.isDesktop
+                        ? (_filtersExpanded
+                            ? 'Скрыть фильтры'
+                            : 'Показать фильтры')
+                        : 'Фильтры таблицы',
+                    active: (widget.isDesktop && _filtersExpanded) ||
+                        _config.hasActiveFilters,
                     showDot: _config.hasActiveFilters,
                     onTap: () {
+                      if (!widget.isDesktop) {
+                        _openMobileFilterSheet();
+                        return;
+                      }
                       final nextExpanded = !_filtersExpanded;
                       setState(() => _filtersExpanded = nextExpanded);
                       ref.read(uiPrefsProvider.notifier).setTableFilterState(
@@ -283,41 +372,27 @@ class _TaskTableViewState extends ConsumerState<TaskTableView> {
                     onChanged: _updateConfig,
                   ),
                   const SizedBox(width: 4),
-                  _CompactToolbarIconButton(
-                    icon: Icons.bookmark_add_outlined,
-                    tooltip: 'Сохранить вид',
-                    onTap: _saveFilterPresetDialog,
-                  ),
-                  if (_config.hasActiveFilters) ...<Widget>[
-                    const SizedBox(width: 4),
-                    _CompactToolbarIconButton(
-                      icon: Icons.restart_alt_rounded,
-                      tooltip: 'Сбросить фильтры',
-                      active: true,
-                      onTap: () {
-                        _searchController.clear();
-                        _updateConfig(const TaskFilterConfig());
-                      },
-                    ),
-                  ],
-                ],
-              ),
-              if (savedFilters.isNotEmpty) ...<Widget>[
-                const SizedBox(height: 8),
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: <Widget>[
-                      Text(
-                        'Пресеты:',
-                        style: AppTypography.meta(c).copyWith(color: c.textMuted),
-                      ),
-                      const SizedBox(width: 8),
-                      for (final sf in savedFilters) ...<Widget>[
-                        _SavedFilterChip(
-                          name: sf.name,
-                          selected: _activeSavedFilterId == sf.id,
-                          onTap: () {
+                  Builder(
+                    builder: (_) {
+                      final activeFilter = savedFilters
+                          .where((sf) => sf.id == _activeSavedFilterId)
+                          .firstOrNull;
+                      final iconSize = widget.isDesktop ? 16.0 : 18.0;
+                      final btnHeight = widget.isDesktop ? 32.0 : 36.0;
+                      return PopupMenuButton<String>(
+                        color: c.bgSurface3,
+                        tooltip: 'Сохранённые виды',
+                        onSelected: (choice) async {
+                          if (choice == 'save') {
+                            await _saveFilterPresetDialog();
+                            return;
+                          }
+                          if (choice.startsWith('apply:')) {
+                            final id = choice.substring(6);
+                            final sf = savedFilters
+                                .where((f) => f.id == id)
+                                .firstOrNull;
+                            if (sf == null) return;
                             final parsed = TaskFilterConfig.fromJsonString(
                               sf.filterConfigJson,
                             );
@@ -333,30 +408,160 @@ class _TaskTableViewState extends ConsumerState<TaskTableView> {
                                   activeSavedFilterId: sf.id,
                                   filtersExpanded: _filtersExpanded,
                                 );
-                          },
-                          onDelete: () async {
+                          } else if (choice.startsWith('delete:')) {
+                            final id = choice.substring(7);
+                            final sf = savedFilters
+                                .where((f) => f.id == id)
+                                .firstOrNull;
+                            if (sf == null) return;
                             final confirmed = await showConfirmDeleteDialog(
                               context,
-                              title: 'Удалить пресет «${sf.name}»?',
+                              title: 'Удалить сохранённый вид «${sf.name}»?',
                               message:
-                                  'Сохранённый фильтр будет удалён. Задачи останутся нетронутыми.',
+                                  'Сохранённый вид будет удалён. Задачи останутся нетронутыми.',
                             );
                             if (!confirmed) return;
-                            if (_activeSavedFilterId == sf.id) {
+                            if (_activeSavedFilterId == sf.id && mounted) {
                               setState(() => _activeSavedFilterId = null);
                             }
                             await ref
                                 .read(taskRepositoryProvider)
                                 .deleteSavedFilter(sf.id);
-                          },
+                          }
+                        },
+                        itemBuilder: (_) => <PopupMenuEntry<String>>[
+                          PopupMenuItem<String>(
+                            value: 'save',
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                Icon(
+                                  Icons.bookmark_add_outlined,
+                                  size: 16,
+                                  color: c.accentPrimary,
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  'Сохранить текущий вид…',
+                                  style: AppTypography.bodyDesktop(c),
+                                ),
+                              ],
+                            ),
+                          ),
+                          if (savedFilters.isNotEmpty) ...<PopupMenuEntry<String>>[
+                            const PopupMenuDivider(),
+                            for (final sf in savedFilters)
+                              PopupMenuItem<String>(
+                                value: 'apply:${sf.id}',
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: <Widget>[
+                                    Icon(
+                                      _activeSavedFilterId == sf.id
+                                          ? Icons.check_rounded
+                                          : Icons.bookmarks_outlined,
+                                      size: 15,
+                                      color: _activeSavedFilterId == sf.id
+                                          ? c.accentPrimary
+                                          : c.textMuted,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    ConstrainedBox(
+                                      constraints:
+                                          const BoxConstraints(maxWidth: 180),
+                                      child: Text(
+                                        sf.name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: AppTypography.bodyDesktop(c),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            if (activeFilter != null) ...<PopupMenuEntry<String>>[
+                              const PopupMenuDivider(),
+                              PopupMenuItem<String>(
+                                value: 'delete:${activeFilter.id}',
+                                child: Text(
+                                  'Удалить «${activeFilter.name}»',
+                                  style: AppTypography.bodyDesktop(c)
+                                      .copyWith(color: c.semanticDanger),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ],
+                        child: Container(
+                          height: btnHeight,
+                          padding: EdgeInsets.symmetric(
+                            horizontal: activeFilter != null ? 10 : 8,
+                          ),
+                          decoration: BoxDecoration(
+                            color: activeFilter != null
+                                ? (c.isLight ? c.activeFill : c.bgSurface3)
+                                : (c.isLight ? c.bgCanvas : c.bgSurface1),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                              color: activeFilter != null
+                                  ? c.accentPrimary
+                                  : c.borderSubtle,
+                              width: 1,
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              Icon(
+                                Icons.bookmarks_outlined,
+                                size: iconSize,
+                                color: activeFilter != null
+                                    ? c.accentPrimary
+                                    : c.textSecondary,
+                              ),
+                              if (widget.isDesktop || activeFilter != null) ...<Widget>[
+                                const SizedBox(width: 6),
+                                ConstrainedBox(
+                                  constraints: const BoxConstraints(maxWidth: 110),
+                                  child: Text(
+                                    activeFilter?.name ?? 'Сохранённые виды',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: AppTypography.meta(c).copyWith(
+                                      color: activeFilter != null
+                                          ? c.textPrimary
+                                          : c.textSecondary,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                              const SizedBox(width: 2),
+                              Icon(
+                                Icons.keyboard_arrow_down_rounded,
+                                size: 15,
+                                color: c.textMuted,
+                              ),
+                            ],
+                          ),
                         ),
-                        const SizedBox(width: 6),
-                      ],
-                    ],
+                      );
+                    },
                   ),
-                ),
-              ],
-              if (_filtersExpanded) ...<Widget>[
+                  if (_config.hasActiveFilters) ...<Widget>[
+                    const SizedBox(width: 4),
+                    _CompactToolbarIconButton(
+                      icon: Icons.restart_alt_rounded,
+                      tooltip: 'Сбросить фильтры',
+                      active: true,
+                      onTap: () {
+                        _searchController.clear();
+                        _updateConfig(const TaskFilterConfig());
+                      },
+                    ),
+                  ],
+                ],
+              ),
+              if (widget.isDesktop && _filtersExpanded) ...<Widget>[
                 const SizedBox(height: 10),
                 ConstrainedBox(
                   constraints: BoxConstraints(
@@ -2038,57 +2243,6 @@ class _MobileTaskTableRow extends ConsumerWidget {
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _SavedFilterChip extends StatelessWidget {
-  final String name;
-  final bool selected;
-  final VoidCallback onTap;
-  final VoidCallback onDelete;
-
-  const _SavedFilterChip({
-    required this.name,
-    required this.selected,
-    required this.onTap,
-    required this.onDelete,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-        decoration: BoxDecoration(
-          color: selected
-              ? (c.isLight ? c.activeFill : c.bgSurface3)
-              : (c.isLight ? c.bgCanvas : c.bgSurface1),
-          borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
-          border: Border.all(
-            color: selected ? c.accentPrimary : c.borderSubtle,
-            width: 1,
-          ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            Text(
-              name,
-              style: AppTypography.meta(c).copyWith(
-                color: selected ? c.textPrimary : c.textSecondary,
-              ),
-            ),
-            const SizedBox(width: 6),
-            GestureDetector(
-              onTap: onDelete,
-              child: Icon(Icons.close_rounded, size: 12, color: c.textMuted),
-            ),
-          ],
-        ),
       ),
     );
   }

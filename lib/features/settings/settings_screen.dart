@@ -7,6 +7,7 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
+import '../../app/shell/app_shell.dart';
 import '../../app/state/ui_prefs_provider.dart';
 import '../../app/theme/app_colors.dart';
 import '../../app/theme/app_spacing.dart';
@@ -18,7 +19,7 @@ import '../../data/sync/sync_event.dart';
 import '../../data/sync/sync_providers.dart';
 import '../../data/sync/sync_status.dart';
 import '../../data/sync/webdav_client.dart';
-import '../../platform/android/health_connect_service.dart';
+import '../../platform/notifications/notification_service.dart';
 import '../../platform/platform_info.dart';
 import '../../platform/updates/app_update_service.dart';
 import '../../platform/updates/update_providers.dart';
@@ -43,9 +44,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   Timer? _resetTimer;
   int _resetSecondsLeft = 0;
   bool _resetPending = false;
-  bool _hcChecking = false;
-  HealthConnectAvailability? _hcAvail;
-  bool? _hcPermitted;
 
   final _davUrlCtrl = TextEditingController();
   final _davUserCtrl = TextEditingController();
@@ -55,18 +53,32 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   int _customReminderUnitFactor = 1440; // 1 = min, 60 = hour, 1440 = day
   bool _davCredsLoaded = false;
   bool _davServerExpanded = false;
+  bool _advancedSyncExpanded = false;
   bool _testingDav = false;
+  final _syncSectionKey = GlobalKey();
+  final _backupSectionKey = GlobalKey();
+  final _rulesSectionKey = GlobalKey();
+  final _appearanceSectionKey = GlobalKey();
+  final _resetSectionKey = GlobalKey();
   List<LocalBackupEntry> _autoBackups = const <LocalBackupEntry>[];
   bool _loadingAutoBackups = false;
+
+  void _scrollToSection(GlobalKey key) {
+    final ctx = key.currentContext;
+    if (ctx == null) return;
+    Scrollable.ensureVisible(
+      ctx,
+      duration: AppSpacing.anim(context),
+      curve: AppSpacing.animCurve,
+      alignment: 0.05,
+    );
+  }
 
   @override
   void initState() {
     super.initState();
     if (!Platform.environment.containsKey('FLUTTER_TEST')) {
       Future.microtask(_refreshLocalBackups);
-    }
-    if (PlatformInfo.isAndroid) {
-      Future.microtask(_refreshHealthConnectStatus);
     }
   }
 
@@ -79,22 +91,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     _githubRepoCtrl.dispose();
     _customReminderCtrl.dispose();
     super.dispose();
-  }
-
-  Future<void> _refreshHealthConnectStatus() async {
-    if (!mounted || _hcChecking) return;
-    setState(() => _hcChecking = true);
-    final hc = ref.read(healthConnectServiceProvider);
-    final avail = await hc.getAvailability();
-    final permitted = avail == HealthConnectAvailability.available
-        ? await hc.hasPermissions()
-        : false;
-    if (!mounted) return;
-    setState(() {
-      _hcAvail = avail;
-      _hcPermitted = permitted;
-      _hcChecking = false;
-    });
   }
 
   void _cancelResetCountdown({bool showNotice = true}) {
@@ -596,7 +592,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               subtitle: isDesktop
                   ? 'WebDAV-синхронизация, бэкапы, логика и оформление'
                   : 'Синхронизация, бэкапы и оформление',
-              onBack: () => context.go('/today'),
+              onBack: () {
+                final back =
+                    ref.read(appShellActionsProvider).returnToLastMainBranch;
+                if (back != null) {
+                  back();
+                } else {
+                  context.go('/today');
+                }
+              },
             ),
             Expanded(
               child: ListView(
@@ -604,72 +608,103 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   isDesktop ? AppSpacing.xl : AppSpacing.lg,
                 ),
                 children: <Widget>[
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 660),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: <Widget>[
-                        _SettingsHeading('Синхронизация WebDAV'),
-                        const SizedBox(height: 10),
-                        AppSurface(
-                          level: AppSurfaceLevel.surface1,
-                          padding: const EdgeInsets.all(AppSpacing.lg),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+                  Align(
+                    alignment: Alignment.topCenter,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 760),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: <Widget>[
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
                             children: <Widget>[
-                              Row(
-                                children: <Widget>[
-                                  Container(
-                                    width: 10,
-                                    height: 10,
-                                    decoration: BoxDecoration(
-                                      color: dotColor,
-                                      shape: BoxShape.circle,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: Text(
-                                      syncStatus.label,
-                                      style: AppTypography.bodyDesktop(c)
-                                          .copyWith(
-                                        fontWeight: FontWeight.w500,
-                                      ),
-                                    ),
-                                  ),
-                                  if (settings?.deviceId != null)
-                                    Text(
-                                      settings!.deviceId,
-                                      style: AppTypography.meta(c).copyWith(
-                                        color: c.textMuted,
-                                      ),
-                                    ),
-                                ],
+                              AppChoiceChip(
+                                label: 'Синхронизация',
+                                selected: false,
+                                onTap: () => _scrollToSection(_syncSectionKey),
                               ),
-                              const SizedBox(height: 8),
-                              Row(
-                                children: <Widget>[
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: <Widget>[
-                                        Text(
-                                          'Синхронизация WebDAV',
-                                          style: AppTypography.bodyDesktop(c),
-                                        ),
-                                        const SizedBox(height: 2),
-                                        Text(
-                                          uiPrefs.webDavUrl.isEmpty
-                                              ? 'Выключена · укажите провайдера и логин при необходимости'
-                                              : uiPrefs.webDavUrl,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: AppTypography.meta(c),
-                                        ),
-                                      ],
+                              AppChoiceChip(
+                                label: 'Бэкап и импорт',
+                                selected: false,
+                                onTap: () => _scrollToSection(_backupSectionKey),
+                              ),
+                              AppChoiceChip(
+                                label: 'Правила',
+                                selected: false,
+                                onTap: () => _scrollToSection(_rulesSectionKey),
+                              ),
+                              AppChoiceChip(
+                                label: 'Оформление',
+                                selected: false,
+                                onTap: () =>
+                                    _scrollToSection(_appearanceSectionKey),
+                              ),
+                              AppChoiceChip(
+                                label: 'Сброс',
+                                selected: false,
+                                onTap: () => _scrollToSection(_resetSectionKey),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: AppSpacing.lg),
+                          KeyedSubtree(
+                            key: _syncSectionKey,
+                            child: _SettingsHeading('Синхронизация WebDAV'),
+                          ),
+                          const SizedBox(height: 10),
+                          AppSurface(
+                            level: AppSurfaceLevel.surface1,
+                            padding: const EdgeInsets.all(AppSpacing.lg),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                Row(
+                                  children: <Widget>[
+                                    Container(
+                                      width: 10,
+                                      height: 10,
+                                      decoration: BoxDecoration(
+                                        color: dotColor,
+                                        shape: BoxShape.circle,
+                                      ),
                                     ),
-                                  ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Text(
+                                        syncStatus.label,
+                                        style: AppTypography.bodyDesktop(c)
+                                            .copyWith(
+                                          fontWeight: FontWeight.w500,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 8),
+                                Row(
+                                  children: <Widget>[
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: <Widget>[
+                                          Text(
+                                            'Синхронизация WebDAV',
+                                            style: AppTypography.bodyDesktop(c),
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            uiPrefs.webDavEnabled
+                                                ? 'Включена'
+                                                : 'Выключена · настройте сервер при необходимости',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: AppTypography.meta(c),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
                                   Switch(
                                     value: uiPrefs.webDavEnabled,
                                     onChanged: (val) async {
@@ -755,8 +790,58 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                           !_davServerExpanded,
                                     ),
                                   ),
+                                  AppButton(
+                                    label: _advancedSyncExpanded
+                                        ? 'Скрыть доп.'
+                                        : 'Дополнительно',
+                                    variant: AppButtonVariant.ghost,
+                                    size: AppButtonSize.sm,
+                                    onPressed: () => setState(
+                                      () => _advancedSyncExpanded =
+                                          !_advancedSyncExpanded,
+                                    ),
+                                  ),
                                 ],
                               ),
+                              if (_advancedSyncExpanded) ...<Widget>[
+                                const SizedBox(height: 10),
+                                Container(
+                                  width: double.infinity,
+                                  padding: const EdgeInsets.all(10),
+                                  decoration: BoxDecoration(
+                                    color: c.bgSurface2,
+                                    borderRadius: BorderRadius.circular(
+                                      AppSpacing.radiusControl,
+                                    ),
+                                    border: Border.all(
+                                      color: c.borderSubtle,
+                                      width: 1,
+                                    ),
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: <Widget>[
+                                      if (settings?.deviceId != null)
+                                        Text(
+                                          'ID устройства: ${settings!.deviceId}',
+                                          style: AppTypography.meta(c).copyWith(
+                                            color: c.textSecondary,
+                                          ),
+                                        ),
+                                      if (uiPrefs.webDavUrl.isNotEmpty) ...<Widget>[
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          'URL сервера: ${uiPrefs.webDavUrl}',
+                                          style: AppTypography.meta(c).copyWith(
+                                            color: c.textMuted,
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                              ],
                               if (_davServerExpanded ||
                                   (uiPrefs.webDavEnabled &&
                                       !uiPrefs.webDavConfig.isValid)) ...<Widget>[
@@ -861,7 +946,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           ),
                         ),
                         const SizedBox(height: AppSpacing.xl),
-                        _SettingsHeading('Резервное копирование и экспорт'),
+                        KeyedSubtree(
+                          key: _backupSectionKey,
+                          child: _SettingsHeading('Резервное копирование и экспорт'),
+                        ),
                         const SizedBox(height: 10),
                         AppSurface(
                           level: AppSurfaceLevel.surface1,
@@ -903,7 +991,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                   AppButton(
                                     label: 'Импорт из JSON',
                                     size: AppButtonSize.sm,
-                                    variant: AppButtonVariant.primary,
+                                    variant: AppButtonVariant.secondary,
                                     icon: Icons.file_upload_outlined,
                                     onPressed:
                                         _busy ? null : _showImportBackupDialog,
@@ -963,7 +1051,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           ),
                         ),
                         const SizedBox(height: AppSpacing.xl),
-                        _SettingsHeading('Правила задач и привычек'),
+                        KeyedSubtree(
+                          key: _rulesSectionKey,
+                          child: _SettingsHeading('Правила задач и привычек'),
+                        ),
                         const SizedBox(height: 10),
                         AppSurface(
                           level: AppSurfaceLevel.surface1,
@@ -1225,7 +1316,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           ),
                         ),
                         const SizedBox(height: AppSpacing.xl),
-                        _SettingsHeading('Оформление'),
+                        KeyedSubtree(
+                          key: _appearanceSectionKey,
+                          child: _SettingsHeading('Оформление'),
+                        ),
                         const SizedBox(height: 10),
                         AppSurface(
                           level: AppSurfaceLevel.surface1,
@@ -1240,30 +1334,27 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                 ),
                               ),
                               const SizedBox(height: 8),
-                              Row(
-                                children: <Widget>[
-                                  Expanded(
-                                    child: _ThemeModeTile(
-                                      icon: Icons.dark_mode_outlined,
-                                      label: 'Тёмная',
-                                      selected: !uiPrefs.isLightTheme,
-                                      onTap: () => ref
-                                          .read(uiPrefsProvider.notifier)
-                                          .setThemeMode('dark'),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: _ThemeModeTile(
-                                      icon: Icons.light_mode_outlined,
-                                      label: 'Светлая',
-                                      selected: uiPrefs.isLightTheme,
-                                      onTap: () => ref
-                                          .read(uiPrefsProvider.notifier)
-                                          .setThemeMode('light'),
-                                    ),
-                                  ),
-                                ],
+                              LayoutBuilder(
+                                builder: (context, constraints) {
+                                  final cols =
+                                      constraints.maxWidth >= 500 ? 2 : 1;
+                                  return BalancedCardGrid(
+                                    columns: cols,
+                                    spacing: 8,
+                                    runSpacing: 8,
+                                    children: <Widget>[
+                                      for (final preset in AppThemePreset.values)
+                                        _ThemeModeTile(
+                                          preset: preset,
+                                          selected:
+                                              uiPrefs.themePreset == preset,
+                                          onTap: () => ref
+                                              .read(uiPrefsProvider.notifier)
+                                              .setThemeMode(preset.token),
+                                        ),
+                                    ],
+                                  );
+                                },
                               ),
                               const SizedBox(height: 16),
                               Divider(color: c.borderSubtle, height: 1),
@@ -1384,97 +1475,22 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                       ),
                                   ],
                                 ),
-                              ],
-                            ),
-                          ),
-                        ],
-                        if (PlatformInfo.isAndroid) ...<Widget>[
-                          const SizedBox(height: 24),
-                          const _SettingsHeading('Mi Band и Health Connect'),
-                          const SizedBox(height: 10),
-                          AppSurface(
-                            level: AppSurfaceLevel.surface1,
-                            padding: const EdgeInsets.all(16),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: <Widget>[
-                                Row(
-                                  children: <Widget>[
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: <Widget>[
-                                          Text(
-                                            'Автопарсинг сна и активности (раз в день)',
-                                            style:
-                                                AppTypography.bodyDesktop(c)
-                                                    .copyWith(
-                                              fontWeight: FontWeight.w500,
-                                            ),
-                                          ),
-                                          const SizedBox(height: 2),
-                                          Text(
-                                            _hcAvail ==
-                                                    HealthConnectAvailability
-                                                        .available
-                                                ? (_hcPermitted == true
-                                                    ? 'Health Connect подключён${uiPrefs.lastHealthConnectSyncDate != null ? ' · синхр.: ${uiPrefs.lastHealthConnectSyncDate}' : ''}'
-                                                    : 'Нужен доступ к чтению сна/тренировок')
-                                                : 'Включите синхронизацию Health Connect в Mi Fitness или Zepp Life',
-                                            style: AppTypography.meta(c),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    Switch(
-                                      value: uiPrefs.healthConnectEnabled,
-                                      activeThumbColor: c.accentPrimary,
-                                      onChanged: (val) => ref
-                                          .read(uiPrefsProvider.notifier)
-                                          .setHealthConnectEnabled(val),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 12),
-                                Wrap(
-                                  spacing: 8,
-                                  runSpacing: 8,
-                                  children: <Widget>[
-                                    AppButton(
-                                      label: _hcPermitted == true
-                                          ? 'Синхронизировать сейчас'
-                                          : 'Подключить Health Connect',
-                                      variant: AppButtonVariant.primary,
-                                      size: AppButtonSize.sm,
-                                      onPressed: _hcChecking
-                                          ? null
-                                          : () async {
-                                              final res = await ref
-                                                  .read(
-                                                    healthConnectServiceProvider,
-                                                  )
-                                                  .autoSyncIfNeeded(
-                                                    force: true,
-                                                  );
-                                              await _refreshHealthConnectStatus();
-                                              if (res.synced) {
-                                                _showSnack(
-                                                  'Обновлено дней: ${res.daysUpdated}',
-                                                );
-                                              } else if (res.errorMessage !=
-                                                  null) {
-                                                _showSnack(res.errorMessage!);
-                                              }
-                                            },
-                                    ),
-                                    AppButton(
-                                      label: 'Проверить статус',
-                                      variant: AppButtonVariant.ghost,
-                                      size: AppButtonSize.sm,
-                                      onPressed: _refreshHealthConnectStatus,
-                                    ),
-                                  ],
+                                const SizedBox(height: 16),
+                                AppButton(
+                                  label: 'Проверить уведомление',
+                                  icon: Icons.notifications_active_outlined,
+                                  variant: AppButtonVariant.secondary,
+                                  size: AppButtonSize.sm,
+                                  onPressed: () async {
+                                    final ok = await NotificationService.instance
+                                        .showTestNotification();
+                                    if (!mounted) return;
+                                    _showSnack(
+                                      ok
+                                          ? 'Тестовое уведомление отправлено'
+                                          : 'Не удалось показать уведомление Windows',
+                                    );
+                                  },
                                 ),
                               ],
                             ),
@@ -1639,7 +1655,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           ),
                         ),
                         const SizedBox(height: 24),
-                        const _SettingsHeading('Сброс данных'),
+                        KeyedSubtree(
+                          key: _resetSectionKey,
+                          child: const _SettingsHeading('Сброс данных'),
+                        ),
                         const SizedBox(height: 10),
                         AppSurface(
                           level: AppSurfaceLevel.surface1,
@@ -1717,6 +1736,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       ],
                     ),
                   ),
+                ),
                 ],
               ),
             ),
@@ -1828,20 +1848,18 @@ class _SettingValueChip extends StatelessWidget {
       selected: selected,
       onTap: onTap,
       centered: centered,
-      activeBorderColor: c.accentPrimary,
+      activeBorderColor: c.borderStrong,
     );
   }
 }
 
 class _ThemeModeTile extends StatelessWidget {
-  final IconData icon;
-  final String label;
+  final AppThemePreset preset;
   final bool selected;
   final VoidCallback onTap;
 
   const _ThemeModeTile({
-    required this.icon,
-    required this.label,
+    required this.preset,
     required this.selected,
     required this.onTap,
   });
@@ -1849,37 +1867,68 @@ class _ThemeModeTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final preview = AppColors.fromAccent(
+      AccentPreset.monochrome,
+      theme: preset,
+    );
+
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
       child: AnimatedContainer(
-        duration: AppSpacing.animFast,
+        duration: AppSpacing.anim(context),
         height: 44,
         padding: const EdgeInsets.symmetric(horizontal: 12),
         decoration: BoxDecoration(
           color: selected ? c.selectedSurface : c.controlSurface,
           borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
           border: Border.all(
-            color: selected ? c.accentPrimary : c.borderSubtle,
+            color: selected ? c.borderStrong : c.borderSubtle,
             width: 1,
           ),
         ),
         child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
           children: <Widget>[
-            Icon(
-              icon,
-              size: 17,
-              color: selected ? c.accentPrimary : c.textSecondary,
-            ),
-            const SizedBox(width: 8),
-            Text(
-              label,
-              style: AppTypography.bodyDesktop(c).copyWith(
-                fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-                color: selected ? c.textPrimary : c.textSecondary,
+            Container(
+              width: 22,
+              height: 16,
+              decoration: BoxDecoration(
+                color: preview.bgCanvas,
+                borderRadius: BorderRadius.circular(4),
+                border: Border.all(color: preview.borderStrong, width: 1),
+              ),
+              child: Row(
+                children: <Widget>[
+                  Container(
+                    width: 7,
+                    decoration: BoxDecoration(
+                      color: preview.bgSurface1,
+                      borderRadius: const BorderRadius.horizontal(
+                        left: Radius.circular(3),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                preset.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppTypography.bodyDesktop(c).copyWith(
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                  color: selected ? c.textPrimary : c.textSecondary,
+                ),
+              ),
+            ),
+            if (selected)
+              Icon(
+                Icons.check_rounded,
+                size: 15,
+                color: c.textPrimary,
+              ),
           ],
         ),
       ),
@@ -1910,7 +1959,7 @@ class _AccentPresetChipState extends State<_AccentPresetChip> {
     final c = context.colors;
     final swatchColor =
         widget.preset == AccentPreset.monochrome && c.isLight
-            ? const Color(0xFF181A20)
+            ? const Color(0xFF22242A)
             : widget.preset.color;
 
     return MouseRegion(
@@ -1921,7 +1970,7 @@ class _AccentPresetChipState extends State<_AccentPresetChip> {
         behavior: HitTestBehavior.opaque,
         onTap: widget.onTap,
         child: AnimatedContainer(
-          duration: AppSpacing.animFast,
+          duration: AppSpacing.anim(context),
           curve: AppSpacing.animCurve,
           height: 42,
           padding: const EdgeInsets.symmetric(horizontal: 12),

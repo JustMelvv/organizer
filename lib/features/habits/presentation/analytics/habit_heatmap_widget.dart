@@ -187,19 +187,25 @@ class _HabitHeatmapWidgetState extends State<HabitHeatmapWidget> {
                     );
                     setState(() => _hoveredIndex = idx);
                   },
-                  child: RepaintBoundary(
-                    child: CustomPaint(
-                      size: Size(canvasWidth, canvasHeight),
-                      painter: _HeatmapPainter(
-                        cells: cells,
-                        weeks: weeks,
-                        today: LocalDate.today(),
-                        hoveredIndex: _hoveredIndex,
-                        colors: c,
-                        cellSize: _cellSize,
-                        cellGap: _cellGap,
-                        leftLabelWidth: _leftLabelWidth,
-                        topLabelHeight: _topLabelHeight,
+                  child: Semantics(
+                    label: '${widget.title}, календарь за $_months месяцев',
+                    value: hoveredCell != null
+                        ? _describeCell(hoveredCell)
+                        : 'Период: $_months мес',
+                    child: RepaintBoundary(
+                      child: CustomPaint(
+                        size: Size(canvasWidth, canvasHeight),
+                        painter: _HeatmapPainter(
+                          cells: cells,
+                          weeks: weeks,
+                          today: LocalDate.today(),
+                          hoveredIndex: _hoveredIndex,
+                          colors: c,
+                          cellSize: _cellSize,
+                          cellGap: _cellGap,
+                          leftLabelWidth: _leftLabelWidth,
+                          topLabelHeight: _topLabelHeight,
+                        ),
                       ),
                     ),
                   ),

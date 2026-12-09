@@ -24,6 +24,7 @@ Future<void> showHabitDetailBottomSheet(
   required String habitId,
 }) {
   final c = context.colors;
+  var popped = false;
   return showModalBottomSheet<void>(
     context: context,
     useRootNavigator: true,
@@ -37,7 +38,11 @@ Future<void> showHabitDetailBottomSheet(
       builder: (_, controller) => HabitDetailPanel(
         habitId: habitId,
         scrollController: controller,
-        onClose: () => Navigator.of(ctx).pop(),
+        onClose: () {
+          if (popped) return;
+          popped = true;
+          safePopModalRoute<void>(ctx);
+        },
       ),
     ),
   );
@@ -45,7 +50,7 @@ Future<void> showHabitDetailBottomSheet(
 
 /// Habit details & analytics panel: streaks, 7/30/90d adherence, individual Heatmap,
 /// 12-week trend chart, plus Edit and Archive actions.
-class HabitDetailPanel extends ConsumerWidget {
+class HabitDetailPanel extends ConsumerStatefulWidget {
   final String habitId;
   final VoidCallback onClose;
   final ScrollController? scrollController;
@@ -58,15 +63,34 @@ class HabitDetailPanel extends ConsumerWidget {
   });
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<HabitDetailPanel> createState() => _HabitDetailPanelState();
+}
+
+class _HabitDetailPanelState extends ConsumerState<HabitDetailPanel> {
+  bool _autoClosed = false;
+  bool _trendExpanded = false;
+
+  @override
+  void didUpdateWidget(covariant HabitDetailPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.habitId != widget.habitId) {
+      _autoClosed = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final c = context.colors;
     final habits = ref.watch(habitsProvider).asData?.value ?? const <Habit>[];
-    final habit = habits.where((h) => h.id == habitId).firstOrNull;
+    final habit = habits.where((h) => h.id == widget.habitId).firstOrNull;
 
     if (habit == null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        onClose();
-      });
+      if (!_autoClosed) {
+        _autoClosed = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) widget.onClose();
+        });
+      }
       return const SizedBox.shrink();
     }
 
@@ -143,13 +167,6 @@ class HabitDetailPanel extends ConsumerWidget {
                     ],
                   ),
                 ),
-                AppButton(
-                  label: 'Изм.',
-                  size: AppButtonSize.sm,
-                  onPressed: () =>
-                      showHabitEditorDialog(context, existing: habit),
-                ),
-                const SizedBox(width: 4),
                 IconButton(
                   tooltip: 'Закрыть',
                   icon: Icon(
@@ -157,7 +174,7 @@ class HabitDetailPanel extends ConsumerWidget {
                     size: 18,
                     color: c.textSecondary,
                   ),
-                  onPressed: onClose,
+                  onPressed: widget.onClose,
                 ),
               ],
             ),
@@ -165,7 +182,7 @@ class HabitDetailPanel extends ConsumerWidget {
           Divider(color: c.borderSubtle, height: 1),
           Expanded(
             child: ListView(
-              controller: scrollController,
+              controller: widget.scrollController,
               padding: const EdgeInsets.all(16),
               children: <Widget>[
                 // Metric cards grid
@@ -233,10 +250,43 @@ class HabitDetailPanel extends ConsumerWidget {
                   ),
                 ),
                 const SizedBox(height: 14),
-                HabitTrendChart(
-                  points: summary.weeklyTrend12,
-                  accentColor: habitColor,
+                InkWell(
+                  borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
+                  onTap: () => setState(() => _trendExpanded = !_trendExpanded),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 4,
+                      vertical: 6,
+                    ),
+                    child: Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: Text(
+                            'Тренд за 12 недель',
+                            style: AppTypography.meta(c).copyWith(
+                              fontWeight: FontWeight.w600,
+                              color: c.textSecondary,
+                            ),
+                          ),
+                        ),
+                        Icon(
+                          _trendExpanded
+                              ? Icons.keyboard_arrow_up_rounded
+                              : Icons.keyboard_arrow_down_rounded,
+                          size: 16,
+                          color: c.textMuted,
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
+                if (_trendExpanded) ...<Widget>[
+                  const SizedBox(height: 6),
+                  HabitTrendChart(
+                    points: summary.weeklyTrend12,
+                    accentColor: habitColor,
+                  ),
+                ],
                 const SizedBox(height: 16),
                 Row(
                   children: <Widget>[
@@ -251,7 +301,7 @@ class HabitDetailPanel extends ConsumerWidget {
                     const SizedBox(width: 8),
                     AppButton(
                       label: 'В архив',
-                      variant: AppButtonVariant.danger,
+                      variant: AppButtonVariant.secondary,
                       onPressed: () async {
                         final confirmed = await showConfirmDeleteDialog(
                           context,
@@ -260,11 +310,11 @@ class HabitDetailPanel extends ConsumerWidget {
                               'Привычка будет скрыта из активного трекера, но её история сохранится.',
                           confirmLabel: 'В архив',
                         );
-                        if (!confirmed) return;
+                        if (!confirmed || !mounted) return;
                         await ref
                             .read(habitRepositoryProvider)
                             .archiveHabit(habit.id);
-                        onClose();
+                        if (mounted) widget.onClose();
                       },
                     ),
                   ],

@@ -36,51 +36,65 @@ class AppButton extends StatefulWidget {
 class _AppButtonState extends State<AppButton> {
   bool _hovered = false;
   bool _focused = false;
+  bool _pressed = false;
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
     final enabled = widget.onPressed != null;
+    final activeHover = _hovered && enabled;
+    final activePress = _pressed && enabled;
 
     final (Color bg, Color fg, Color border) = switch (widget.variant) {
       AppButtonVariant.primary => (
-          _hovered && enabled
+          activePress
               ? (c.isLight
                   ? Color.alphaBlend(
-                      const Color(0xFF000000).withValues(alpha: 0.08),
+                      const Color(0xFF000000).withValues(alpha: 0.16),
                       c.accentPrimary,
                     )
-                  : c.accentPrimary.withValues(alpha: 0.9))
-              : c.accentPrimary,
+                  : c.accentPrimary.withValues(alpha: 0.80))
+              : (activeHover
+                  ? (c.isLight
+                      ? Color.alphaBlend(
+                          const Color(0xFF000000).withValues(alpha: 0.08),
+                          c.accentPrimary,
+                        )
+                      : c.accentPrimary.withValues(alpha: 0.90))
+                  : c.accentPrimary),
           c.accentForeground,
           _focused && enabled
               ? c.textPrimary
               : c.accentPrimary.withValues(alpha: 0),
         ),
       AppButtonVariant.secondary => (
-          _hovered && enabled
-              ? (c.isLight ? c.bgSurface2 : c.bgSurface3)
-              : (c.isLight ? c.bgCanvas : c.bgSurface2),
+          activePress
+              ? c.selectedSurface
+              : (activeHover
+                  ? (c.isLight ? c.bgSurface2 : c.bgSurface3)
+                  : (c.isLight ? c.bgCanvas : c.bgSurface2)),
           c.textPrimary,
           _focused && enabled
               ? c.accentPrimary
-              : (_hovered && enabled
+              : ((activeHover || activePress)
                   ? c.borderStrong
                   : (c.isLight ? c.borderStrong : c.borderSubtle)),
         ),
       AppButtonVariant.ghost => (
-          _hovered && enabled
-              ? c.hoverFill
-              : c.hoverFill.withValues(alpha: 0),
-          _hovered && enabled ? c.textPrimary : c.textSecondary,
+          activePress
+              ? c.selectedSurface
+              : (activeHover ? c.hoverFill : c.hoverFill.withValues(alpha: 0)),
+          (activeHover || activePress) ? c.textPrimary : c.textSecondary,
           _focused && enabled
               ? c.accentPrimary
               : c.borderSubtle.withValues(alpha: 0),
         ),
       AppButtonVariant.danger => (
-          _hovered && enabled
-              ? c.semanticDanger.withValues(alpha: c.isLight ? 0.12 : 0.16)
-              : c.semanticDanger.withValues(alpha: c.isLight ? 0.07 : 0.10),
+          activePress
+              ? c.semanticDanger.withValues(alpha: c.isLight ? 0.18 : 0.22)
+              : (activeHover
+                  ? c.semanticDanger.withValues(alpha: c.isLight ? 0.12 : 0.16)
+                  : c.semanticDanger.withValues(alpha: c.isLight ? 0.07 : 0.10)),
           c.semanticDanger,
           _focused && enabled
               ? c.semanticDanger
@@ -115,8 +129,8 @@ class _AppButtonState extends State<AppButton> {
     final content = AnimatedContainer(
       duration: AppSpacing.anim(context),
       curve: AppSpacing.animCurve,
-      height: height,
-      padding: padding,
+      constraints: BoxConstraints(minHeight: height),
+      padding: padding.add(const EdgeInsets.symmetric(vertical: 4)),
       decoration: BoxDecoration(
         color: enabled ? bg : bg.withValues(alpha: 0.45),
         borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
@@ -184,6 +198,11 @@ class _AppButtonState extends State<AppButton> {
           },
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
+            onTapDown: enabled ? (_) => setState(() => _pressed = true) : null,
+            onTapUp: enabled ? (_) => setState(() => _pressed = false) : null,
+            onTapCancel: () {
+              if (_pressed) setState(() => _pressed = false);
+            },
             onTap: widget.onPressed,
             child: content,
           ),

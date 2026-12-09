@@ -803,6 +803,28 @@ class TaskRepository {
     await sync.mutateBatch(specs);
   }
 
+  /// Restores previous `scheduledDate` values for a batch of tasks (e.g. Undo).
+  Future<void> restoreScheduledDates(
+    Map<String, String?> previousDates,
+  ) async {
+    if (previousDates.isEmpty) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final specs = <MutationSpec>[
+      for (final entry in previousDates.entries)
+        MutationSpec(
+          module: SyncModule.tasks,
+          entityType: SyncEntityType.task,
+          entityId: entry.key,
+          op: SyncOp.patch,
+          fields: <String, Object?>{
+            'scheduledDate': entry.value,
+            'updatedAt': now,
+          },
+        ),
+    ];
+    await sync.mutateBatch(specs);
+  }
+
   // --- Subtasks ---
 
   Future<String> addSubtask({

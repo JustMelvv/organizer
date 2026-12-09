@@ -109,6 +109,7 @@ class _TaskKanbanViewState extends ConsumerState<TaskKanbanView> {
   double _edgeScrollVelocity = 0.0;
   String? _addingColumnKey;
   final _inlineController = TextEditingController();
+  bool _submittingInline = false;
 
   bool get _isBySection =>
       widget.scope.kind == TaskScopeKind.project &&
@@ -284,28 +285,41 @@ class _TaskKanbanViewState extends ConsumerState<TaskKanbanView> {
   }
 
   Future<void> _submitInlineAdd(_KanbanColumnModel column) async {
+    if (_submittingInline) return;
     final title = _inlineController.text.trim();
     if (title.isEmpty) {
       setState(() => _addingColumnKey = null);
       return;
     }
-    _inlineController.clear();
-    setState(() => _addingColumnKey = null);
-
-    await ref.read(taskRepositoryProvider).createTask(
-          title: title,
-          areaId: widget.scope.kind == TaskScopeKind.area
-              ? widget.scope.targetId
-              : null,
-          projectId: widget.scope.kind == TaskScopeKind.project
-              ? widget.scope.targetId
-              : null,
-          sectionId: column.targetSectionId,
-          status: column.targetStatus ?? TaskStatus.todo,
-          scheduledDate: widget.scope.kind == TaskScopeKind.upcoming
-              ? widget.today
-              : null,
-        );
+    setState(() => _submittingInline = true);
+    try {
+      await ref.read(taskRepositoryProvider).createTask(
+            title: title,
+            areaId: widget.scope.kind == TaskScopeKind.area
+                ? widget.scope.targetId
+                : null,
+            projectId: widget.scope.kind == TaskScopeKind.project
+                ? widget.scope.targetId
+                : null,
+            sectionId: column.targetSectionId,
+            status: column.targetStatus ?? TaskStatus.todo,
+            scheduledDate: widget.scope.kind == TaskScopeKind.upcoming
+                ? widget.today
+                : null,
+          );
+      if (!mounted) return;
+      _inlineController.clear();
+      setState(() => _addingColumnKey = null);
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        const SnackBar(content: Text('Не удалось создать задачу')),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _submittingInline = false);
+      }
+    }
   }
 
   @override
@@ -673,14 +687,13 @@ class _ColumnDropSlot extends StatelessWidget {
       builder: (context, candidateData, rejectedData) {
         final active = candidateData.isNotEmpty;
         return AnimatedContainer(
-          duration: AppSpacing.animFast,
-          height: active ? 24 : height,
-          margin: active ? const EdgeInsets.symmetric(vertical: 2) : null,
+          duration: AppSpacing.anim(context),
+          height: height,
           decoration: active
               ? BoxDecoration(
-                  color: c.accentPrimary.withValues(alpha: 0.14),
+                  color: c.accentPrimary.withValues(alpha: 0.20),
                   borderRadius: BorderRadius.circular(4),
-                  border: Border.all(color: c.accentPrimary, width: 1),
+                  border: Border.all(color: c.accentPrimary, width: 1.5),
                 )
               : null,
         );

@@ -29,7 +29,6 @@ class HabitsScreen extends ConsumerStatefulWidget {
 }
 
 class _HabitsScreenState extends ConsumerState<HabitsScreen> {
-  bool _completedSectionExpanded = true;
   Timer? _dateRefreshTimer;
   LocalDate _lastSeenToday = LocalDate.today();
 
@@ -58,12 +57,20 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
   }
 
   Future<void> _handleDayTap(
+    BuildContext context,
     WidgetRef ref,
     Habit habit,
     LocalDate date,
+    HabitLog? existingLog,
   ) async {
     final repo = ref.read(habitRepositoryProvider);
-    switch (HabitType.fromValue(habit.habitType)) {
+    final type = HabitType.fromValue(habit.habitType);
+    if (type == HabitType.medication &&
+        HabitEngine.medicationDoseCount(habit) > 1) {
+      await _openDayActionSheet(context, ref, habit, date, existingLog);
+      return;
+    }
+    switch (type) {
       case HabitType.binary:
       case HabitType.medication:
         await repo.toggleBinaryDay(habit, date);
@@ -74,7 +81,7 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
     }
   }
 
-  Future<void> _handleDayLongPress(
+  Future<void> _openDayActionSheet(
     BuildContext context,
     WidgetRef ref,
     Habit habit,
@@ -83,12 +90,149 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
   ) async {
     final repo = ref.read(habitRepositoryProvider);
     final type = HabitType.fromValue(habit.habitType);
+    if (type == HabitType.medication &&
+        HabitEngine.medicationDoseCount(habit) > 1) {
+      final doses = HabitEngine.medicationDoseLabels(habit);
+      var currentLog = existingLog;
+      await showModalBottomSheet<void>(
+        context: context,
+        backgroundColor: context.colors.bgSurface2,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+        ),
+        builder: (ctx) => StatefulBuilder(
+          builder: (sheetCtx, setSheetState) {
+            final dc = sheetCtx.colors;
+            return SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    Text(
+                      '${habit.name} · ${date.formatShortRussian()}',
+                      style: AppTypography.sectionTitle(dc).copyWith(
+                        color: dc.textPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: <Widget>[
+                        for (var i = 0; i < doses.length; i++)
+                          Builder(
+                            builder: (_) {
+                              final taken = HabitEngine.isMedicationDoseDone(
+                                habit,
+                                currentLog,
+                                i,
+                              );
+                              return AppChoiceChip(
+                                label: doses[i],
+                                selected: taken,
+                                onTap: () async {
+                                  await repo.toggleMedicationDose(habit, date, i);
+                                  if (!mounted) return;
+                                  final fresh = ref.read(habitLogsMapProvider);
+                                  setSheetState(
+                                    () => currentLog = fresh[habit.id]?[date],
+                                  );
+                                },
+                              );
+                            },
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: <Widget>[
+                        AppButton(
+                          label: 'Готово',
+                          size: AppButtonSize.sm,
+                          onPressed: () => Navigator.of(sheetCtx).pop(),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
+      );
+      return;
+    }
+
     if (type == HabitType.anti) {
       final isRelapse = HabitEngine.isDayRelapse(habit, existingLog);
-      if (isRelapse) {
-        await repo.clearDayLog(habit.id, date);
-      } else {
+      final choice = await showModalBottomSheet<String>(
+        context: context,
+        backgroundColor: context.colors.bgSurface2,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+        ),
+        builder: (ctx) {
+          final dc = ctx.colors;
+          return SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Text(
+                    '${habit.name} · ${date.formatShortRussian()}',
+                    style: AppTypography.sectionTitle(dc).copyWith(
+                      color: dc.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: <Widget>[
+                      AppButton(
+                        label: 'Чистый день',
+                        variant: !isRelapse
+                            ? AppButtonVariant.primary
+                            : AppButtonVariant.secondary,
+                        size: AppButtonSize.sm,
+                        onPressed: () => Navigator.of(ctx).pop('clean'),
+                      ),
+                      AppButton(
+                        label: 'Отметить случай',
+                        variant: isRelapse
+                            ? AppButtonVariant.danger
+                            : AppButtonVariant.secondary,
+                        size: AppButtonSize.sm,
+                        onPressed: () => Navigator.of(ctx).pop('relapse'),
+                      ),
+                      if (existingLog != null && existingLog.deletedAt == null)
+                        AppButton(
+                          label: 'Очистить',
+                          variant: AppButtonVariant.ghost,
+                          size: AppButtonSize.sm,
+                          onPressed: () => Navigator.of(ctx).pop('clear'),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      );
+      if (choice == 'clean') {
+        await repo.toggleAntiCleanDay(habit, date);
+      } else if (choice == 'relapse') {
         await repo.markAntiRelapse(habit, date);
+      } else if (choice == 'clear') {
+        await repo.clearDayLog(habit.id, date);
       }
       return;
     }
@@ -172,7 +316,8 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
     final isCompact = MediaQuery.sizeOf(context).width < 600;
 
     final today = LocalDate.today();
-    final habits = (ref.watch(habitsProvider).asData?.value ?? const <Habit>[])
+    final habitsAsync = ref.watch(habitsProvider);
+    final habits = (habitsAsync.asData?.value ?? const <Habit>[])
         .where((h) => !HabitEngine.isMedicationExpired(h, today))
         .toList();
     final logsByHabit = ref.watch(habitLogsMapProvider);
@@ -194,274 +339,248 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
     final weekRangeLabel =
         '${weekDays.first.formatShortRussian()} – ${weekDays.last.formatShortRussian()}';
 
-    void openHabitDetails(String habitId) {
-      if (isDesktop) {
-        ref.read(selectedHabitIdProvider.notifier).select(habitId);
-      } else {
-        showHabitDetailBottomSheet(context, habitId: habitId);
-      }
-    }
-
-    final areaFilterButton = areas.isEmpty
-        ? null
-        : AppFilterMenuButton<String?>(
-            label: selectedAreaId == null
-                ? 'Все сферы'
-                : (areaById[selectedAreaId]?.name ?? 'Сфера'),
-            dotColor: selectedAreaId != null
-                ? c.dotColor(areaById[selectedAreaId]?.colorToken)
-                : null,
-            active: selectedAreaId != null,
-            tooltip: 'Фильтр по сфере',
-            items: <({String? value, String label, Color? dotColor, bool selected})>[
-              (
-                value: null,
-                label: 'Все сферы',
-                dotColor: null,
-                selected: selectedAreaId == null,
-              ),
-              for (final area in areas)
-                (
-                  value: area.id,
-                  label: area.name,
-                  dotColor: c.dotColor(area.colorToken),
-                  selected: selectedAreaId == area.id,
-                ),
-            ],
-            onSelected: (areaId) => ref
-                .read(selectedHabitAreaFilterProvider.notifier)
-                .select(areaId),
-          );
-
-    final weekMenuButton = mode != HabitScreenMode.tracker
-        ? null
-        : PopupMenuButton<String>(
-            color: c.cardSurface,
-            tooltip: 'Выбор недели ($weekRangeLabel)',
-            onSelected: (action) async {
-              final notifier = ref.read(selectedWeekStartProvider.notifier);
-              switch (action) {
-                case 'current':
-                  notifier.goToCurrentWeek();
-                case 'prev':
-                  notifier.previousWeek();
-                case 'next':
-                  notifier.nextWeek();
-                case 'pick':
-                  final picked = await showDatePicker(
-                    context: context,
-                    initialDate: DateTime(
-                      weekStart.year,
-                      weekStart.month,
-                      weekStart.day,
-                    ),
-                    firstDate: DateTime(2020),
-                    lastDate: DateTime(today.year, today.month, today.day),
-                  );
-                  if (picked != null && context.mounted) {
-                    notifier.selectWeek(
-                      LocalDate.fromDateTime(picked).startOfWeek,
-                    );
-                  }
-              }
-            },
-            itemBuilder: (_) => <PopupMenuEntry<String>>[
-              PopupMenuItem<String>(
-                value: 'current',
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Text('Эта неделя', style: AppTypography.bodyDesktop(c)),
-                    if (isCurrentWeek) ...<Widget>[
-                      const SizedBox(width: 8),
-                      Icon(Icons.check_rounded, size: 16, color: c.accentPrimary),
-                    ],
-                  ],
-                ),
-              ),
-              PopupMenuItem<String>(
-                value: 'prev',
-                child: Text(
-                  'Предыдущая неделя',
-                  style: AppTypography.bodyDesktop(c),
-                ),
-              ),
-              if (!isCurrentWeek)
-                PopupMenuItem<String>(
-                  value: 'next',
-                  child: Text(
-                    'Следующая неделя',
-                    style: AppTypography.bodyDesktop(c),
-                  ),
-                ),
-              const PopupMenuDivider(),
-              PopupMenuItem<String>(
-                value: 'pick',
-                child: Text(
-                  'Выбрать дату...',
-                  style: AppTypography.bodyDesktop(c),
-                ),
-              ),
-            ],
-            child: Semantics(
-              button: true,
-              label: 'Выбор недели',
-              child: Container(
-                width: isDesktop
-                    ? AppSpacing.controlHeightSm
-                    : AppSpacing.controlHeightSmMobile,
-                height: isDesktop
-                    ? AppSpacing.controlHeightSm
-                    : AppSpacing.controlHeightSmMobile,
-                decoration: BoxDecoration(
-                  color: !isCurrentWeek ? c.selectedSurface : c.controlSurface,
-                  borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
-                  border: Border.all(
-                    color: !isCurrentWeek ? c.accentPrimary : c.borderSubtle,
-                    width: 1,
-                  ),
-                ),
-                child: Icon(
-                  Icons.calendar_today_rounded,
-                  size: 16,
-                  color: !isCurrentWeek ? c.accentPrimary : c.textSecondary,
-                ),
-              ),
-            ),
-          );
-
-    final mainColumn = Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        ScreenHeader(
-          title: 'Привычки',
-          subtitle: mode == HabitScreenMode.tracker
-              ? 'Трекер недели · $weekRangeLabel'
-              : 'Аналитика и тепловые карты',
-          trailing: AppButton(
-            label: isCompact ? 'Привычка' : 'Новая привычка',
-            icon: Icons.add_rounded,
-            variant: AppButtonVariant.primary,
-            size: AppButtonSize.sm,
-            onPressed: () => showHabitEditorDialog(context),
-          ),
-        ),
-        // Single compact row: Трекер/Статистика + Сфера + календарь недели
-        Container(
-          padding: EdgeInsets.symmetric(
-            horizontal: AppSpacing.pagePadding(isDesktop),
-            vertical: 8,
-          ),
-          decoration: BoxDecoration(
-            color: c.bgCanvas,
-            border:
-                Border(bottom: BorderSide(color: c.borderSubtle, width: 1)),
-          ),
-          child: Row(
-            children: <Widget>[
-              Expanded(
-                child: HorizontalWheelScrollView(
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      _HabitModeSwitcher(
-                        current: mode,
-                        onSelect: (m) => ref
-                            .read(habitScreenModeProvider.notifier)
-                            .setMode(m),
-                      ),
-                      if (areaFilterButton != null) ...<Widget>[
-                        const SizedBox(width: 8),
-                        areaFilterButton,
-                      ],
-                    ],
-                  ),
-                ),
-              ),
-              if (weekMenuButton != null) ...<Widget>[
-                const SizedBox(width: 8),
-                weekMenuButton,
-              ],
-            ],
-          ),
-        ),
-        Expanded(
-          child: mode == HabitScreenMode.statistics
-              ? HabitsStatisticsView(
-                  habits: filteredHabits,
-                  logsByHabit: logsByHabit,
-                  areas: areas,
-                  today: today,
-                  defaultAtRiskHour: atRiskHour,
-                  isDesktop: isDesktop,
-                  onSelectHabit: openHabitDetails,
-                )
-              : (filteredHabits.isEmpty
-                  ? EmptyState(
-                      icon: Icons.grid_view_outlined,
-                      title: 'Нет активных привычек',
-                      description:
-                          'Создайте первую привычку, чтобы отслеживать регулярность.',
-                      action: AppButton(
-                        label: 'Создать привычку',
-                        variant: AppButtonVariant.primary,
-                        onPressed: () => showHabitEditorDialog(context),
-                      ),
-                    )
-                  : _buildTrackerList(
-                      context: context,
-                      ref: ref,
-                      filteredHabits: filteredHabits,
-                      logsByHabit: logsByHabit,
-                      areaById: areaById,
-                      weekDays: weekDays,
-                      today: today,
-                      atRiskHour: atRiskHour,
-                      isCurrentWeek: isCurrentWeek,
-                      isDesktop: isDesktop,
-                      isCompact: isCompact,
-                      selectedHabitId: isDesktop ? selectedHabitId : null,
-                      onOpenDetails: openHabitDetails,
-                    )),
-        ),
-      ],
-    );
-
     return ColoredBox(
       color: c.bgCanvas,
       child: SafeArea(
         bottom: false,
-        child: Row(
-          children: <Widget>[
-            Expanded(child: mainColumn),
-            if (isDesktop &&
-                selectedHabitId != null &&
-                habits.any((h) => h.id == selectedHabitId))
-              SizedBox(
-                width: 400,
-                child: HabitDetailPanel(
-                  habitId: selectedHabitId,
-                  onClose: () =>
-                      ref.read(selectedHabitIdProvider.notifier).select(null),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final showSideInspector =
+                isDesktop && AppSpacing.canShowSideInspector(constraints.maxWidth);
+
+            void openHabitDetails(String habitId) {
+              if (showSideInspector) {
+                ref.read(selectedHabitIdProvider.notifier).select(habitId);
+              } else {
+                showHabitDetailBottomSheet(context, habitId: habitId);
+              }
+            }
+
+            final areaFilterButton = areas.isEmpty
+                ? null
+                : AppFilterMenuButton<String?>(
+                    label: selectedAreaId == null
+                        ? 'Все сферы'
+                        : (areaById[selectedAreaId]?.name ?? 'Сфера'),
+                    dotColor: selectedAreaId != null
+                        ? c.dotColor(areaById[selectedAreaId]?.colorToken)
+                        : null,
+                    active: selectedAreaId != null,
+                    tooltip: 'Фильтр по сфере',
+                    items: <({
+                      String? value,
+                      String label,
+                      Color? dotColor,
+                      bool selected
+                    })>[
+                      (
+                        value: null,
+                        label: 'Все сферы',
+                        dotColor: null,
+                        selected: selectedAreaId == null,
+                      ),
+                      for (final area in areas)
+                        (
+                          value: area.id,
+                          label: area.name,
+                          dotColor: c.dotColor(area.colorToken),
+                          selected: selectedAreaId == area.id,
+                        ),
+                    ],
+                    onSelected: (areaId) => ref
+                        .read(selectedHabitAreaFilterProvider.notifier)
+                        .select(areaId),
+                  );
+
+            final weekPagerControl = mode != HabitScreenMode.tracker
+                ? null
+                : _WeekPagerControl(
+                    label: weekRangeLabel,
+                    isCurrentWeek: isCurrentWeek,
+                    isDesktop: isDesktop,
+                    onPrev: () => ref
+                        .read(selectedWeekStartProvider.notifier)
+                        .previousWeek(),
+                    onNext: isCurrentWeek
+                        ? null
+                        : () => ref
+                            .read(selectedWeekStartProvider.notifier)
+                            .nextWeek(),
+                    onToday: isCurrentWeek
+                        ? null
+                        : () => ref
+                            .read(selectedWeekStartProvider.notifier)
+                            .goToCurrentWeek(),
+                    onPickDate: () async {
+                      final notifier =
+                          ref.read(selectedWeekStartProvider.notifier);
+                      final picked = await showDatePicker(
+                        context: context,
+                        initialDate: DateTime(
+                          weekStart.year,
+                          weekStart.month,
+                          weekStart.day,
+                        ),
+                        firstDate: DateTime(2020),
+                        lastDate: DateTime(today.year, today.month, today.day),
+                      );
+                      if (picked != null && context.mounted) {
+                        notifier.selectWeek(
+                          LocalDate.fromDateTime(picked).startOfWeek,
+                        );
+                      }
+                    },
+                  );
+
+            final mainColumn = Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                ScreenHeader(
+                  title: 'Привычки',
+                  subtitle: mode == HabitScreenMode.tracker
+                      ? 'Трекер недели'
+                      : 'Аналитика и тепловые карты',
+                  trailing: AppButton(
+                    label: isCompact ? 'Привычка' : 'Новая привычка',
+                    icon: Icons.add_rounded,
+                    variant: AppButtonVariant.primary,
+                    size: AppButtonSize.sm,
+                    onPressed: () => showHabitEditorDialog(context),
+                  ),
                 ),
-              ),
-          ],
+                Container(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: AppSpacing.pagePadding(isDesktop),
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: c.bgCanvas,
+                    border: Border(
+                      bottom: BorderSide(color: c.borderSubtle, width: 1),
+                    ),
+                  ),
+                  child: Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: HorizontalWheelScrollView(
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              _HabitModeSwitcher(
+                                current: mode,
+                                onSelect: (m) => ref
+                                    .read(habitScreenModeProvider.notifier)
+                                    .setMode(m),
+                              ),
+                              if (areaFilterButton != null) ...<Widget>[
+                                const SizedBox(width: 8),
+                                areaFilterButton,
+                              ],
+                              if (weekPagerControl != null) ...<Widget>[
+                                const SizedBox(width: 8),
+                                weekPagerControl,
+                              ],
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: habitsAsync.hasError && !habitsAsync.hasValue
+                      ? EmptyState(
+                          icon: Icons.error_outline_rounded,
+                          title: 'Не удалось загрузить привычки',
+                          description: 'Попробуйте обновить список.',
+                          action: AppButton(
+                            label: 'Повторить',
+                            onPressed: () => ref.invalidate(habitsProvider),
+                          ),
+                        )
+                      : habitsAsync.isLoading && !habitsAsync.hasValue
+                          ? const Center(child: CircularProgressIndicator())
+                          : mode == HabitScreenMode.statistics
+                              ? HabitsStatisticsView(
+                                  habits: filteredHabits,
+                                  logsByHabit: logsByHabit,
+                                  areas: areas,
+                                  today: today,
+                                  defaultAtRiskHour: atRiskHour,
+                                  isDesktop: isDesktop,
+                                  onSelectHabit: openHabitDetails,
+                                )
+                              : (filteredHabits.isEmpty
+                                  ? (habits.isEmpty
+                                      ? EmptyState(
+                                          icon: Icons.grid_view_outlined,
+                                          title: 'Нет активных привычек',
+                                          description:
+                                              'Создайте первую привычку, чтобы отслеживать регулярность.',
+                                          action: AppButton(
+                                            label: 'Создать привычку',
+                                            variant: AppButtonVariant.primary,
+                                            onPressed: () =>
+                                                showHabitEditorDialog(context),
+                                          ),
+                                        )
+                                      : EmptyState(
+                                          icon: Icons.filter_list_off_rounded,
+                                          title:
+                                              'Нет привычек в выбранной сфере',
+                                          description:
+                                              'Сбросьте фильтр сферы, чтобы увидеть все привычки.',
+                                          action: AppButton(
+                                            label: 'Показать все',
+                                            onPressed: () => ref
+                                                .read(
+                                                  selectedHabitAreaFilterProvider
+                                                      .notifier,
+                                                )
+                                                .select(null),
+                                          ),
+                                        ))
+                                  : _buildTrackerList(
+                                      context: context,
+                                      ref: ref,
+                                      filteredHabits: filteredHabits,
+                                      logsByHabit: logsByHabit,
+                                      areaById: areaById,
+                                      weekDays: weekDays,
+                                      today: today,
+                                      atRiskHour: atRiskHour,
+                                      isCurrentWeek: isCurrentWeek,
+                                      isDesktop: isDesktop,
+                                      isCompact: isCompact,
+                                      selectedHabitId: showSideInspector
+                                          ? selectedHabitId
+                                          : null,
+                                      onOpenDetails: openHabitDetails,
+                                    )),
+                ),
+              ],
+            );
+
+            return Row(
+              children: <Widget>[
+                Expanded(child: mainColumn),
+                if (showSideInspector &&
+                    selectedHabitId != null &&
+                    habits.any((h) => h.id == selectedHabitId))
+                  SizedBox(
+                    width: AppSpacing.detailPanelWidth,
+                    child: HabitDetailPanel(
+                      habitId: selectedHabitId,
+                      onClose: () =>
+                          ref.read(selectedHabitIdProvider.notifier).select(null),
+                    ),
+                  ),
+              ],
+            );
+          },
         ),
       ),
     );
-  }
-
-  static bool _isCompletedForCurrentWeek(
-    Habit habit,
-    HabitEvaluation eval,
-  ) {
-    if (eval.isCompletedToday) return true;
-    if (eval.weeklyTarget != null &&
-        !eval.isAntiWeeklyLimit &&
-        eval.doneThisWeek >= eval.weeklyTarget!) {
-      return true;
-    }
-    return false;
   }
 
   static bool _isTodaySectionHabit(Habit habit, HabitEvaluation eval) {
@@ -472,7 +591,7 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
     if (schedule == HabitScheduleType.timesPerWeek) {
       return false;
     }
-    return eval.isDueToday;
+    return eval.isDueToday || eval.isCompletedToday;
   }
 
   Widget _buildTrackerList({
@@ -504,14 +623,11 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
     final medHabits = <Habit>[];
     final todayHabits = <Habit>[];
     final weeklyHabits = <Habit>[];
-    final bottomHabits = <Habit>[];
     if (isCurrentWeek) {
       for (final h in filteredHabits) {
         final eval = evalById[h.id]!;
         final isMed = HabitType.fromValue(h.habitType) == HabitType.medication;
-        if (_isCompletedForCurrentWeek(h, eval)) {
-          bottomHabits.add(h);
-        } else if (isMed) {
+        if (isMed) {
           medHabits.add(h);
         } else if (_isTodaySectionHabit(h, eval)) {
           todayHabits.add(h);
@@ -520,7 +636,6 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
         }
       }
       medHabits.sort((a, b) => HabitEngine.compareWithArea(a, b, areaById));
-      bottomHabits.sort((a, b) => HabitEngine.compareWithArea(a, b, areaById));
     } else {
       for (final h in filteredHabits) {
         if (HabitType.fromValue(h.habitType) == HabitType.medication) {
@@ -547,14 +662,16 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
         logsByDate: habitLogs,
         weekDays: weekDays,
         today: today,
+        isCurrentWeek: isCurrentWeek,
         area: habit.areaId != null ? areaById[habit.areaId] : null,
         selected: selectedHabitId == habit.id,
-        onTapDay: (d) => _handleDayTap(ref, habit, d),
+        onTapDay: (d) =>
+            _handleDayTap(context, ref, habit, d, habitLogs[d]),
         onToggleMedicationDose: (d, doseIdx) => ref
             .read(habitRepositoryProvider)
             .toggleMedicationDose(habit, d, doseIdx),
         onLongPressDay: (d) =>
-            _handleDayLongPress(context, ref, habit, d, habitLogs[d]),
+            _openDayActionSheet(context, ref, habit, d, habitLogs[d]),
         onEdit: () => onOpenDetails(habit.id),
       );
     }
@@ -573,6 +690,7 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
             areaById: areaById,
             weekDays: weekDays,
             today: today,
+            isCurrentWeek: isCurrentWeek,
             atRiskHour: atRiskHour,
             selectedHabitId: selectedHabitId,
             onOpenDetails: onOpenDetails,
@@ -631,70 +749,6 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
           ],
         ] else
           ...buildGroupedHabits(weeklyHabits),
-        if (isCurrentWeek && bottomHabits.isNotEmpty) ...<Widget>[
-          const SizedBox(height: 12),
-          Divider(color: c.borderSubtle, height: 1),
-          const SizedBox(height: 8),
-          InkWell(
-            borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
-            onTap: () => setState(
-              () => _completedSectionExpanded = !_completedSectionExpanded,
-            ),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-              child: Row(
-                children: <Widget>[
-                  Icon(
-                    _completedSectionExpanded
-                        ? Icons.keyboard_arrow_down_rounded
-                        : Icons.keyboard_arrow_right_rounded,
-                    size: 18,
-                    color: c.textMuted,
-                  ),
-                  const SizedBox(width: 4),
-                  Text(
-                    'Выполненные',
-                    style: AppTypography.sectionTitle(c).copyWith(
-                      color: c.textSecondary,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    '${bottomHabits.length}',
-                    style: AppTypography.meta(c),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          if (_completedSectionExpanded) ...<Widget>[
-            const SizedBox(height: 4),
-            for (final habit in bottomHabits)
-              Builder(
-                builder: (ctx) {
-                  final habitLogs =
-                      logsByHabit[habit.id] ?? const <LocalDate, HabitLog>{};
-                  return HabitMatrixRow(
-                    habit: habit,
-                    evaluation: evalById[habit.id]!,
-                    logsByDate: habitLogs,
-                    weekDays: weekDays,
-                    today: today,
-                    area:
-                        habit.areaId != null ? areaById[habit.areaId] : null,
-                    selected: selectedHabitId == habit.id,
-                    onTapDay: (d) => _handleDayTap(ref, habit, d),
-                    onToggleMedicationDose: (d, doseIdx) => ref
-                        .read(habitRepositoryProvider)
-                        .toggleMedicationDose(habit, d, doseIdx),
-                    onLongPressDay: (d) =>
-                        _handleDayLongPress(ctx, ref, habit, d, habitLogs[d]),
-                    onEdit: () => onOpenDetails(habit.id),
-                  );
-                },
-              ),
-          ],
-        ],
       ],
     );
   }
@@ -709,6 +763,7 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
     required Map<String, Area> areaById,
     required List<LocalDate> weekDays,
     required LocalDate today,
+    required bool isCurrentWeek,
     required int atRiskHour,
     required String? selectedHabitId,
     required ValueChanged<String> onOpenDetails,
@@ -745,14 +800,16 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
               logsByDate: habitLogs,
               weekDays: weekDays,
               today: today,
+              isCurrentWeek: isCurrentWeek,
               area: habit.areaId != null ? areaById[habit.areaId] : null,
               selected: selectedHabitId == habit.id,
-              onTapDay: (d) => _handleDayTap(ref, habit, d),
+              onTapDay: (d) =>
+                  _handleDayTap(ctx, ref, habit, d, habitLogs[d]),
               onToggleMedicationDose: (d, doseIdx) => ref
                   .read(habitRepositoryProvider)
                   .toggleMedicationDose(habit, d, doseIdx),
               onLongPressDay: (d) =>
-                  _handleDayLongPress(ctx, ref, habit, d, habitLogs[d]),
+                  _openDayActionSheet(ctx, ref, habit, d, habitLogs[d]),
               onEdit: () => onOpenDetails(habit.id),
             );
           },
@@ -883,6 +940,118 @@ class _MatrixWeekHeaderRow extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _WeekPagerControl extends StatelessWidget {
+  final String label;
+  final bool isCurrentWeek;
+  final bool isDesktop;
+  final VoidCallback onPrev;
+  final VoidCallback? onNext;
+  final VoidCallback? onToday;
+  final VoidCallback onPickDate;
+
+  const _WeekPagerControl({
+    required this.label,
+    required this.isCurrentWeek,
+    required this.isDesktop,
+    required this.onPrev,
+    required this.onNext,
+    required this.onToday,
+    required this.onPickDate,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final height = isDesktop
+        ? AppSpacing.controlHeightSm
+        : AppSpacing.controlHeightSmMobile;
+
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Container(
+          height: height,
+          decoration: BoxDecoration(
+            color: c.controlSurface,
+            borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
+            border: Border.all(color: c.borderSubtle, width: 1),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              AppIconButton(
+                icon: Icons.chevron_left_rounded,
+                tooltip: 'Предыдущая неделя',
+                onPressed: onPrev,
+                size: height,
+                iconSize: 18,
+              ),
+              Semantics(
+                button: true,
+                label: 'Выбрать дату недели: $label',
+                child: Tooltip(
+                  message: 'Выбрать неделю в календаре',
+                  child: InkWell(
+                    onTap: onPickDate,
+                    borderRadius: BorderRadius.circular(6),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Icon(
+                            Icons.calendar_today_rounded,
+                            size: 13,
+                            color: isCurrentWeek
+                                ? c.textSecondary
+                                : c.textPrimary,
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            label,
+                            style: AppTypography.meta(c).copyWith(
+                              fontWeight: isCurrentWeek
+                                  ? FontWeight.w400
+                                  : FontWeight.w500,
+                              color: isCurrentWeek
+                                  ? c.textSecondary
+                                  : c.textPrimary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              AppIconButton(
+                icon: Icons.chevron_right_rounded,
+                tooltip: 'Следующая неделя',
+                onPressed: onNext,
+                size: height,
+                iconSize: 18,
+                iconColor: onNext == null ? c.textMuted : c.textSecondary,
+              ),
+            ],
+          ),
+        ),
+        if (onToday != null) ...<Widget>[
+          const SizedBox(width: 6),
+          AppButton(
+            label: 'Эта неделя',
+            variant: AppButtonVariant.ghost,
+            size: AppButtonSize.sm,
+            onPressed: onToday,
+          ),
+        ],
+      ],
     );
   }
 }

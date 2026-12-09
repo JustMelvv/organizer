@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 /// Layout dimensions, corner radii, and animation curves (PLAN.md §6.2 & §7.1).
 abstract final class AppSpacing {
   // Radii
-  static const double radiusControl = 10.0;
+  static const double radiusControl = 8.0;
   static const double radiusCard = 12.0;
   static const double radiusModal = 14.0;
   static const double radiusHeatmap = 4.0;
@@ -22,7 +22,7 @@ abstract final class AppSpacing {
   static const double controlHeightSmMobile = 40.0;
   static const double controlHeightMdMobile = 46.0;
   static const double inputHeightMdMobile = 44.0;
-  static const double touchTargetMobile = 44.0;
+  static const double touchTargetMobile = 48.0;
 
   // Consistent screen horizontal gutters (4/8dp scale)
   static const double pagePaddingDesktop = xl; // 24.0
@@ -36,6 +36,13 @@ abstract final class AppSpacing {
   static const double sidebarWidth = 236.0;
   static const double sidebarCollapsedWidth = 56.0;
   static const double detailPanelWidth = 380.0;
+  static const double minContentWidthWithInspector = 560.0;
+
+  static bool canShowSideInspector(
+    double availableWidth, {
+    double panelWidth = detailPanelWidth,
+  }) =>
+      availableWidth - panelWidth >= minContentWidthWithInspector;
 
   // Motion
   static const Duration animFast = Duration(milliseconds: 120);

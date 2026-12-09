@@ -1,0 +1,168 @@
+[
+  {
+    "screen": "desktop-today",
+    "size": "1280.0x900.0",
+    "scale": 1.0,
+    "errors": []
+  },
+  {
+    "screen": "desktop-tasks",
+    "size": "1280.0x900.0",
+    "scale": 1.0,
+    "errors": []
+  },
+  {
+    "screen": "desktop-task-detail",
+    "size": "1280.0x900.0",
+    "scale": 1.0,
+    "errors": []
+  },
+  {
+    "screen": "desktop-kanban",
+    "size": "1280.0x900.0",
+    "scale": 1.0,
+    "errors": []
+  },
+  {
+    "screen": "desktop-calendar",
+    "size": "1280.0x900.0",
+    "scale": 1.0,
+    "errors": []
+  },
+  {
+    "screen": "desktop-table",
+    "size": "1280.0x900.0",
+    "scale": 1.0,
+    "errors": []
+  },
+  {
+    "screen": "desktop-habits",
+    "size": "1280.0x900.0",
+    "scale": 1.0,
+    "errors": []
+  },
+  {
+    "screen": "desktop-statistics",
+    "size": "1280.0x900.0",
+    "scale": 1.0,
+    "errors": []
+  },
+  {
+    "screen": "desktop-goals",
+    "size": "1280.0x900.0",
+    "scale": 1.0,
+    "errors": []
+  },
+  {
+    "screen": "desktop-reviews",
+    "size": "1280.0x900.0",
+    "scale": 1.0,
+    "errors": []
+  },
+  {
+    "screen": "desktop-health",
+    "size": "1280.0x900.0",
+    "scale": 1.0,
+    "errors": []
+  },
+  {
+    "screen": "desktop-correlations",
+    "size": "1280.0x900.0",
+    "scale": 1.0,
+    "errors": []
+  },
+  {
+    "screen": "desktop-settings",
+    "size": "1280.0x900.0",
+    "scale": 1.0,
+    "errors": []
+  },
+  {
+    "screen": "desktop-archive",
+    "size": "1280.0x900.0",
+    "scale": 1.0,
+    "errors": []
+  },
+  {
+    "screen": "desktop-search",
+    "size": "1280.0x900.0",
+    "scale": 1.0,
+    "errors": []
+  },
+  {
+    "screen": "mobile-today",
+    "size": "375.0x812.0",
+    "scale": 1.0,
+    "errors": []
+  },
+  {
+    "screen": "mobile-tasks",
+    "size": "375.0x812.0",
+    "scale": 1.0,
+    "errors": []
+  },
+  {
+    "screen": "mobile-calendar",
+    "size": "375.0x812.0",
+    "scale": 1.0,
+    "errors": []
+  },
+  {
+    "screen": "mobile-habits",
+    "size": "375.0x812.0",
+    "scale": 1.0,
+    "errors": []
+  },
+  {
+    "screen": "mobile-goals",
+    "size": "375.0x812.0",
+    "scale": 1.0,
+    "errors": []
+  },
+  {
+    "screen": "mobile-reviews",
+    "size": "375.0x812.0",
+    "scale": 1.0,
+    "errors": []
+  },
+  {
+    "screen": "mobile-health",
+    "size": "375.0x812.0",
+    "scale": 1.0,
+    "errors": []
+  },
+  {
+    "screen": "mobile-settings",
+    "size": "375.0x812.0",
+    "scale": 1.0,
+    "errors": []
+  },
+  {
+    "screen": "mobile-archive",
+    "size": "375.0x812.0",
+    "scale": 1.0,
+    "errors": []
+  },
+  {
+    "screen": "narrow-detail",
+    "size": "900.0x700.0",
+    "scale": 1.0,
+    "errors": []
+  },
+  {
+    "screen": "large-text-habits",
+    "size": "375.0x812.0",
+    "scale": 1.8,
+    "errors": []
+  },
+  {
+    "screen": "landscape-today",
+    "size": "812.0x375.0",
+    "scale": 1.0,
+    "errors": []
+  },
+  {
+    "scenario": "unsaved-review-period-switch",
+    "textPreserved": false
+  }
+]

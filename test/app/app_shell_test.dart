@@ -7,6 +7,7 @@ import 'package:personal_os/app/app.dart';
 import 'package:personal_os/app/shell/desktop_sidebar.dart';
 import 'package:personal_os/app/shell/mobile_bottom_nav.dart';
 import 'package:personal_os/app/theme/app_colors.dart';
+import 'package:personal_os/app/theme/app_spacing.dart';
 import 'package:personal_os/core/date/local_date.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/db/database_provider.dart';
@@ -68,7 +69,7 @@ void main() {
     expect(find.text('Цели'), findsOneWidget);
     expect(find.text('Здоровье'), findsOneWidget);
     expect(find.text('Локальный режим'), findsOneWidget);
-    expect(find.text('Синхронизировать'), findsOneWidget);
+    expect(find.byTooltip('Синхронизировать'), findsOneWidget);
     expect(find.text('Настройки'), findsOneWidget);
 
     // Switch to Tasks
@@ -153,7 +154,7 @@ void main() {
     // Open drawer and navigate to Settings
     await tester.tap(find.byIcon(Icons.menu_rounded));
     await _pumpFrames(tester);
-    expect(find.text('СФЕРЫ И ПРОЕКТЫ'), findsOneWidget);
+    expect(find.text('Сферы и проекты'), findsOneWidget);
 
     await tester.tap(find.text('Настройки'));
     await _pumpFrames(tester);
@@ -201,8 +202,10 @@ void main() {
     await _pumpFrames(tester);
     expect(find.byType(TaskDetailPanel), findsOneWidget);
 
-    // Tap delete icon in TaskDetailPanel -> confirmation dialog appears
-    await tester.tap(find.byIcon(Icons.delete_outline_rounded));
+    // Open header 'Ещё' menu -> 'Удалить' -> confirmation dialog appears
+    await tester.tap(find.byTooltip('Ещё'));
+    await _pumpFrames(tester);
+    await tester.tap(find.text('Удалить'));
     await _pumpFrames(tester);
     expect(find.text('Удалить задачу «Удалить с подтверждением»?'), findsOneWidget);
 
@@ -274,11 +277,11 @@ void main() {
     // 2. Open Drawer -> system Back closes drawer
     await tester.tap(find.byIcon(Icons.menu_rounded));
     await _pumpFrames(tester);
-    expect(find.text('СФЕРЫ И ПРОЕКТЫ'), findsOneWidget);
+    expect(find.text('Сферы и проекты'), findsOneWidget);
 
     await tester.runAsync(() => tester.binding.handlePopRoute());
     await _pumpFrames(tester);
-    expect(find.text('СФЕРЫ И ПРОЕКТЫ'), findsNothing);
+    expect(find.text('Сферы и проекты'), findsNothing);
     expect(find.byType(MobileBottomNav), findsOneWidget);
 
     // 3. Switch to Привычки, open HabitDetailPanel bottom sheet -> system Back closes sheet
@@ -292,6 +295,196 @@ void main() {
     await _pumpFrames(tester);
     expect(find.byType(HabitDetailPanel), findsNothing);
     expect(find.text('Утренняя зарядка'), findsOneWidget);
+
+    await _unmountAndClose(tester, db);
+  });
+
+  testWidgets(
+      'Mobile deleting habit, archiving habit, or deleting area never causes black screen',
+      (tester) async {
+    late AppDatabase db;
+    late SyncCoordinator sync;
+
+    await tester.runAsync(() async {
+      db = AppDatabase(NativeDatabase.memory());
+      sync = SyncCoordinator(db: db);
+      final taskRepo = TaskRepository(db: db, sync: sync);
+      final habitRepo = HabitRepository(db: db, sync: sync);
+      await taskRepo.createArea(name: 'Работа', colorToken: 'sage');
+      await habitRepo.createHabit(
+        name: 'Привычка удалить',
+        anchorDate: LocalDate.today(),
+      );
+      await habitRepo.createHabit(
+        name: 'Привычка архив',
+        anchorDate: LocalDate.today(),
+      );
+    });
+
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          databaseProvider.overrideWithValue(db),
+          syncCoordinatorProvider.overrideWithValue(sync),
+        ],
+        child: const PersonalOsApp(),
+      ),
+    );
+    await _pumpFrames(tester);
+
+    // 1. Delete habit from mobile HabitDetailPanel -> HabitEditorDialog
+    await tester.tap(find.text('Привычки'));
+    await _pumpFrames(tester);
+    await tester.tap(find.text('Привычка удалить'));
+    await _pumpFrames(tester);
+    expect(find.byType(HabitDetailPanel), findsOneWidget);
+
+    await tester.drag(
+      find.descendant(
+        of: find.byType(HabitDetailPanel),
+        matching: find.byType(ListView),
+      ),
+      const Offset(0, -300),
+    );
+    await _pumpFrames(tester);
+    await tester.tap(find.text('Редактировать'));
+    await _pumpFrames(tester);
+    await tester.tap(find.byIcon(Icons.delete_outline_rounded));
+    await _pumpFrames(tester);
+    await tester.tap(find.text('Удалить'));
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 120)),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byType(HabitDetailPanel), findsNothing);
+    expect(find.byType(MobileBottomNav), findsOneWidget);
+    expect(find.text('Привычка удалить'), findsNothing);
+    expect(find.text('Привычка архив'), findsOneWidget);
+
+    // 2. Archive habit from mobile HabitDetailPanel
+    await tester.tap(find.text('Привычка архив'));
+    await _pumpFrames(tester);
+    await tester.drag(
+      find.descendant(
+        of: find.byType(HabitDetailPanel),
+        matching: find.byType(ListView),
+      ),
+      const Offset(0, -300),
+    );
+    await _pumpFrames(tester);
+    await tester.tap(find.text('В архив'));
+    await _pumpFrames(tester);
+    // Confirm dialog also has 'В архив' button (last match)
+    await tester.tap(find.text('В архив').last);
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 120)),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byType(HabitDetailPanel), findsNothing);
+    expect(find.byType(MobileBottomNav), findsOneWidget);
+    expect(find.text('Привычка архив'), findsNothing);
+
+    // 3. Delete area from MobileDrawer (via Edit dialog -> Удалить)
+    await tester.tap(find.text('Задачи'));
+    await _pumpFrames(tester);
+    await tester.tap(find.byIcon(Icons.menu_rounded));
+    await _pumpFrames(tester);
+    expect(find.text('Работа'), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.edit_outlined).first);
+    await _pumpFrames(tester);
+    await tester.tap(find.text('Удалить'));
+    await _pumpFrames(tester);
+    await tester.tap(find.text('Удалить').last);
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 120)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Работа'), findsNothing);
+
+    await tester.runAsync(() => tester.binding.handlePopRoute());
+    await _pumpFrames(tester);
+    expect(find.byType(MobileBottomNav), findsOneWidget);
+
+    await _unmountAndClose(tester, db);
+  });
+
+  test('AppSpacing.canShowSideInspector enforces >= 560px content width', () {
+    // At 840 / 900 / 1024px with expanded 236px sidebar -> remaining <= 788px,
+    // minus 380px inspector < 560px => false.
+    expect(AppSpacing.canShowSideInspector(840 - 236), isFalse);
+    expect(AppSpacing.canShowSideInspector(900 - 236), isFalse);
+    expect(AppSpacing.canShowSideInspector(1024 - 236), isFalse);
+    // At 1024px with collapsed 56px sidebar -> 968 - 380 = 588 >= 560 => true.
+    expect(AppSpacing.canShowSideInspector(1024 - 56), isTrue);
+    // At 1280px with expanded 236px sidebar -> 1044 - 380 = 664 >= 560 => true.
+    expect(AppSpacing.canShowSideInspector(1280 - 236), isTrue);
+  });
+
+  testWidgets(
+      'UX-25: Command Palette puts matching tasks first and create at bottom unless > prefix',
+      (tester) async {
+    late AppDatabase db;
+    late SyncCoordinator sync;
+
+    await tester.runAsync(() async {
+      db = AppDatabase(NativeDatabase.memory());
+      sync = SyncCoordinator(db: db);
+      final taskRepo = TaskRepository(db: db, sync: sync);
+      await taskRepo.createTask(title: 'Купить молоко');
+    });
+
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          databaseProvider.overrideWithValue(db),
+          syncCoordinatorProvider.overrideWithValue(sync),
+        ],
+        child: const PersonalOsApp(),
+      ),
+    );
+    await _pumpFrames(tester);
+
+    // Open Command Palette via sidebar button
+    await tester.tap(find.text('Поиск...'));
+    await _pumpFrames(tester);
+
+    await tester.enterText(find.byType(TextField).last, 'молоко');
+    await _pumpFrames(tester);
+
+    // Match appears AND fallback create appears at bottom (not 'Добавить: «молоко»')
+    expect(find.text('Купить молоко'), findsOneWidget);
+    expect(find.text('Создать задачу: «молоко»'), findsOneWidget);
+
+    // Pressing Enter opens the matched task instead of creating a duplicate
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await _pumpFrames(tester);
+    expect(find.byType(TaskDetailPanel), findsOneWidget);
+    final tasksAfterSearch = await tester.runAsync(
+      () => db.select(db.tasks).get(),
+    );
+    expect(tasksAfterSearch!.length, 1);
+
+    // With explicit '>' prefix, create appears first
+    await tester.tap(find.text('Поиск...'));
+    await _pumpFrames(tester);
+    await tester.enterText(find.byType(TextField).last, '> Новая с >');
+    await _pumpFrames(tester);
+    expect(find.text('Добавить: «Новая с >»'), findsOneWidget);
 
     await _unmountAndClose(tester, db);
   });

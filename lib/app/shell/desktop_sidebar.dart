@@ -5,8 +5,8 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/widgets/app_brand_mark.dart';
 import '../../core/widgets/color_dot.dart';
 import '../../data/db/app_database.dart';
-import '../../data/sync/sync_providers.dart';
-import '../../data/sync/sync_status.dart';
+import '../../features/goals/presentation/goals_providers.dart';
+import '../../features/habits/presentation/habits_providers.dart';
 import '../../features/tasks/presentation/tasks_providers.dart';
 import '../../features/tasks/presentation/widgets/project_area_dialogs.dart';
 import '../../platform/windows/windows_desktop_service.dart';
@@ -57,8 +57,6 @@ class DesktopSidebar extends ConsumerWidget {
         ref.watch(projectsProvider).asData?.value ?? const <Project>[];
     final activeScope = ref.watch(taskListScopeProvider);
     final uiPrefs = ref.watch(uiPrefsProvider);
-    final syncStatus = ref.watch(syncStatusProvider);
-    final isSyncing = syncStatus.state == SyncConnectionState.syncing;
     final repo = ref.read(taskRepositoryProvider);
 
     final areaById = <String, Area>{for (final a in areas) a.id: a};
@@ -154,10 +152,10 @@ class DesktopSidebar extends ConsumerWidget {
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 10),
                     child: Text(
-                      'СФЕРЫ И ПРОЕКТЫ',
+                      'Сферы и проекты',
                       style: AppTypography.meta(c).copyWith(
-                        fontSize: 11,
-                        letterSpacing: 0.2,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w500,
                         color: c.textMuted,
                       ),
                     ),
@@ -177,6 +175,38 @@ class DesktopSidebar extends ConsumerWidget {
                             currentBranchIndex == tasksBranchIndex &&
                                 activeScope == areaScope;
 
+                        Future<bool> handleDeleteArea() async {
+                          final confirmed = await showConfirmDeleteDialog(
+                            ctx,
+                            title: 'Удалить сферу «${area.name}»?',
+                            message:
+                                'Сфера будет удалена. Проекты и задачи в ней сохранятся.',
+                          );
+                          if (!confirmed) return false;
+                          if (activeScope == areaScope) {
+                            ref
+                                .read(taskListScopeProvider.notifier)
+                                .setScope(const TaskListScope.inbox());
+                          }
+                          if (ref.read(selectedHabitAreaFilterProvider) ==
+                              area.id) {
+                            ref
+                                .read(selectedHabitAreaFilterProvider.notifier)
+                                .select(null);
+                          }
+                          if (ref.read(selectedGoalAreaFilterProvider) ==
+                              area.id) {
+                            ref
+                                .read(selectedGoalAreaFilterProvider.notifier)
+                                .select(null);
+                          }
+                          ref
+                              .read(uiPrefsProvider.notifier)
+                              .removeScopeKey(areaKey);
+                          await repo.deleteArea(area.id);
+                          return true;
+                        }
+
                         Future<void> handleEditArea() => showEditAreaDialog(
                               ctx,
                               area: area,
@@ -185,26 +215,8 @@ class DesktopSidebar extends ConsumerWidget {
                                 name: name,
                                 colorToken: color,
                               ),
+                              onDelete: handleDeleteArea,
                             );
-
-                        Future<void> handleDeleteArea() async {
-                          final confirmed = await showConfirmDeleteDialog(
-                            ctx,
-                            title: 'Удалить сферу «${area.name}»?',
-                            message:
-                                'Сфера будет удалена. Проекты и задачи в ней сохранятся.',
-                          );
-                          if (!confirmed) return;
-                          if (activeScope == areaScope) {
-                            ref
-                                .read(taskListScopeProvider.notifier)
-                                .setScope(const TaskListScope.inbox());
-                          }
-                          ref
-                              .read(uiPrefsProvider.notifier)
-                              .removeScopeKey(areaKey);
-                          await repo.deleteArea(area.id);
-                        }
 
                         Widget buildProjectRow(Project proj) {
                           final projKey = 'project:${proj.id}';
@@ -212,6 +224,26 @@ class DesktopSidebar extends ConsumerWidget {
                           final isProjSelected =
                               currentBranchIndex == tasksBranchIndex &&
                                   activeScope == projScope;
+
+                          Future<bool> handleDeleteProj() async {
+                            final confirmed = await showConfirmDeleteDialog(
+                              ctx,
+                              title: 'Удалить проект «${proj.name}»?',
+                              message:
+                                  'Проект и его секции будут удалены. Задачи сохранятся.',
+                            );
+                            if (!confirmed) return false;
+                            if (activeScope == projScope) {
+                              ref
+                                  .read(taskListScopeProvider.notifier)
+                                  .setScope(const TaskListScope.inbox());
+                            }
+                            ref
+                                .read(uiPrefsProvider.notifier)
+                                .removeScopeKey(projKey);
+                            await repo.deleteProject(proj.id);
+                            return true;
+                          }
 
                           Future<void> handleEditProj() =>
                               showEditProjectDialog(
@@ -232,33 +264,14 @@ class DesktopSidebar extends ConsumerWidget {
                                         .setAreaCollapsed(nextAreaId, false);
                                   }
                                 },
+                                onDelete: handleDeleteProj,
                               );
-
-                          Future<void> handleDeleteProj() async {
-                            final confirmed = await showConfirmDeleteDialog(
-                              ctx,
-                              title: 'Удалить проект «${proj.name}»?',
-                              message:
-                                  'Проект и его секции будут удалены. Задачи сохранятся.',
-                            );
-                            if (!confirmed) return;
-                            if (activeScope == projScope) {
-                              ref
-                                  .read(taskListScopeProvider.notifier)
-                                  .setScope(const TaskListScope.inbox());
-                            }
-                            ref
-                                .read(uiPrefsProvider.notifier)
-                                .removeScopeKey(projKey);
-                            await repo.deleteProject(proj.id);
-                          }
 
                           Widget buildItem({bool highlightDrop = false}) {
                             return _SidebarSubItem(
                               label: proj.name,
                               colorToken: proj.colorToken,
-                              icon: Icons.folder_outlined,
-                              indent: 22,
+                              indent: 26,
                               selected: isProjSelected,
                               highlightDrop: highlightDrop,
                               onTap: () {
@@ -268,7 +281,6 @@ class DesktopSidebar extends ConsumerWidget {
                                 onSelectBranch(tasksBranchIndex);
                               },
                               onEdit: handleEditProj,
-                              onDelete: handleDeleteProj,
                             );
                           }
 
@@ -326,7 +338,7 @@ class DesktopSidebar extends ConsumerWidget {
                           return _SidebarSubItem(
                             label: area.name,
                             colorToken: area.colorToken,
-                            icon: Icons.workspaces_outlined,
+                            reserveExpandSpace: true,
                             hasChildren: childProjects.isNotEmpty,
                             isExpanded: !isAreaCollapsed,
                             trailingCount:
@@ -347,7 +359,6 @@ class DesktopSidebar extends ConsumerWidget {
                               onSelectBranch(tasksBranchIndex);
                             },
                             onEdit: handleEditArea,
-                            onDelete: handleDeleteArea,
                           );
                         }
 
@@ -441,11 +452,10 @@ class DesktopSidebar extends ConsumerWidget {
                                     const EdgeInsets.fromLTRB(10, 8, 10, 4),
                                 child: Text(
                                   highlighted
-                                      ? 'ОТКРЕПИТЬ ОТ СФЕРЫ'
-                                      : 'БЕЗ СФЕРЫ',
+                                      ? 'Открепить от сферы'
+                                      : 'Без сферы',
                                   style: AppTypography.meta(c).copyWith(
-                                    fontSize: 10,
-                                    letterSpacing: 0.5,
+                                    fontSize: 11,
                                     color: highlighted
                                         ? c.accentPrimary
                                         : c.textMuted,
@@ -468,7 +478,7 @@ class DesktopSidebar extends ConsumerWidget {
                                     return _SidebarSubItem(
                                       label: proj.name,
                                       colorToken: proj.colorToken,
-                                      icon: Icons.folder_outlined,
+                                      reserveExpandSpace: true,
                                       selected: isProjSelected,
                                       highlightDrop: highlightDrop,
                                       onTap: () {
@@ -504,31 +514,32 @@ class DesktopSidebar extends ConsumerWidget {
                                                 );
                                           }
                                         },
-                                      ),
-                                      onDelete: () async {
-                                        final confirmed =
-                                            await showConfirmDeleteDialog(
-                                          ctx,
-                                          title:
-                                              'Удалить проект «${proj.name}»?',
-                                          message:
-                                              'Проект и его секции будут удалены. Задачи сохранятся.',
-                                        );
-                                        if (!confirmed) return;
-                                        if (activeScope == projScope) {
+                                        onDelete: () async {
+                                          final confirmed =
+                                              await showConfirmDeleteDialog(
+                                            ctx,
+                                            title:
+                                                'Удалить проект «${proj.name}»?',
+                                            message:
+                                                'Проект и его секции будут удалены. Задачи сохранятся.',
+                                          );
+                                          if (!confirmed) return false;
+                                          if (activeScope == projScope) {
+                                            ref
+                                                .read(
+                                                  taskListScopeProvider.notifier,
+                                                )
+                                                .setScope(
+                                                  const TaskListScope.inbox(),
+                                                );
+                                          }
                                           ref
-                                              .read(
-                                                taskListScopeProvider.notifier,
-                                              )
-                                              .setScope(
-                                                const TaskListScope.inbox(),
-                                              );
-                                        }
-                                        ref
-                                            .read(uiPrefsProvider.notifier)
-                                            .removeScopeKey(projKey);
-                                        await repo.deleteProject(proj.id);
-                                      },
+                                              .read(uiPrefsProvider.notifier)
+                                              .removeScopeKey(projKey);
+                                          await repo.deleteProject(proj.id);
+                                          return true;
+                                        },
+                                      ),
                                     );
                                   }
 
@@ -624,15 +635,6 @@ class DesktopSidebar extends ConsumerWidget {
                 SyncStatusIndicator(
                   compact: collapsed,
                   onTap: onOpenSettings,
-                ),
-                const SizedBox(height: 2),
-                _SidebarNavItem(
-                  icon: Icons.sync_rounded,
-                  activeIcon: Icons.sync_rounded,
-                  label: isSyncing ? 'Синхронизация...' : 'Синхронизировать',
-                  selected: isSyncing,
-                  collapsed: collapsed,
-                  onTap: () => ref.read(syncCoordinatorProvider).syncNow(),
                 ),
                 const SizedBox(height: 2),
                 _SidebarNavItem(
@@ -772,19 +774,12 @@ class _NewTaskActionButtonState extends State<_NewTaskActionButton> {
                 horizontal: widget.collapsed ? 0 : 10,
               ),
               decoration: BoxDecoration(
-                color: _hovered
-                    ? Color.alphaBlend(
-                        c.accentPrimary.withValues(alpha: c.isLight ? 0.06 : 0.12),
-                        c.isLight ? c.bgCanvas : c.bgSurface3,
-                      )
-                    : (c.isLight ? c.bgCanvas : c.bgSurface2),
+                color: _hovered ? c.hoverFill : c.controlSurface,
                 borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
                 border: Border.all(
                   color: _focused
                       ? c.accentPrimary
-                      : (_hovered
-                          ? c.accentPrimary.withValues(alpha: c.isLight ? 0.42 : 0.55)
-                          : (c.isLight ? c.borderStrong : c.borderStrong)),
+                      : (_hovered ? c.borderStrong : c.borderSubtle),
                   width: _focused ? 1.5 : 1,
                 ),
               ),
@@ -793,7 +788,7 @@ class _NewTaskActionButtonState extends State<_NewTaskActionButton> {
                     ? MainAxisAlignment.center
                     : MainAxisAlignment.start,
                 children: <Widget>[
-                  Icon(Icons.add_rounded, size: 16, color: c.accentPrimary),
+                  Icon(Icons.add_rounded, size: 16, color: c.textPrimary),
                   if (!widget.collapsed) ...<Widget>[
                     const SizedBox(width: 8),
                     Expanded(
@@ -1055,7 +1050,7 @@ class _SidebarNavItemState extends State<_SidebarNavItem> {
             : c.bgSurface2.withValues(alpha: 0));
 
     final Color fg = widget.selected
-        ? (c.isLight ? c.accentPrimary : c.textPrimary)
+        ? c.textPrimary
         : (_hovered ? c.textPrimary : c.textSecondary);
 
     final item = AnimatedContainer(
@@ -1067,11 +1062,7 @@ class _SidebarNavItemState extends State<_SidebarNavItem> {
         color: bg,
         borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
         border: Border.all(
-          color: _focused
-              ? c.accentPrimary
-              : (widget.selected
-                  ? c.accentPrimary.withValues(alpha: c.isLight ? 0.22 : 0.35)
-                  : c.accentPrimary.withValues(alpha: 0)),
+          color: _focused ? c.accentPrimary : c.borderSubtle.withValues(alpha: 0),
           width: _focused ? 1.5 : 1,
         ),
       ),
@@ -1155,8 +1146,8 @@ class _SidebarNavItemState extends State<_SidebarNavItem> {
 class _SidebarSubItem extends StatefulWidget {
   final String label;
   final String? colorToken;
-  final IconData icon;
   final double indent;
+  final bool reserveExpandSpace;
   final bool hasChildren;
   final bool isExpanded;
   final int? trailingCount;
@@ -1165,22 +1156,20 @@ class _SidebarSubItem extends StatefulWidget {
   final bool highlightDrop;
   final VoidCallback onTap;
   final VoidCallback? onEdit;
-  final VoidCallback? onDelete;
 
   const _SidebarSubItem({
     required this.label,
     required this.selected,
     required this.onTap,
     this.colorToken,
-    this.icon = Icons.folder_outlined,
     this.indent = 10,
+    this.reserveExpandSpace = false,
     this.hasChildren = false,
     this.isExpanded = false,
     this.trailingCount,
     this.onToggleExpand,
     this.highlightDrop = false,
     this.onEdit,
-    this.onDelete,
   });
 
   @override
@@ -1200,6 +1189,8 @@ class _SidebarSubItemState extends State<_SidebarSubItem> {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: widget.onTap,
+        onSecondaryTapDown:
+            widget.onEdit != null ? (_) => widget.onEdit!() : null,
         child: Container(
           height: 32,
           padding: EdgeInsets.only(left: widget.indent, right: 8),
@@ -1218,37 +1209,31 @@ class _SidebarSubItemState extends State<_SidebarSubItem> {
               color: widget.highlightDrop
                   ? c.accentPrimary
                   : (widget.selected
-                      ? (c.isLight
-                          ? c.accentPrimary.withValues(alpha: 0.22)
-                          : c.borderSubtle)
+                      ? c.borderSubtle
                       : c.borderSubtle.withValues(alpha: 0)),
               width: 1,
             ),
           ),
           child: Row(
             children: <Widget>[
-              if (widget.hasChildren && widget.onToggleExpand != null)
-                GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: widget.onToggleExpand,
-                  child: Padding(
-                    padding: const EdgeInsets.only(right: 4),
-                    child: Icon(
-                      widget.isExpanded
-                          ? Icons.keyboard_arrow_down_rounded
-                          : Icons.keyboard_arrow_right_rounded,
-                      size: 15,
-                      color: c.textMuted,
-                    ),
-                  ),
+              if (widget.reserveExpandSpace)
+                SizedBox(
+                  width: 20,
+                  child: widget.hasChildren && widget.onToggleExpand != null
+                      ? GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: widget.onToggleExpand,
+                          child: Icon(
+                            widget.isExpanded
+                                ? Icons.keyboard_arrow_down_rounded
+                                : Icons.keyboard_arrow_right_rounded,
+                            size: 15,
+                            color: c.textMuted,
+                          ),
+                        )
+                      : null,
                 ),
-              Icon(
-                widget.icon,
-                size: 14,
-                color: widget.selected ? c.accentPrimary : c.textMuted,
-              ),
-              const SizedBox(width: 7),
-              ColorDot(token: widget.colorToken, size: 6),
+              ColorDot(token: widget.colorToken, size: 7),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
@@ -1280,22 +1265,6 @@ class _SidebarSubItemState extends State<_SidebarSubItem> {
                       child: Icon(
                         Icons.edit_outlined,
                         size: 13.5,
-                        color: c.textSecondary,
-                      ),
-                    ),
-                  ),
-                ),
-              if (_hovered && widget.onDelete != null)
-                Tooltip(
-                  message: 'Удалить',
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: widget.onDelete,
-                    child: Padding(
-                      padding: const EdgeInsets.only(left: 4),
-                      child: Icon(
-                        Icons.delete_outline_rounded,
-                        size: 14,
                         color: c.textSecondary,
                       ),
                     ),

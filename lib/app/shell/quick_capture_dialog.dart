@@ -13,6 +13,8 @@ import '../theme/app_typography.dart';
 Future<void> showQuickCaptureDialog(
   BuildContext context, {
   LocalDate? defaultScheduledDate,
+  String? defaultAreaId,
+  String? defaultProjectId,
 }) {
   final isLight = context.colors.isLight;
   return showDialog<void>(
@@ -20,14 +22,22 @@ Future<void> showQuickCaptureDialog(
     barrierColor: Colors.black.withValues(alpha: isLight ? 0.35 : 0.72),
     builder: (ctx) => _QuickCaptureDialog(
       defaultScheduledDate: defaultScheduledDate,
+      defaultAreaId: defaultAreaId,
+      defaultProjectId: defaultProjectId,
     ),
   );
 }
 
 class _QuickCaptureDialog extends StatelessWidget {
   final LocalDate? defaultScheduledDate;
+  final String? defaultAreaId;
+  final String? defaultProjectId;
 
-  const _QuickCaptureDialog({this.defaultScheduledDate});
+  const _QuickCaptureDialog({
+    this.defaultScheduledDate,
+    this.defaultAreaId,
+    this.defaultProjectId,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -95,11 +105,12 @@ class _QuickCaptureDialog extends StatelessWidget {
                   const SizedBox(height: 12),
                   QuickCaptureInput(
                     autofocus: true,
-                    hintText:
-                        'Например: Оплатить счета завтра в 10:00 до пт !важно #дом @Личное',
+                    hintText: 'Название, дата, время, #тег, @проект',
                     submitLabel: 'Создать',
                     defaultStatus: TaskStatus.todo,
                     defaultScheduledDate: defaultScheduledDate,
+                    defaultAreaId: defaultAreaId,
+                    defaultProjectId: defaultProjectId,
                     onCreated: () {
                       if (Navigator.of(context).canPop()) {
                         Navigator.of(context).pop();

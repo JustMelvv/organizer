@@ -19,6 +19,9 @@ class TaskRow extends StatefulWidget {
   final int autoUrgentDays;
   final LocalDate today;
   final bool selected;
+  final LocalDate? hideScheduledDateIf;
+  final String? hideProjectId;
+  final String? hideAreaId;
   final VoidCallback onToggleComplete;
   final VoidCallback onTap;
   final VoidCallback? onDoubleTap;
@@ -38,6 +41,9 @@ class TaskRow extends StatefulWidget {
     this.subtaskTotal = 0,
     this.autoUrgentDays = 2,
     this.selected = false,
+    this.hideScheduledDateIf,
+    this.hideProjectId,
+    this.hideAreaId,
     this.onDelete,
   });
 
@@ -60,19 +66,36 @@ class _TaskRowState extends State<TaskRow> {
     );
     final effectiveUrgent = widget.task.isUrgent || autoUrgent;
     final scheduled = LocalDate.tryParse(widget.task.scheduledDate);
+    final visibleScheduled = scheduled != null &&
+            (widget.hideScheduledDateIf == null ||
+                scheduled != widget.hideScheduledDateIf)
+        ? scheduled
+        : null;
     final deadline = LocalDate.tryParse(widget.task.deadline);
     final isOverdueNow = TaskViewPredicates.isOverdue(widget.task, widget.today);
     final hasRecurrence =
         RecurrenceRule.tryParse(widget.task.recurrenceJson) != null;
 
-    final dotToken = widget.project?.colorToken ?? widget.area?.colorToken;
-    final contextLabel = widget.project?.name ?? widget.area?.name;
+    final String? dotToken;
+    final String? contextLabel;
+    if (widget.project != null) {
+      final hidden = widget.hideProjectId == widget.project!.id;
+      dotToken = hidden ? null : widget.project!.colorToken;
+      contextLabel = hidden ? null : widget.project!.name;
+    } else if (widget.area != null) {
+      final hidden = widget.hideAreaId == widget.area!.id;
+      dotToken = hidden ? null : widget.area!.colorToken;
+      contextLabel = hidden ? null : widget.area!.name;
+    } else {
+      dotToken = null;
+      contextLabel = null;
+    }
 
     final bg = widget.selected
         ? (c.isLight ? c.activeFill : c.bgSurface2)
         : (_hovered ? c.bgSurface1 : c.bgCanvas);
     final border = widget.selected
-        ? (c.isLight ? c.accentPrimary.withValues(alpha: 0.35) : c.borderStrong)
+        ? c.borderStrong
         : (_hovered ? c.borderSubtle : c.borderSubtle.withValues(alpha: 0));
 
     return MouseRegion(
@@ -102,7 +125,7 @@ class _TaskRowState extends State<TaskRow> {
                   child: Icon(
                     Icons.event_rounded,
                     size: 18,
-                    color: c.accentPrimary,
+                    color: c.textSecondary,
                   ),
                 )
               else
@@ -135,30 +158,6 @@ class _TaskRowState extends State<TaskRow> {
                             ),
                           ),
                         ),
-                        if (widget.task.isEvent) ...<Widget>[
-                          const SizedBox(width: 6),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: c.accentPrimary.withValues(alpha: 0.14),
-                              borderRadius: BorderRadius.circular(5),
-                              border: Border.all(
-                                color: c.accentPrimary.withValues(alpha: 0.35),
-                                width: 1,
-                              ),
-                            ),
-                            child: Text(
-                              'Событие',
-                              style: AppTypography.meta(c).copyWith(
-                                fontSize: 10.5,
-                                color: c.accentPrimary,
-                              ),
-                            ),
-                          ),
-                        ],
                         if (widget.task.isImportant) ...<Widget>[
                           const SizedBox(width: 6),
                           Icon(
@@ -190,7 +189,7 @@ class _TaskRowState extends State<TaskRow> {
                     ),
                     if (_hasMetadata(
                       contextLabel: contextLabel,
-                      scheduled: scheduled,
+                      scheduled: visibleScheduled,
                       deadline: deadline,
                       hasRecurrence: hasRecurrence,
                     )) ...<Widget>[
@@ -212,16 +211,16 @@ class _TaskRowState extends State<TaskRow> {
                                 ),
                               ],
                             ),
-                          if (scheduled != null)
+                          if (visibleScheduled != null)
                             _DateChip(
                               icon: Icons.event_outlined,
-                              label: scheduled.formatRelativeRussian(
+                              label: visibleScheduled.formatRelativeRussian(
                                 relativeTo: widget.today,
                               ),
                               color: !widget.task.isEvent &&
                                       !isClosed &&
-                                      (scheduled < widget.today ||
-                                          (scheduled == widget.today &&
+                                      (visibleScheduled < widget.today ||
+                                          (visibleScheduled == widget.today &&
                                               isOverdueNow))
                                   ? c.semanticDanger
                                   : c.textSecondary,
@@ -232,14 +231,13 @@ class _TaskRowState extends State<TaskRow> {
                               label: widget.task.scheduledTime!,
                               color: isOverdueNow
                                   ? c.semanticDanger
-                                  : c.accentPrimary,
+                                  : c.textSecondary,
                             ),
                           if (deadline != null)
                             _DateChip(
                               icon: Icons.flag_rounded,
-                              label: deadline.formatRelativeRussian(
-                                relativeTo: widget.today,
-                              ),
+                              label:
+                                  'До ${deadline.formatRelativeRussian(relativeTo: widget.today)}',
                               color: !isClosed
                                   ? c.semanticDanger
                                   : c.textSecondary,
@@ -270,13 +268,13 @@ class _TaskRowState extends State<TaskRow> {
                             Icon(
                               Icons.loop_rounded,
                               size: 13,
-                              color: c.accentPrimary,
+                              color: c.textMuted,
                             ),
                           for (final tag in widget.tags.take(3))
                             Text(
                               '#${tag.name}',
                               style: AppTypography.meta(c).copyWith(
-                                color: c.dotColor(tag.colorToken),
+                                color: c.dotTextColor(tag.colorToken),
                               ),
                             ),
                         ],
@@ -285,24 +283,6 @@ class _TaskRowState extends State<TaskRow> {
                   ],
                 ),
               ),
-              if (_hovered && widget.onDelete != null) ...<Widget>[
-                const SizedBox(width: 6),
-                Tooltip(
-                  message: 'Удалить задачу',
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: widget.onDelete,
-                    child: Padding(
-                      padding: const EdgeInsets.all(4),
-                      child: Icon(
-                        Icons.delete_outline_rounded,
-                        size: 16,
-                        color: c.textMuted,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
             ],
           ),
         ),

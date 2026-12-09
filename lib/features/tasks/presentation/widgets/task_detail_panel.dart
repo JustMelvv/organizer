@@ -117,11 +117,16 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
   bool _recurrenceExpanded = false;
   bool _remindersExpanded = false;
   bool _tagsExpanded = false;
+  bool _showExtraProperties = false;
+  bool _submittingSubtask = false;
+  String? _subtaskError;
   int _customReminderUnitFactor = 1440; // 1 = min, 60 = hour, 1440 = day
   bool _autoClosed = false;
   String? _loadedTaskId;
   String _lastSyncedTitle = '';
   String _lastSyncedDesc = '';
+  int _descRevision = 0;
+  String? _descSaveError;
   Timer? _descSaveTimer;
   String? _pendingDescTaskId;
 
@@ -180,6 +185,10 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
 
   void _scheduleDescriptionSave(Task task) {
     _pendingDescTaskId = task.id;
+    _descRevision++;
+    if (_descSaveError != null && mounted) {
+      setState(() => _descSaveError = null);
+    }
     _descSaveTimer?.cancel();
     _descSaveTimer = Timer(const Duration(milliseconds: 400), () {
       unawaited(_flushDescriptionSave());
@@ -193,14 +202,32 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
     if (taskId == null) return;
     _pendingDescTaskId = null;
 
+    final rev = _descRevision;
     final raw = _descController.text;
     final next = raw.trim().isEmpty ? null : raw;
     final nextNormalized = next ?? '';
-    if (nextNormalized == _lastSyncedDesc) return;
-    _lastSyncedDesc = nextNormalized;
-    await ref.read(taskRepositoryProvider).patchTask(taskId, <String, Object?>{
-      'descriptionMd': next,
-    });
+    if (nextNormalized == _lastSyncedDesc && _descSaveError == null) return;
+    try {
+      await ref.read(taskRepositoryProvider).patchTask(taskId, <String, Object?>{
+        'descriptionMd': next,
+      });
+      _lastSyncedDesc = nextNormalized;
+      if (mounted && _descSaveError != null) {
+        setState(() => _descSaveError = null);
+      }
+      if (rev != _descRevision) {
+        _pendingDescTaskId = taskId;
+        _descSaveTimer?.cancel();
+        _descSaveTimer = Timer(const Duration(milliseconds: 300), () {
+          unawaited(_flushDescriptionSave());
+        });
+      }
+    } catch (_) {
+      _pendingDescTaskId = taskId;
+      if (mounted) {
+        setState(() => _descSaveError = 'Ошибка сохранения заметки');
+      }
+    }
   }
 
   Future<void> _saveDescription(Task task) async {
@@ -439,46 +466,6 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
                       ),
                     ),
                   ),
-                const SizedBox(width: 6),
-                // Switch Task <-> Event
-                GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () => repo.patchTask(task.id, <String, Object?>{
-                    'isEvent': !task.isEvent,
-                    if (!task.isEvent &&
-                        task.scheduledDate == null &&
-                        task.deadline != null) ...<String, Object?>{
-                      'scheduledDate': task.deadline,
-                      'deadline': null,
-                    },
-                    if (!task.isEvent) 'suppressAutoUrgent': false,
-                  }),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color: task.isEvent
-                          ? c.accentPrimary
-                              .withValues(alpha: c.isLight ? 0.10 : 0.14)
-                          : (c.isLight ? c.bgCanvas : c.bgSurface2),
-                      borderRadius: BorderRadius.circular(6),
-                      border: Border.all(
-                        color: task.isEvent
-                            ? c.accentPrimary.withValues(alpha: 0.45)
-                            : c.borderSubtle,
-                      ),
-                    ),
-                    child: Text(
-                      task.isEvent ? 'В задачу' : 'Событие',
-                      style: AppTypography.meta(c).copyWith(
-                        fontSize: 11,
-                        color: task.isEvent ? c.accentPrimary : c.textSecondary,
-                      ),
-                    ),
-                  ),
-                ),
                 const Spacer(),
                 if (!widget.fullPage && (isDesktop || widget.onExpand != null))
                   IconButton(
@@ -506,34 +493,94 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
                       }
                     },
                   ),
-                IconButton(
-                  tooltip: 'Удалить',
-                  style: IconButton.styleFrom(
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    minimumSize: const Size(28, 28),
-                    fixedSize: const Size(28, 28),
-                    padding: EdgeInsets.zero,
-                  ),
-                  icon: Icon(
-                    Icons.delete_outline_rounded,
-                    size: 17,
-                    color: c.textSecondary,
-                  ),
-                  onPressed: () async {
-                    final confirmed = await showConfirmDeleteDialog(
-                      context,
-                      title: task.isEvent
-                          ? 'Удалить событие «${task.title}»?'
-                          : 'Удалить задачу «${task.title}»?',
-                      message: 'Это действие нельзя отменить.',
-                    );
-                    if (!confirmed || !mounted) return;
-                    _autoClosed = true;
-                    await repo.deleteTask(task.id);
-                    if (mounted) {
-                      widget.onClose();
+                PopupMenuButton<String>(
+                  color: c.bgSurface2,
+                  tooltip: 'Ещё',
+                  onSelected: (action) async {
+                    if (action == 'toggle_event') {
+                      await repo.patchTask(task.id, <String, Object?>{
+                        'isEvent': !task.isEvent,
+                        if (!task.isEvent &&
+                            task.scheduledDate == null &&
+                            task.deadline != null) ...<String, Object?>{
+                          'scheduledDate': task.deadline,
+                          'deadline': null,
+                        },
+                        if (!task.isEvent) 'suppressAutoUrgent': false,
+                      });
+                    } else if (action == 'delete') {
+                      final confirmed = await showConfirmDeleteDialog(
+                        context,
+                        title: task.isEvent
+                            ? 'Удалить событие «${task.title}»?'
+                            : 'Удалить задачу «${task.title}»?',
+                        message: 'Это действие нельзя отменить.',
+                      );
+                      if (!confirmed || !mounted) return;
+                      _autoClosed = true;
+                      await repo.deleteTask(task.id);
+                      if (mounted) {
+                        widget.onClose();
+                      }
                     }
                   },
+                  itemBuilder: (_) => <PopupMenuEntry<String>>[
+                    PopupMenuItem<String>(
+                      value: 'toggle_event',
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Icon(
+                            task.isEvent
+                                ? Icons.check_box_outlined
+                                : Icons.event_outlined,
+                            size: 16,
+                            color: c.textSecondary,
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            task.isEvent
+                                ? 'Сделать задачей'
+                                : 'Сделать событием',
+                            style: AppTypography.bodyDesktop(c),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const PopupMenuDivider(),
+                    PopupMenuItem<String>(
+                      value: 'delete',
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Icon(
+                            Icons.delete_outline_rounded,
+                            size: 16,
+                            color: c.semanticDanger,
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            'Удалить',
+                            style: AppTypography.bodyDesktop(c)
+                                .copyWith(color: c.semanticDanger),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                  child: Semantics(
+                    button: true,
+                    label: 'Ещё',
+                    child: SizedBox(
+                      width: 28,
+                      height: 28,
+                      child: Icon(
+                        Icons.more_horiz_rounded,
+                        size: 17,
+                        color: c.textSecondary,
+                      ),
+                    ),
+                  ),
                 ),
                 if (!widget.fullPage)
                   IconButton(
@@ -712,12 +759,37 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
                         AppInput(
                           controller: _subtaskController,
                           compact: true,
+                          errorText: _subtaskError,
                           hintText: '+ Добавить подзадачу',
+                          onChanged: (_) {
+                            if (_subtaskError != null) {
+                              setState(() => _subtaskError = null);
+                            }
+                          },
                           onSubmitted: (value) async {
                             final clean = value.trim();
-                            if (clean.isEmpty) return;
-                            _subtaskController.clear();
-                            await repo.addSubtask(taskId: task.id, title: clean);
+                            if (clean.isEmpty || _submittingSubtask) return;
+                            setState(() {
+                              _submittingSubtask = true;
+                              _subtaskError = null;
+                            });
+                            try {
+                              await repo.addSubtask(
+                                taskId: task.id,
+                                title: clean,
+                              );
+                              if (!mounted) return;
+                              _subtaskController.clear();
+                            } catch (_) {
+                              if (!mounted) return;
+                              setState(
+                                () => _subtaskError = 'Не удалось добавить',
+                              );
+                            } finally {
+                              if (mounted) {
+                                setState(() => _submittingSubtask = false);
+                              }
+                            }
                           },
                         ),
                       ]
@@ -899,70 +971,116 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
                       _PropertyRow(
                         icon: Icons.access_time_rounded,
                         label: 'Время',
-                        child: Wrap(
-                          spacing: 6,
-                          runSpacing: 4,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: <Widget>[
-                            _MiniChoiceChip(
-                              label: task.scheduledTime ?? 'Выбрать',
-                              selected: task.scheduledTime != null,
-                              onTap: () => _pickTime(task),
-                            ),
+                        child: PopupMenuButton<String>(
+                          color: c.cardSurface,
+                          onSelected: (choice) {
+                            if (choice == 'pick') {
+                              _pickTime(task);
+                            } else if (choice == 'clear') {
+                              repo.patchTask(
+                                task.id,
+                                const <String, Object?>{'scheduledTime': null},
+                              );
+                            } else {
+                              repo.patchTask(
+                                task.id,
+                                <String, Object?>{'scheduledTime': choice},
+                              );
+                            }
+                          },
+                          itemBuilder: (_) => <PopupMenuEntry<String>>[
                             for (final preset in const <String>[
                               '09:00',
                               '12:00',
                               '15:00',
                               '18:00',
                             ])
-                              _MiniChoiceChip(
-                                label: preset,
-                                selected: task.scheduledTime == preset,
-                                onTap: () => repo.patchTask(
-                                  task.id,
-                                  <String, Object?>{'scheduledTime': preset},
+                              PopupMenuItem<String>(
+                                value: preset,
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: <Widget>[
+                                    Icon(
+                                      task.scheduledTime == preset
+                                          ? Icons.check_rounded
+                                          : Icons.access_time_rounded,
+                                      size: 15,
+                                      color: task.scheduledTime == preset
+                                          ? c.accentPrimary
+                                          : c.textMuted,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      preset,
+                                      style: AppTypography.bodyDesktop(c),
+                                    ),
+                                  ],
                                 ),
                               ),
+                            const PopupMenuDivider(),
+                            PopupMenuItem<String>(
+                              value: 'pick',
+                              child: Text(
+                                'Выбрать время…',
+                                style: AppTypography.bodyDesktop(c),
+                              ),
+                            ),
                             if (task.scheduledTime != null)
-                              GestureDetector(
-                                onTap: () => repo.patchTask(
-                                  task.id,
-                                  const <String, Object?>{'scheduledTime': null},
-                                ),
-                                child: Padding(
-                                  padding: const EdgeInsets.all(3),
-                                  child: Icon(
-                                    Icons.close_rounded,
-                                    size: 13,
-                                    color: c.textMuted,
-                                  ),
+                              PopupMenuItem<String>(
+                                value: 'clear',
+                                child: Text(
+                                  'Очистить',
+                                  style: AppTypography.bodyDesktop(c)
+                                      .copyWith(color: c.semanticDanger),
                                 ),
                               ),
                           ],
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              Text(
+                                task.scheduledTime ?? '—',
+                                style: AppTypography.meta(c).copyWith(
+                                  color: task.scheduledTime != null
+                                      ? c.textPrimary
+                                      : c.textSecondary,
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                              Icon(
+                                Icons.keyboard_arrow_down_rounded,
+                                size: 14,
+                                color: c.textMuted,
+                              ),
+                            ],
+                          ),
                         ),
                       ),
-                      Divider(color: c.borderSubtle, height: 1),
-                      _PropertyRow(
-                        icon: Icons.notifications_none_rounded,
-                        label: 'Напоминания',
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () => setState(
-                            () => _remindersExpanded = !_remindersExpanded,
-                          ),
-                          child: Row(
-                            children: <Widget>[
-                              Expanded(
-                                child: Text(
-                                  taskCustomReminders == null
-                                      ? 'По умолч.: ${TaskReminderHelper.formatSummary(defaultReminderOffsets)}'
-                                      : TaskReminderHelper.formatSummary(
-                                          effectiveReminders,
-                                        ),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: AppTypography.meta(c).copyWith(
-                                    color: effectiveReminders.isNotEmpty
+                      if (taskCustomReminders != null ||
+                          _remindersExpanded ||
+                          _showExtraProperties) ...<Widget>[
+                        Divider(color: c.borderSubtle, height: 1),
+                        _PropertyRow(
+                          icon: Icons.notifications_none_rounded,
+                          label: 'Напоминания',
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () => setState(
+                              () => _remindersExpanded = !_remindersExpanded,
+                            ),
+                            child: Row(
+                              children: <Widget>[
+                                Expanded(
+                                  child: Text(
+                                    taskCustomReminders == null
+                                        ? 'По умолч.: ${TaskReminderHelper.formatSummary(defaultReminderOffsets)}'
+                                        : TaskReminderHelper.formatSummary(
+                                            effectiveReminders,
+                                          ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: AppTypography.meta(c).copyWith(
+                                      color: effectiveReminders.isNotEmpty
                                         ? c.accentPrimary
                                         : c.textMuted,
                                   ),
@@ -979,7 +1097,10 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
                           ),
                         ),
                       ),
-                      if (_remindersExpanded)
+                      if (_remindersExpanded &&
+                          (taskCustomReminders != null ||
+                              _remindersExpanded ||
+                              _showExtraProperties))
                         Container(
                           padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
                           decoration: BoxDecoration(
@@ -1145,6 +1266,7 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
                             ],
                           ),
                         ),
+                      ],
                       Divider(color: c.borderSubtle, height: 1),
                       _PropertyRow(
                         icon: Icons.flag_outlined,
@@ -1196,42 +1318,45 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
                           ],
                         ),
                       ),
-                      Divider(color: c.borderSubtle, height: 1),
-                      _PropertyRow(
-                        icon: Icons.repeat_rounded,
-                        label: 'Повтор',
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () => setState(
-                            () => _recurrenceExpanded = !_recurrenceExpanded,
-                          ),
-                          child: Row(
-                            children: <Widget>[
-                              Expanded(
-                                child: Text(
-                                  recurrence?.formatRussian() ?? 'Нет',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: AppTypography.meta(c).copyWith(
-                                    color: recurrence != null
-                                        ? c.accentPrimary
-                                        : c.textSecondary,
+                      if (recurrence != null ||
+                          _recurrenceExpanded ||
+                          _showExtraProperties) ...<Widget>[
+                        Divider(color: c.borderSubtle, height: 1),
+                        _PropertyRow(
+                          icon: Icons.repeat_rounded,
+                          label: 'Повтор',
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () => setState(
+                              () => _recurrenceExpanded = !_recurrenceExpanded,
+                            ),
+                            child: Row(
+                              children: <Widget>[
+                                Expanded(
+                                  child: Text(
+                                    recurrence?.formatRussian() ?? 'Нет',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: AppTypography.meta(c).copyWith(
+                                      color: recurrence != null
+                                          ? c.accentPrimary
+                                          : c.textSecondary,
+                                    ),
                                   ),
                                 ),
-                              ),
-                              Icon(
-                                _recurrenceExpanded
-                                    ? Icons.keyboard_arrow_up_rounded
-                                    : Icons.keyboard_arrow_down_rounded,
-                                size: 15,
-                                color: c.textMuted,
-                              ),
-                            ],
+                                Icon(
+                                  _recurrenceExpanded
+                                      ? Icons.keyboard_arrow_up_rounded
+                                      : Icons.keyboard_arrow_down_rounded,
+                                  size: 15,
+                                  color: c.textMuted,
+                                ),
+                              ],
+                            ),
                           ),
                         ),
-                      ),
-                      if (_recurrenceExpanded)
-                        Container(
+                        if (_recurrenceExpanded)
+                          Container(
                           padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
                           decoration: BoxDecoration(
                             color: c.isLight
@@ -1502,15 +1627,16 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
                                         );
                                       },
                                     ),
+                                      ],
+                                    ),
                                   ],
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-                      Divider(color: c.borderSubtle, height: 1),
-                      _PropertyRow(
-                        icon: Icons.folder_outlined,
+                                ],
+                              ),
+                            ),
+                        ],
+                        Divider(color: c.borderSubtle, height: 1),
+                        _PropertyRow(
+                          icon: Icons.folder_outlined,
                         label: 'Проект',
                         child: PopupMenuButton<String>(
                           color: c.cardSurface,
@@ -1678,7 +1804,8 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
                           ),
                         ),
                       ],
-                      if (!task.isEvent) ...<Widget>[
+                      if (!task.isEvent &&
+                          (linkedHabit != null || _showExtraProperties)) ...<Widget>[
                         Divider(color: c.borderSubtle, height: 1),
                         _PropertyRow(
                           icon: Icons.loop_rounded,
@@ -1761,109 +1888,153 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
                           ),
                         ),
                       ],
-                      Divider(color: c.borderSubtle, height: 1),
-                      _PropertyRow(
-                        icon: Icons.tag_rounded,
-                        label: 'Теги',
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () =>
-                              setState(() => _tagsExpanded = !_tagsExpanded),
-                          child: Row(
-                            children: <Widget>[
-                              Expanded(
-                                child: attachedTagIds.isEmpty
-                                    ? Text(
-                                        'Добавить тег',
-                                        style: AppTypography.meta(c)
-                                            .copyWith(color: c.textMuted),
-                                      )
-                                    : Wrap(
-                                        spacing: 6,
-                                        runSpacing: 4,
-                                        children: <Widget>[
-                                          for (final t in tags.where(
-                                            (tg) =>
-                                                attachedTagIds.contains(tg.id),
-                                          ))
-                                            Text(
-                                              '#${t.name}',
-                                              style: AppTypography.meta(c)
-                                                  .copyWith(
-                                                color: c.dotColor(t.colorToken),
+                      if (attachedTagIds.isNotEmpty ||
+                          _tagsExpanded ||
+                          _showExtraProperties) ...<Widget>[
+                        Divider(color: c.borderSubtle, height: 1),
+                        _PropertyRow(
+                          icon: Icons.tag_rounded,
+                          label: 'Теги',
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () =>
+                                setState(() => _tagsExpanded = !_tagsExpanded),
+                            child: Row(
+                              children: <Widget>[
+                                Expanded(
+                                  child: attachedTagIds.isEmpty
+                                      ? Text(
+                                          'Добавить тег',
+                                          style: AppTypography.meta(c)
+                                              .copyWith(color: c.textMuted),
+                                        )
+                                      : Wrap(
+                                          spacing: 6,
+                                          runSpacing: 4,
+                                          children: <Widget>[
+                                            for (final t in tags.where(
+                                              (tg) =>
+                                                  attachedTagIds.contains(tg.id),
+                                            ))
+                                              Text(
+                                                '#${t.name}',
+                                                style: AppTypography.meta(c)
+                                                    .copyWith(
+                                                  color: c.dotTextColor(
+                                                    t.colorToken,
+                                                  ),
+                                                ),
                                               ),
-                                            ),
-                                        ],
-                                      ),
-                              ),
-                              Icon(
-                                _tagsExpanded
-                                    ? Icons.keyboard_arrow_up_rounded
-                                    : Icons.keyboard_arrow_down_rounded,
-                                size: 15,
-                                color: c.textMuted,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      if (_tagsExpanded)
-                        Container(
-                          padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
-                          decoration: BoxDecoration(
-                            color: c.isLight
-                                ? c.bgSurface2
-                                : c.bgSurface1.withValues(alpha: 0.65),
-                            border: Border(
-                              top: BorderSide(color: c.borderSubtle, width: 1),
+                                          ],
+                                        ),
+                                ),
+                                Icon(
+                                  _tagsExpanded
+                                      ? Icons.keyboard_arrow_up_rounded
+                                      : Icons.keyboard_arrow_down_rounded,
+                                  size: 15,
+                                  color: c.textMuted,
+                                ),
+                              ],
                             ),
                           ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: <Widget>[
-                              if (tags.isNotEmpty) ...<Widget>[
-                                Wrap(
-                                  spacing: 6,
-                                  runSpacing: 6,
-                                  children: <Widget>[
-                                    for (final tag in tags)
-                                      _MiniChoiceChip(
-                                        label: '#${tag.name}',
-                                        colorToken: tag.colorToken,
-                                        selected:
-                                            attachedTagIds.contains(tag.id),
-                                        onTap: () => repo.setTaskTag(
-                                          taskId: task.id,
-                                          tagId: tag.id,
-                                          attached:
-                                              !attachedTagIds.contains(tag.id),
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                                const SizedBox(height: 8),
-                              ],
-                              AppInput(
-                                controller: _newTagController,
-                                compact: true,
-                                hintText: '+ Новый тег и Enter',
-                                onSubmitted: (value) async {
-                                  final clean = value
-                                      .trim()
-                                      .replaceFirst(RegExp(r'^#'), '');
-                                  if (clean.isEmpty) return;
-                                  _newTagController.clear();
-                                  final tagId = await repo.ensureTag(clean);
-                                  await repo.setTaskTag(
-                                    taskId: task.id,
-                                    tagId: tagId,
-                                    attached: true,
-                                  );
-                                },
+                        ),
+                        if (_tagsExpanded)
+                          Container(
+                            padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+                            decoration: BoxDecoration(
+                              color: c.isLight
+                                  ? c.bgSurface2
+                                  : c.bgSurface1.withValues(alpha: 0.65),
+                              border: Border(
+                                top: BorderSide(color: c.borderSubtle, width: 1),
                               ),
-                            ],
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: <Widget>[
+                                if (tags.isNotEmpty) ...<Widget>[
+                                  Wrap(
+                                    spacing: 6,
+                                    runSpacing: 6,
+                                    children: <Widget>[
+                                      for (final tag in tags)
+                                        _MiniChoiceChip(
+                                          label: '#${tag.name}',
+                                          colorToken: tag.colorToken,
+                                          selected:
+                                              attachedTagIds.contains(tag.id),
+                                          onTap: () => repo.setTaskTag(
+                                            taskId: task.id,
+                                            tagId: tag.id,
+                                            attached:
+                                                !attachedTagIds.contains(tag.id),
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 8),
+                                ],
+                                AppInput(
+                                  controller: _newTagController,
+                                  compact: true,
+                                  hintText: '+ Новый тег и Enter',
+                                  onSubmitted: (value) async {
+                                    final clean = value
+                                        .trim()
+                                        .replaceFirst(RegExp(r'^#'), '');
+                                    if (clean.isEmpty) return;
+                                    _newTagController.clear();
+                                    final tagId = await repo.ensureTag(clean);
+                                    await repo.setTaskTag(
+                                      taskId: task.id,
+                                      tagId: tagId,
+                                      attached: true,
+                                    );
+                                  },
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                      if (taskCustomReminders == null ||
+                          recurrence == null ||
+                          (!task.isEvent && linkedHabit == null) ||
+                          attachedTagIds.isEmpty) ...<Widget>[
+                        Divider(color: c.borderSubtle, height: 1),
+                        InkWell(
+                          onTap: () => setState(
+                            () => _showExtraProperties = !_showExtraProperties,
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 8,
+                            ),
+                            child: Row(
+                              children: <Widget>[
+                                Icon(
+                                  _showExtraProperties
+                                      ? Icons.expand_less_rounded
+                                      : Icons.tune_rounded,
+                                  size: 14,
+                                  color: c.textMuted,
+                                ),
+                                const SizedBox(width: 7),
+                                Text(
+                                  _showExtraProperties
+                                      ? 'Скрыть пустые свойства'
+                                      : 'Ещё свойства',
+                                  style: AppTypography.meta(c).copyWith(
+                                    fontSize: 12,
+                                    color: c.textSecondary,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
+                      ],
                 ];
 
                 final propertiesSection = buildPropertiesContainer(propertyRows);
@@ -1877,6 +2048,28 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
                             color: c.textMuted,
                           ),
                         ),
+                        if (_descSaveError != null) ...<Widget>[
+                          const SizedBox(width: 8),
+                          Text(
+                            _descSaveError!,
+                            style: AppTypography.meta(c).copyWith(
+                              fontSize: 11,
+                              color: c.semanticDanger,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          GestureDetector(
+                            onTap: _flushDescriptionSave,
+                            child: Text(
+                              'Повторить',
+                              style: AppTypography.meta(c).copyWith(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: c.accentPrimary,
+                              ),
+                            ),
+                          ),
+                        ],
                         const Spacer(),
                         GestureDetector(
                           behavior: HitTestBehavior.opaque,
@@ -2114,13 +2307,27 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
                   );
                 }
 
-                // Side-panel / bottom-sheet compact layout
+                // Side-panel / bottom-sheet compact layout (Title -> Properties -> Subtasks -> Description)
                 return ListView(
                   controller: widget.scrollController,
                   padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
                   children: <Widget>[
                     titleField,
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 12),
+                    Text(
+                      'Свойства',
+                      style: AppTypography.meta(c).copyWith(
+                        fontSize: 11.5,
+                        color: c.textMuted,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    propertiesSection,
+                    if (subtasksBlock.isNotEmpty) ...<Widget>[
+                      const SizedBox(height: 14),
+                      ...subtasksBlock,
+                    ],
+                    const SizedBox(height: 14),
                     buildDescriptionHeader(),
                     const SizedBox(height: 5),
                     if (_previewMarkdown)
@@ -2147,20 +2354,6 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
                         hintText: 'Заметки, ссылки, контекст...',
                         onChanged: (_) => _scheduleDescriptionSave(task),
                       ),
-                    if (subtasksBlock.isNotEmpty) ...<Widget>[
-                      const SizedBox(height: 12),
-                      ...subtasksBlock,
-                    ],
-                    const SizedBox(height: 14),
-                    Text(
-                      'Свойства',
-                      style: AppTypography.meta(c).copyWith(
-                        fontSize: 11.5,
-                        color: c.textMuted,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    propertiesSection,
                   ],
                 );
               },
@@ -2242,38 +2435,66 @@ class _DateInlineValue extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    return Wrap(
-      spacing: 5,
-      runSpacing: 4,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: <Widget>[
-        _MiniChoiceChip(
-          label: date == null
-              ? emptyLabel
-              : date!.formatRelativeRussian(relativeTo: today),
-          selected: date != null,
-          textColor: accentColor,
-          onTap: onPick,
+    final label = date == null
+        ? emptyLabel
+        : date!.formatRelativeRussian(relativeTo: today);
+    return PopupMenuButton<String>(
+      color: c.cardSurface,
+      onSelected: (choice) {
+        switch (choice) {
+          case 'today':
+            onToday();
+          case 'tomorrow':
+            onTomorrow();
+          case 'pick':
+            onPick();
+          case 'clear':
+            onClear?.call();
+        }
+      },
+      itemBuilder: (_) => <PopupMenuEntry<String>>[
+        PopupMenuItem<String>(
+          value: 'today',
+          child: Text('Сегодня', style: AppTypography.bodyDesktop(c)),
         ),
-        _MiniChoiceChip(
-          label: 'Сегодня',
-          selected: date == today,
-          onTap: onToday,
+        PopupMenuItem<String>(
+          value: 'tomorrow',
+          child: Text('Завтра', style: AppTypography.bodyDesktop(c)),
         ),
-        _MiniChoiceChip(
-          label: 'Завтра',
-          selected: date == today.addDays(1),
-          onTap: onTomorrow,
+        PopupMenuItem<String>(
+          value: 'pick',
+          child: Text('Выбрать дату…', style: AppTypography.bodyDesktop(c)),
         ),
-        if (onClear != null)
-          GestureDetector(
-            onTap: onClear,
-            child: Padding(
-              padding: const EdgeInsets.all(3),
-              child: Icon(Icons.close_rounded, size: 13, color: c.textMuted),
+        if (onClear != null) ...<PopupMenuEntry<String>>[
+          const PopupMenuDivider(),
+          PopupMenuItem<String>(
+            value: 'clear',
+            child: Text(
+              'Очистить',
+              style:
+                  AppTypography.bodyDesktop(c).copyWith(color: c.semanticDanger),
             ),
           ),
+        ],
       ],
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Text(
+            label,
+            style: AppTypography.meta(c).copyWith(
+              color: accentColor ??
+                  (date != null ? c.textPrimary : c.textSecondary),
+            ),
+          ),
+          const SizedBox(width: 4),
+          Icon(
+            Icons.keyboard_arrow_down_rounded,
+            size: 14,
+            color: c.textMuted,
+          ),
+        ],
+      ),
     );
   }
 }
@@ -2341,7 +2562,6 @@ class _FlagToggleChip extends StatelessWidget {
 class _MiniChoiceChip extends StatelessWidget {
   final String label;
   final String? colorToken;
-  final Color? textColor;
   final bool selected;
   final VoidCallback onTap;
 
@@ -2350,7 +2570,6 @@ class _MiniChoiceChip extends StatelessWidget {
     required this.selected,
     required this.onTap,
     this.colorToken,
-    this.textColor,
   });
 
   @override
@@ -2384,8 +2603,7 @@ class _MiniChoiceChip extends StatelessWidget {
                 label,
                 style: AppTypography.meta(c).copyWith(
                   fontSize: 11.5,
-                  color:
-                      textColor ?? (selected ? c.textPrimary : c.textSecondary),
+                  color: selected ? c.textPrimary : c.textSecondary,
                 ),
               ),
             ],

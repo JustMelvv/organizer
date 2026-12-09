@@ -14,6 +14,8 @@ import '../../../core/widgets/widgets.dart';
 import '../../../data/db/app_database.dart';
 import '../../../data/sync/sync_providers.dart';
 import '../../../platform/platform_info.dart';
+import '../../goals/presentation/goals_providers.dart';
+import '../../habits/presentation/habits_providers.dart';
 import '../domain/task_models.dart';
 import 'tasks_providers.dart';
 import 'views/task_calendar_view.dart';
@@ -53,16 +55,18 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
     super.dispose();
   }
 
-  void _openTask(String taskId, bool isDesktop) {
-    if (isDesktop) {
+  bool _canShowSideInspector = false;
+
+  void _openTask(String taskId, bool canShowSideInspector) {
+    if (canShowSideInspector) {
       ref.read(selectedTaskIdProvider.notifier).select(taskId);
     } else {
       openTaskDetailObsidian(context, taskId: taskId);
     }
   }
 
-  void _openTaskFullScreen(String taskId, bool isDesktop) {
-    if (isDesktop) {
+  void _openTaskFullScreen(String taskId, bool canShowSideInspector) {
+    if (canShowSideInspector) {
       ref.read(selectedTaskIdProvider.notifier).select(taskId);
       ref.read(fullWindowTaskIdProvider.notifier).select(taskId);
     } else {
@@ -81,14 +85,35 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
     final isDesktop =
         MediaQuery.sizeOf(context).width >= AppSpacing.desktopBreakpoint;
 
+    final allTasksAsync = ref.watch(allTasksProvider);
+    if (allTasksAsync.hasError && !allTasksAsync.hasValue) {
+      return ColoredBox(
+        color: c.bgCanvas,
+        child: EmptyState(
+          icon: Icons.error_outline_rounded,
+          title: 'Не удалось загрузить задачи',
+          description: 'Попробуйте обновить список задач.',
+          action: AppButton(
+            label: 'Повторить',
+            onPressed: () => ref.invalidate(allTasksProvider),
+          ),
+        ),
+      );
+    }
+    if (allTasksAsync.isLoading && !allTasksAsync.hasValue) {
+      return ColoredBox(
+        color: c.bgCanvas,
+        child: const Center(child: CircularProgressIndicator()),
+      );
+    }
+
     final areas = ref.watch(areasProvider).asData?.value ?? const <Area>[];
     final projects =
         ref.watch(projectsProvider).asData?.value ?? const <Project>[];
     final sections =
         ref.watch(allSectionsProvider).asData?.value ?? const <Section>[];
     final tags = ref.watch(tagsProvider).asData?.value ?? const <Tag>[];
-    final allTasks =
-        ref.watch(allTasksProvider).asData?.value ?? const <Task>[];
+    final allTasks = allTasksAsync.asData?.value ?? const <Task>[];
     final allSubtasks =
         ref.watch(allSubtasksProvider).asData?.value ?? const <Subtask>[];
     final allTaskTags =
@@ -165,9 +190,41 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
       allTasks,
       scope,
       projectById: projectById,
+      today: today,
     );
     final isKanbanBySection =
         activeProject != null && uiPrefs.kanbanGrouping == 'bySection';
+    final visibleKanbanCount = activeProject != null &&
+            projectVisibleStatuses != null
+        ? kanbanTasks
+            .where(
+              (t) => projectVisibleStatuses.contains(
+                TaskStatus.fromValue(t.status),
+              ),
+            )
+            .length
+        : kanbanTasks.length;
+    final calendarVisibleCount = globalOrOrgTasks
+        .where(
+          (t) => t.deletedAt == null && !TaskStatus.fromValue(t.status).isClosed,
+        )
+        .length;
+    final tableVisibleCount = uiPrefs.tableFilterConfig
+        .apply(
+          globalOrOrgTasks,
+          tagIdsByTask: tagIdsByTask,
+          today: today,
+          autoUrgentDays: autoUrgentDays,
+        )
+        .length;
+    final activeViewCount = switch (viewMode) {
+      TaskViewMode.list => projectUseStatusSections && activeProject != null
+          ? statusSectionTasks.length
+          : scopedTasks.length,
+      TaskViewMode.kanban => visibleKanbanCount,
+      TaskViewMode.calendar => calendarVisibleCount,
+      TaskViewMode.table => tableVisibleCount,
+    };
 
     final scopeTitle = _scopeTitle(scope, areaById, projectById);
     final repo = ref.read(taskRepositoryProvider);
@@ -184,11 +241,15 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
         subtaskTotal: subs.length,
         autoUrgentDays: autoUrgentDays,
         today: today,
-        selected: isDesktop && selectedTaskId == t.id,
+        selected: _canShowSideInspector && selectedTaskId == t.id,
+        hideProjectId:
+            scope.kind == TaskScopeKind.project ? scope.targetId : null,
+        hideAreaId: scope.kind == TaskScopeKind.area ? scope.targetId : null,
         onToggleComplete: () => repo.toggleTaskCompletion(t, today: today),
-        onTap: () => _openTask(t.id, isDesktop),
-        onDoubleTap:
-            isDesktop ? () => _openTaskFullScreen(t.id, isDesktop) : null,
+        onTap: () => _openTask(t.id, _canShowSideInspector),
+        onDoubleTap: _canShowSideInspector
+            ? () => _openTaskFullScreen(t.id, _canShowSideInspector)
+            : null,
         onDelete: () async {
           final confirmed = await showConfirmDeleteDialog(
             context,
@@ -288,7 +349,13 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
         message:
             'Сфера будет удалена. Проекты и задачи в ней сохранятся, но станут без сферы.',
       );
-      if (!confirmed) return;
+      if (!confirmed || !mounted) return;
+      if (ref.read(selectedHabitAreaFilterProvider) == areaId) {
+        ref.read(selectedHabitAreaFilterProvider.notifier).select(null);
+      }
+      if (ref.read(selectedGoalAreaFilterProvider) == areaId) {
+        ref.read(selectedGoalAreaFilterProvider.notifier).select(null);
+      }
       ref
           .read(taskListScopeProvider.notifier)
           .setScope(const TaskListScope.inbox());
@@ -305,7 +372,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
         message:
             'Проект и его секции будут удалены. Задачи сохранятся во Входящих/без проекта.',
       );
-      if (!confirmed) return;
+      if (!confirmed || !mounted) return;
       ref
           .read(taskListScopeProvider.notifier)
           .setScope(const TaskListScope.inbox());
@@ -323,76 +390,6 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
         ),
       );
     }
-
-    final scopeButton = viewMode == TaskViewMode.table
-        ? null
-        : InkWell(
-            borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
-            onTap: openScopePicker,
-            child: Semantics(
-              button: true,
-              label: 'Выбрать раздел: $scopeTitle',
-              child: Container(
-                height: isDesktop
-                    ? AppSpacing.controlHeightSm
-                    : AppSpacing.controlHeightSmMobile,
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                decoration: BoxDecoration(
-                  color: c.bgSurface1,
-                  borderRadius:
-                      BorderRadius.circular(AppSpacing.radiusControl),
-                  border: Border.all(color: c.borderSubtle, width: 1),
-                ),
-                child: Row(
-                  mainAxisSize:
-                      isDesktop ? MainAxisSize.min : MainAxisSize.max,
-                  children: <Widget>[
-                    if (scope.kind == TaskScopeKind.area) ...<Widget>[
-                      ColorDot(
-                        token: areaById[scope.targetId]?.colorToken,
-                        size: 6,
-                      ),
-                      const SizedBox(width: 6),
-                    ] else if (scope.kind == TaskScopeKind.project) ...<Widget>[
-                      ColorDot(
-                        token: projectById[scope.targetId]?.colorToken,
-                        size: 6,
-                      ),
-                      const SizedBox(width: 6),
-                    ],
-                    if (isDesktop)
-                      Text(
-                        scopeTitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: AppTypography.meta(c).copyWith(
-                          fontSize: 12,
-                          color: c.textPrimary,
-                        ),
-                      )
-                    else
-                      Expanded(
-                        child: Text(
-                          scopeTitle,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: AppTypography.meta(c).copyWith(
-                            fontSize: 12,
-                            color: c.textPrimary,
-                          ),
-                        ),
-                      ),
-                    const SizedBox(width: 4),
-                    Icon(
-                      Icons.keyboard_arrow_down_rounded,
-                      size: 16,
-                      color: c.textSecondary,
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          );
 
     final hasActiveFilterHighlight = showCompleted ||
         (viewMode == TaskViewMode.kanban && isKanbanBySection);
@@ -568,7 +565,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                     ),
                     const SizedBox(width: 6),
                     Text(
-                      'Фильтры',
+                      'Вид',
                       style: AppTypography.meta(c).copyWith(
                         fontSize: 12,
                         color: hasActiveFilterHighlight
@@ -583,34 +580,27 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
           )
         : null;
 
+    final Widget? headerScopeDot = switch (scope.kind) {
+      TaskScopeKind.area => ColorDot(
+          token: areaById[scope.targetId]?.colorToken,
+          size: 8,
+        ),
+      TaskScopeKind.project => ColorDot(
+          token: projectById[scope.targetId]?.colorToken,
+          size: 8,
+        ),
+      _ => null,
+    };
+
     final listContent = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         ScreenHeader(
           title: scopeTitle,
-          subtitle: 'Задач: ${scopedTasks.length}',
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              if (isDesktop) ...<Widget>[
-                if (scope.kind == TaskScopeKind.project &&
-                    scope.targetId != null)
-                  AppButton(
-                    label: 'Секция',
-                    icon: Icons.add_rounded,
-                    size: AppButtonSize.sm,
-                    onPressed: createSectionPrompt,
-                  )
-                else
-                  AppButton(
-                    label: 'Проект',
-                    icon: Icons.add_rounded,
-                    size: AppButtonSize.sm,
-                    onPressed: createProjectPrompt,
-                  ),
-                const SizedBox(width: 6),
-              ],
-              PopupMenuButton<String>(
+          titleLeading: headerScopeDot,
+          onTitleTap: openScopePicker,
+          subtitle: 'Задач: $activeViewCount',
+          trailing: PopupMenuButton<String>(
                 color: c.bgSurface2,
                 tooltip: 'Действия раздела',
                 onSelected: (action) {
@@ -718,8 +708,6 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                   ),
                 ),
               ),
-            ],
-          ),
         ),
         // View mode + scope/filter toolbar
         Container(
@@ -746,12 +734,8 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                             .read(uiPrefsProvider.notifier)
                             .reorderViewModes(dragged, target),
                       ),
-                      if (scopeButton != null) ...<Widget>[
-                        const SizedBox(width: 8),
-                        scopeButton,
-                      ],
                       if (filterMenuButton != null) ...<Widget>[
-                        const SizedBox(width: 6),
+                        const SizedBox(width: 8),
                         filterMenuButton,
                       ],
                     ],
@@ -760,29 +744,27 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
               : Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: <Widget>[
-                    _ViewModeBar(
-                      modes: orderedModes,
-                      current: viewMode,
-                      compactMobile: true,
-                      onSelect: (mode) =>
-                          ref.read(taskViewModeProvider.notifier).setMode(mode),
-                      onReorder: (dragged, target) => ref
-                          .read(uiPrefsProvider.notifier)
-                          .reorderViewModes(dragged, target),
-                    ),
-                    if (scopeButton != null ||
-                        filterMenuButton != null) ...<Widget>[
-                      const SizedBox(height: 8),
-                      Row(
-                        children: <Widget>[
-                          if (scopeButton != null)
-                            Expanded(child: scopeButton),
-                          if (scopeButton != null && filterMenuButton != null)
-                            const SizedBox(width: 8),
-                          ?filterMenuButton,
+                    Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: _ViewModeBar(
+                            modes: orderedModes,
+                            current: viewMode,
+                            compactMobile: true,
+                            onSelect: (mode) => ref
+                                .read(taskViewModeProvider.notifier)
+                                .setMode(mode),
+                            onReorder: (dragged, target) => ref
+                                .read(uiPrefsProvider.notifier)
+                                .reorderViewModes(dragged, target),
+                          ),
+                        ),
+                        if (filterMenuButton != null) ...<Widget>[
+                          const SizedBox(width: 8),
+                          filterMenuButton,
                         ],
-                      ),
-                    ],
+                      ],
+                    ),
                   ],
                 ),
         ),
@@ -832,9 +814,9 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                 autoUrgentDays: autoUrgentDays,
                 selectedTaskId: selectedTaskId,
                 isDesktop: isDesktop,
-                onOpenTask: (id) => _openTask(id, isDesktop),
-                onOpenTaskFullScreen: isDesktop
-                    ? (id) => _openTaskFullScreen(id, isDesktop)
+                onOpenTask: (id) => _openTask(id, _canShowSideInspector),
+                onOpenTaskFullScreen: _canShowSideInspector
+                    ? (id) => _openTaskFullScreen(id, _canShowSideInspector)
                     : null,
               ),
             TaskViewMode.calendar => TaskCalendarView(
@@ -847,13 +829,13 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                 autoUrgentDays: autoUrgentDays,
                 selectedTaskId: selectedTaskId,
                 isDesktop: isDesktop,
-                onOpenTask: (id) => _openTask(id, isDesktop),
-                onOpenTaskFullScreen: isDesktop
-                    ? (id) => _openTaskFullScreen(id, isDesktop)
+                onOpenTask: (id) => _openTask(id, _canShowSideInspector),
+                onOpenTaskFullScreen: _canShowSideInspector
+                    ? (id) => _openTaskFullScreen(id, _canShowSideInspector)
                     : null,
               ),
             TaskViewMode.table => TaskTableView(
-                allTasks: allTasks,
+                allTasks: globalOrOrgTasks,
                 areas: areas,
                 projects: projects,
                 tags: tags,
@@ -865,9 +847,9 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                 autoUrgentDays: autoUrgentDays,
                 selectedTaskId: selectedTaskId,
                 isDesktop: isDesktop,
-                onOpenTask: (id) => _openTask(id, isDesktop),
-                onOpenTaskFullScreen: isDesktop
-                    ? (id) => _openTaskFullScreen(id, isDesktop)
+                onOpenTask: (id) => _openTask(id, _canShowSideInspector),
+                onOpenTaskFullScreen: _canShowSideInspector
+                    ? (id) => _openTaskFullScreen(id, _canShowSideInspector)
                     : null,
               ),
           },
@@ -888,8 +870,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
             child: SafeArea(
               top: false,
               child: QuickCaptureInput(
-                hintText:
-                    '+ Добавить задачу в «$scopeTitle» (завтра, !важно, #тег)...',
+                hintText: '+ Добавить в «$scopeTitle»',
                 submitLabel: 'Добавить',
                 submitVariant: AppButtonVariant.primary,
                 defaultAreaId:
@@ -909,21 +890,28 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
       color: c.bgCanvas,
       child: SafeArea(
         bottom: false,
-        child: Row(
-          children: <Widget>[
-            Expanded(child: listContent),
-            if (isDesktop &&
-                selectedTaskId != null &&
-                allTasks.any((t) => t.id == selectedTaskId))
-              SizedBox(
-                width: AppSpacing.detailPanelWidth,
-                child: TaskDetailPanel(
-                  taskId: selectedTaskId,
-                  onClose: () =>
-                      ref.read(selectedTaskIdProvider.notifier).select(null),
-                ),
-              ),
-          ],
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final showSideInspector =
+                isDesktop && AppSpacing.canShowSideInspector(constraints.maxWidth);
+            _canShowSideInspector = showSideInspector;
+            return Row(
+              children: <Widget>[
+                Expanded(child: listContent),
+                if (showSideInspector &&
+                    selectedTaskId != null &&
+                    allTasks.any((t) => t.id == selectedTaskId))
+                  SizedBox(
+                    width: AppSpacing.detailPanelWidth,
+                    child: TaskDetailPanel(
+                      taskId: selectedTaskId,
+                      onClose: () =>
+                          ref.read(selectedTaskIdProvider.notifier).select(null),
+                    ),
+                  ),
+              ],
+            );
+          },
         ),
       ),
     );
@@ -992,32 +980,31 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
       );
     }
 
-    return ListView(
+    return ListView.builder(
       padding: padding,
-      children: <Widget>[
-        for (final st in visibleStatuses) ...<Widget>[
-          Builder(
-            builder: (_) {
-              final sectionTasks = tasks
-                  .where((t) => TaskStatus.fromValue(t.status) == st)
-                  .toList()
-                ..sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
-              final stColor = statusColor(st);
+      itemCount: visibleStatuses.length,
+      itemBuilder: (context, statusIdx) {
+        final st = visibleStatuses[statusIdx];
+        final sectionTasks = tasks
+            .where((t) => TaskStatus.fromValue(t.status) == st)
+            .toList()
+          ..sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
+        final stColor = statusColor(st);
 
-              return DragTarget<Task>(
-                onWillAcceptWithDetails: (_) => true,
-                onAcceptWithDetails: (d) => dropTaskToStatus(
-                  d.data,
-                  st,
-                  sectionTasks,
-                  sectionTasks.length,
-                ),
-                builder: (ctx, candidateData, _) {
-                  final hovered = candidateData.isNotEmpty;
-                  return AnimatedContainer(
-                    duration: AppSpacing.animFast,
-                    margin: const EdgeInsets.only(bottom: 12),
-                    padding: const EdgeInsets.all(10),
+        return DragTarget<Task>(
+          onWillAcceptWithDetails: (_) => true,
+          onAcceptWithDetails: (d) => dropTaskToStatus(
+            d.data,
+            st,
+            sectionTasks,
+            sectionTasks.length,
+          ),
+          builder: (ctx, candidateData, _) {
+            final hovered = candidateData.isNotEmpty;
+            return AnimatedContainer(
+              duration: AppSpacing.anim(ctx),
+              margin: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.all(10),
                     decoration: BoxDecoration(
                       color: hovered
                           ? c.accentPrimary.withValues(alpha: 0.08)
@@ -1055,14 +1042,6 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                               Text(
                                 '${sectionTasks.length}',
                                 style: AppTypography.meta(c).copyWith(
-                                  color: c.textMuted,
-                                ),
-                              ),
-                              const Spacer(),
-                              Text(
-                                'Удерживайте задачу для переноса',
-                                style: AppTypography.meta(c).copyWith(
-                                  fontSize: 10.5,
                                   color: c.textMuted,
                                 ),
                               ),
@@ -1105,15 +1084,15 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                                 sectionTasks,
                                 idx,
                               ),
-                              builder: (_, slotCand, _) {
+                              builder: (slotCtx, slotCand, _) {
                                 final active = slotCand.isNotEmpty;
                                 return AnimatedContainer(
-                                  duration: AppSpacing.animFast,
-                                  height: active ? 18 : 4,
+                                  duration: AppSpacing.anim(slotCtx),
+                                  height: 6,
                                   decoration: active
                                       ? BoxDecoration(
                                           color: c.accentPrimary
-                                              .withValues(alpha: 0.16),
+                                              .withValues(alpha: 0.20),
                                           borderRadius:
                                               BorderRadius.circular(4),
                                           border: Border.all(
@@ -1170,10 +1149,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                   );
                 },
               );
-            },
-          ),
-        ],
-      ],
+      },
     );
   }
 
@@ -1197,19 +1173,21 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
         byDate.putIfAbsent(key, () => <Task>[]).add(t);
       }
       final sortedKeys = byDate.keys.toList()..sort();
-      return ListView(
-        padding: padding,
-        children: <Widget>[
-          for (final key in sortedKeys) ...<Widget>[
-            _GroupHeader(
-              title: LocalDate.tryParse(key)?.formatFullRussian() ??
-                  'Без даты',
-              count: byDate[key]!.length,
-            ),
-            for (final t in byDate[key]!) tileBuilder(t),
-            const SizedBox(height: 12),
-          ],
+      final itemBuilders = <Widget Function()>[
+        for (final key in sortedKeys) ...<Widget Function()>[
+          () => _GroupHeader(
+                title: LocalDate.tryParse(key)?.formatFullRussian() ??
+                    'Без даты',
+                count: byDate[key]!.length,
+              ),
+          for (final t in byDate[key]!) () => tileBuilder(t),
+          () => const SizedBox(height: 12),
         ],
+      ];
+      return ListView.builder(
+        padding: padding,
+        itemCount: itemBuilders.length,
+        itemBuilder: (_, idx) => itemBuilders[idx](),
       );
     }
 
@@ -1219,33 +1197,36 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
       final unsectioned =
           tasks.where((t) => t.sectionId == null).toList();
 
-      return ListView(
-        padding: padding,
-        children: <Widget>[
-          if (unsectioned.isNotEmpty) ...<Widget>[
-            for (final t in unsectioned) tileBuilder(t),
-            const SizedBox(height: 12),
-          ],
-          for (final sec in projectSections) ...<Widget>[
-            _GroupHeader(
-              title: sec.name,
-              count: tasks.where((t) => t.sectionId == sec.id).length,
-              onDelete: () async {
-                final confirmed = await showConfirmDeleteDialog(
-                  context,
-                  title: 'Удалить секцию «${sec.name}»?',
-                  message:
-                      'Секция будет удалена, задачи внутри неё останутся в проекте без секции.',
-                );
-                if (!confirmed) return;
-                await ref.read(taskRepositoryProvider).deleteSection(sec.id);
-              },
-            ),
-            for (final t in tasks.where((t) => t.sectionId == sec.id))
-              tileBuilder(t),
-            const SizedBox(height: 12),
-          ],
+      final itemBuilders = <Widget Function()>[
+        if (unsectioned.isNotEmpty) ...<Widget Function()>[
+          for (final t in unsectioned) () => tileBuilder(t),
+          () => const SizedBox(height: 12),
         ],
+        for (final sec in projectSections) ...<Widget Function()>[
+          () => _GroupHeader(
+                title: sec.name,
+                count: tasks.where((t) => t.sectionId == sec.id).length,
+                onDelete: () async {
+                  final confirmed = await showConfirmDeleteDialog(
+                    context,
+                    title: 'Удалить секцию «${sec.name}»?',
+                    message:
+                        'Секция будет удалена, задачи внутри неё останутся в проекте без секции.',
+                  );
+                  if (!confirmed) return;
+                  await ref.read(taskRepositoryProvider).deleteSection(sec.id);
+                },
+              ),
+          for (final t in tasks.where((t) => t.sectionId == sec.id))
+            () => tileBuilder(t),
+          () => const SizedBox(height: 12),
+        ],
+      ];
+
+      return ListView.builder(
+        padding: padding,
+        itemCount: itemBuilders.length,
+        itemBuilder: (_, idx) => itemBuilders[idx](),
       );
     }
 
@@ -1260,8 +1241,18 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
     List<Task> allTasks,
     TaskListScope scope, {
     required Map<String, Project> projectById,
+    required LocalDate today,
   }) {
     return switch (scope.kind) {
+      TaskScopeKind.inbox =>
+        allTasks.where(TaskViewPredicates.isInbox).toList(),
+      TaskScopeKind.upcoming => allTasks
+          .where(
+            (t) =>
+                TaskViewPredicates.isOverdue(t, today) ||
+                TaskViewPredicates.isUpcoming(t, today),
+          )
+          .toList(),
       TaskScopeKind.area => allTasks
           .where(
             (t) =>
@@ -1272,7 +1263,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
           .toList(),
       TaskScopeKind.project =>
         allTasks.where((t) => t.projectId == scope.targetId).toList(),
-      _ => allTasks,
+      TaskScopeKind.all => allTasks,
     };
   }
 
@@ -1349,7 +1340,7 @@ class _ViewModeBar extends StatelessWidget {
     final c = context.colors;
     final barHeight = compactMobile ? 42.0 : AppSpacing.controlHeightSm;
     return Container(
-      height: barHeight,
+      constraints: BoxConstraints(minHeight: barHeight),
       padding: const EdgeInsets.all(2),
       decoration: BoxDecoration(
         color: c.isLight ? c.bgSurface2 : c.bgSurface1,
@@ -1387,17 +1378,15 @@ class _ViewModeBar extends StatelessWidget {
                             ? Border.all(color: c.borderSubtle, width: 1)
                             : null,
                       ),
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Text(
-                          mode.label,
-                          maxLines: 1,
-                          softWrap: false,
-                          style: AppTypography.meta(c).copyWith(
-                            fontSize: compactMobile ? 11.5 : 12.0,
-                            color:
-                                current == mode ? c.textPrimary : c.textSecondary,
-                          ),
+                      child: Text(
+                        mode.label,
+                        maxLines: 1,
+                        softWrap: false,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTypography.meta(c).copyWith(
+                          fontSize: compactMobile ? 11.5 : 12.0,
+                          color:
+                              current == mode ? c.textPrimary : c.textSecondary,
                         ),
                       ),
                     );
@@ -1548,7 +1537,7 @@ class _ScopeReorderDialog extends ConsumerWidget {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          'Зажмите строку, чтобы изменить порядок',
+                          'Зажмите строку или используйте стрелки',
                           style: AppTypography.meta(c).copyWith(
                             fontSize: 11.5,
                             color: c.textMuted,
@@ -1649,6 +1638,38 @@ class _ScopeReorderDialog extends ConsumerWidget {
                                   size: 16,
                                   color: c.accentPrimary,
                                 ),
+                              const SizedBox(width: 4),
+                              AppIconButton(
+                                icon: Icons.keyboard_arrow_up_rounded,
+                                tooltip: 'Переместить выше',
+                                size: 28,
+                                iconSize: 16,
+                                onPressed: idx > 0
+                                    ? () => ref
+                                        .read(uiPrefsProvider.notifier)
+                                        .reorderGlobalScope(
+                                          key,
+                                          visibleKeys[idx - 1],
+                                          visibleKeys,
+                                        )
+                                    : null,
+                              ),
+                              const SizedBox(width: 4),
+                              AppIconButton(
+                                icon: Icons.keyboard_arrow_down_rounded,
+                                tooltip: 'Переместить ниже',
+                                size: 28,
+                                iconSize: 16,
+                                onPressed: idx + 1 < visibleKeys.length
+                                    ? () => ref
+                                        .read(uiPrefsProvider.notifier)
+                                        .reorderGlobalScope(
+                                          key,
+                                          visibleKeys[idx + 1],
+                                          visibleKeys,
+                                        )
+                                    : null,
+                              ),
                             ],
                           ),
                         ),

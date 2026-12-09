@@ -44,7 +44,56 @@ class _GoalEditorDialogState extends ConsumerState<GoalEditorDialog> {
   late LocalDate _startDate;
   LocalDate? _targetDate;
   String? _titleError;
+  String? _submitError;
   bool _saving = false;
+
+  bool get _hasUnsavedChanges {
+    final existing = widget.existing;
+    if (existing == null) {
+      return _titleController.text.trim().isNotEmpty ||
+          _descController.text.trim().isNotEmpty;
+    }
+    return _titleController.text.trim() != existing.title.trim() ||
+        _descController.text.trim() != (existing.descriptionMd ?? '').trim() ||
+        _areaId != existing.areaId;
+  }
+
+  Future<void> _confirmDiscard() async {
+    if (_saving) return;
+    if (!_hasUnsavedChanges) {
+      Navigator.of(context).pop();
+      return;
+    }
+    final discard = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: ctx.colors.bgSurface2,
+        title: Text(
+          'Закрыть без сохранения?',
+          style: AppTypography.sectionTitle(ctx.colors).copyWith(fontSize: 16),
+        ),
+        content: Text(
+          'Изменения цели не сохранятся.',
+          style: AppTypography.bodyDesktop(ctx.colors),
+        ),
+        actions: <Widget>[
+          AppButton(
+            label: 'Отмена',
+            variant: AppButtonVariant.ghost,
+            onPressed: () => Navigator.of(ctx).pop(false),
+          ),
+          AppButton(
+            label: 'Закрыть',
+            variant: AppButtonVariant.danger,
+            onPressed: () => Navigator.of(ctx).pop(true),
+          ),
+        ],
+      ),
+    );
+    if (discard == true && mounted) {
+      Navigator.of(context).pop();
+    }
+  }
 
   @override
   void initState() {
@@ -172,72 +221,93 @@ class _GoalEditorDialogState extends ConsumerState<GoalEditorDialog> {
       setState(() => _titleError = 'Введите название цели');
       return;
     }
+
+    final parsedTarget =
+        double.tryParse(_targetValueController.text.replaceAll(',', '.').trim());
+    final parsedCurrent = double.tryParse(
+        _currentValueController.text.replaceAll(',', '.').trim());
+    if (_progressMode == GoalProgressMode.manual) {
+      if (parsedTarget == null || parsedTarget <= 0) {
+        setState(() => _submitError = 'Целевое значение должно быть больше 0');
+        return;
+      }
+      if (parsedCurrent == null || parsedCurrent < 0) {
+        setState(() => _submitError = 'Текущее значение не может быть отрицательным');
+        return;
+      }
+    }
+
     setState(() {
       _titleError = null;
+      _submitError = null;
       _saving = true;
     });
 
-    final repo = ref.read(goalRepositoryProvider);
-    final areas = ref.read(areasProvider).asData?.value ?? const <Area>[];
-    final areaColor = _areaId != null
-        ? (areas.where((a) => a.id == _areaId).firstOrNull?.colorToken ?? '')
-        : '';
-    final targetVal =
-        double.tryParse(_targetValueController.text.replaceAll(',', '.')) ??
-            100.0;
-    final currentVal =
-        double.tryParse(_currentValueController.text.replaceAll(',', '.')) ??
-            0.0;
+    try {
+      final repo = ref.read(goalRepositoryProvider);
+      final areas = ref.read(areasProvider).asData?.value ?? const <Area>[];
+      final areaColor = _areaId != null
+          ? (areas.where((a) => a.id == _areaId).firstOrNull?.colorToken ?? '')
+          : '';
+      final targetVal = parsedTarget ?? 100.0;
+      final currentVal = parsedCurrent ?? 0.0;
 
-    final resolvedTargetDate =
-        _horizon == GoalHorizon.indefinite ? null : _targetDate;
-    final resolvedHorizon =
-        resolvedTargetDate == null ? GoalHorizon.indefinite : _horizon;
-    final period = GoalPeriodHelper.derivePeriodKey(
-      horizon: resolvedHorizon,
-      start: _startDate,
-      end: resolvedTargetDate,
-    );
-
-    if (widget.existing == null) {
-      await repo.createGoal(
-        title: title,
-        descriptionMd: _descController.text.trim().isEmpty
-            ? null
-            : _descController.text.trim(),
-        areaId: _areaId,
+      final resolvedTargetDate =
+          _horizon == GoalHorizon.indefinite ? null : _targetDate;
+      final resolvedHorizon =
+          resolvedTargetDate == null ? GoalHorizon.indefinite : _horizon;
+      final period = GoalPeriodHelper.derivePeriodKey(
         horizon: resolvedHorizon,
-        periodKey: period,
-        startDate: _startDate,
-        targetDate: resolvedTargetDate,
-        progressMode: _progressMode,
-        targetValue: targetVal <= 0 ? 100.0 : targetVal,
-        currentValue: currentVal < 0 ? 0.0 : currentVal,
-        unit: _unitController.text.trim(),
-        colorToken: areaColor,
+        start: _startDate,
+        end: resolvedTargetDate,
       );
-    } else {
-      await repo.updateGoal(widget.existing!.id, <String, Object?>{
-        'title': title,
-        'descriptionMd': _descController.text.trim().isEmpty
-            ? null
-            : _descController.text.trim(),
-        'areaId': _areaId,
-        'horizon': resolvedHorizon.value,
-        'periodKey': period,
-        'startDate': _startDate.toIsoString(),
-        'targetDate': resolvedTargetDate?.toIsoString(),
-        'progressMode': _progressMode.value,
-        'targetValue': targetVal <= 0 ? 100.0 : targetVal,
-        'currentValue': currentVal < 0 ? 0.0 : currentVal,
-        'unit': _unitController.text.trim().isEmpty
-            ? null
-            : _unitController.text.trim(),
-        'colorToken': areaColor,
+
+      if (widget.existing == null) {
+        await repo.createGoal(
+          title: title,
+          descriptionMd: _descController.text.trim().isEmpty
+              ? null
+              : _descController.text.trim(),
+          areaId: _areaId,
+          horizon: resolvedHorizon,
+          periodKey: period,
+          startDate: _startDate,
+          targetDate: resolvedTargetDate,
+          progressMode: _progressMode,
+          targetValue: targetVal <= 0 ? 100.0 : targetVal,
+          currentValue: currentVal < 0 ? 0.0 : currentVal,
+          unit: _unitController.text.trim(),
+          colorToken: areaColor,
+        );
+      } else {
+        await repo.updateGoal(widget.existing!.id, <String, Object?>{
+          'title': title,
+          'descriptionMd': _descController.text.trim().isEmpty
+              ? null
+              : _descController.text.trim(),
+          'areaId': _areaId,
+          'horizon': resolvedHorizon.value,
+          'periodKey': period,
+          'startDate': _startDate.toIsoString(),
+          'targetDate': resolvedTargetDate?.toIsoString(),
+          'progressMode': _progressMode.value,
+          'targetValue': targetVal <= 0 ? 100.0 : targetVal,
+          'currentValue': currentVal < 0 ? 0.0 : currentVal,
+          'unit': _unitController.text.trim().isEmpty
+              ? null
+              : _unitController.text.trim(),
+          'colorToken': areaColor,
+        });
+      }
+
+      if (mounted) Navigator.of(context).pop();
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _submitError = 'Не удалось сохранить цель. Попробуйте ещё раз.';
       });
     }
-
-    if (mounted) Navigator.of(context).pop();
   }
 
   @override
@@ -254,7 +324,14 @@ class _GoalEditorDialogState extends ConsumerState<GoalEditorDialog> {
     final durationDays =
         _targetDate != null ? _targetDate!.differenceInDays(_startDate) + 1 : null;
 
-    return Dialog(
+    return PopScope(
+      canPop: !_hasUnsavedChanges || _saving,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) {
+          _confirmDiscard();
+        }
+      },
+      child: Dialog(
       insetPadding: isMobile
           ? const EdgeInsets.symmetric(horizontal: 10, vertical: 16)
           : const EdgeInsets.symmetric(horizontal: 40, vertical: 24),
@@ -487,6 +564,15 @@ class _GoalEditorDialogState extends ConsumerState<GoalEditorDialog> {
           ),
         ),
       ),
+              if (_submitError != null) ...<Widget>[
+                const SizedBox(height: 10),
+                Text(
+                  _submitError!,
+                  style: AppTypography.meta(c).copyWith(
+                    color: c.semanticDanger,
+                  ),
+                ),
+              ],
               const SizedBox(height: 20),
               Row(
                 mainAxisAlignment: MainAxisAlignment.end,
@@ -494,7 +580,7 @@ class _GoalEditorDialogState extends ConsumerState<GoalEditorDialog> {
                   AppButton(
                     label: 'Отмена',
                     variant: AppButtonVariant.ghost,
-                    onPressed: () => Navigator.of(context).pop(),
+                    onPressed: _saving ? null : _confirmDiscard,
                   ),
                   const SizedBox(width: 8),
                   AppButton(
@@ -508,6 +594,7 @@ class _GoalEditorDialogState extends ConsumerState<GoalEditorDialog> {
           ),
         ),
       ),
+    ),
     );
   }
 }

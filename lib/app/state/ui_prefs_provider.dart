@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import '../../app/theme/app_colors.dart';
 import '../../data/sync/webdav_client.dart';
 import '../../features/goals/domain/goal_models.dart';
 import '../../features/goals/presentation/goals_providers.dart';
@@ -15,7 +16,7 @@ import '../../features/health/presentation/health_providers.dart';
 import '../../features/tasks/domain/task_filter_config.dart';
 import '../../features/tasks/presentation/tasks_providers.dart';
 
-/// Persisted local UI state (active views, filters, tabs/scopes order, Mi Band sync prefs).
+/// Persisted local UI state (active views, filters, tabs/scopes order, theme prefs).
 @immutable
 class UiPrefsState {
   final int lastBranchIndex;
@@ -43,8 +44,6 @@ class UiPrefsState {
   final HealthScreenMode healthScreenMode;
   final List<TaskViewMode> viewModeOrder;
   final List<String> globalScopeOrder;
-  final bool healthConnectEnabled;
-  final String? lastHealthConnectSyncDate;
   final bool webDavEnabled;
   final String webDavUrl;
   final String webDavUsername;
@@ -54,7 +53,8 @@ class UiPrefsState {
   final String githubUpdateRepo;
   final String? skippedUpdateVersion;
 
-  bool get isLightTheme => themeMode == 'light';
+  AppThemePreset get themePreset => AppThemePreset.fromToken(themeMode);
+  bool get isLightTheme => themePreset.brightness == Brightness.light;
 
   const UiPrefsState({
     this.lastBranchIndex = 0,
@@ -82,8 +82,6 @@ class UiPrefsState {
     this.healthScreenMode = HealthScreenMode.log,
     this.viewModeOrder = TaskViewMode.values,
     this.globalScopeOrder = defaultScopeOrder,
-    this.healthConnectEnabled = true,
-    this.lastHealthConnectSyncDate,
     this.webDavEnabled = false,
     this.webDavUrl = WebDavDefaults.url,
     this.webDavUsername = WebDavDefaults.username,
@@ -206,9 +204,6 @@ class UiPrefsState {
     HealthScreenMode? healthScreenMode,
     List<TaskViewMode>? viewModeOrder,
     List<String>? globalScopeOrder,
-    bool? healthConnectEnabled,
-    String? lastHealthConnectSyncDate,
-    bool clearLastHealthConnectSyncDate = false,
     bool? webDavEnabled,
     String? webDavUrl,
     String? webDavUsername,
@@ -254,10 +249,6 @@ class UiPrefsState {
       healthScreenMode: healthScreenMode ?? this.healthScreenMode,
       viewModeOrder: viewModeOrder ?? this.viewModeOrder,
       globalScopeOrder: globalScopeOrder ?? this.globalScopeOrder,
-      healthConnectEnabled: healthConnectEnabled ?? this.healthConnectEnabled,
-      lastHealthConnectSyncDate: clearLastHealthConnectSyncDate
-          ? null
-          : (lastHealthConnectSyncDate ?? this.lastHealthConnectSyncDate),
       webDavEnabled: webDavEnabled ?? this.webDavEnabled,
       webDavUrl: webDavUrl ?? this.webDavUrl,
       webDavUsername: webDavUsername ?? this.webDavUsername,
@@ -303,8 +294,6 @@ class UiPrefsState {
         'healthScreenMode': healthScreenMode.name,
         'viewModeOrder': <String>[for (final m in viewModeOrder) m.name],
         'globalScopeOrder': globalScopeOrder,
-        'healthConnectEnabled': healthConnectEnabled,
-        'lastHealthConnectSyncDate': lastHealthConnectSyncDate,
         'webDavEnabled': webDavEnabled,
         'webDavUrl': webDavUrl,
         'webDavUsername': webDavUsername,
@@ -447,16 +436,13 @@ class UiPrefsState {
       healthScreenMode: parseHealthMode(map['healthScreenMode'] as String?),
       viewModeOrder: List<TaskViewMode>.unmodifiable(viewOrder),
       globalScopeOrder: List<String>.unmodifiable(scopeOrder),
-      healthConnectEnabled: (map['healthConnectEnabled'] as bool?) ?? true,
-      lastHealthConnectSyncDate: map['lastHealthConnectSyncDate'] as String?,
       webDavEnabled: (map['webDavEnabled'] as bool?) ?? false,
       webDavUrl: (map['webDavUrl'] as String?) ?? WebDavDefaults.url,
       webDavUsername:
           (map['webDavUsername'] as String?) ?? WebDavDefaults.username,
       webDavPassword:
           (map['webDavPassword'] as String?) ?? WebDavDefaults.password,
-      themeMode:
-          (map['themeMode'] as String?) == 'light' ? 'light' : 'dark',
+      themeMode: AppThemePreset.fromToken(map['themeMode'] as String?).token,
       autoUpdateEnabled: (map['autoUpdateEnabled'] as bool?) ?? true,
       githubUpdateRepo: ((map['githubUpdateRepo'] as String?)?.trim().isNotEmpty ??
               false)
@@ -703,19 +689,6 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
     _commit(state.copyWith(globalScopeOrder: List<String>.unmodifiable(list)));
   }
 
-  void setHealthConnectEnabled(bool enabled) {
-    _commit(state.copyWith(healthConnectEnabled: enabled));
-  }
-
-  void setLastHealthConnectSyncDate(String? dateIso) {
-    _commit(
-      state.copyWith(
-        lastHealthConnectSyncDate: dateIso,
-        clearLastHealthConnectSyncDate: dateIso == null,
-      ),
-    );
-  }
-
   void setWebDavConfig({
     bool? enabled,
     String? url,
@@ -733,7 +706,7 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
   }
 
   void setThemeMode(String mode) {
-    final normalized = mode == 'light' ? 'light' : 'dark';
+    final normalized = AppThemePreset.fromToken(mode).token;
     if (state.themeMode == normalized) return;
     _commit(state.copyWith(themeMode: normalized));
   }

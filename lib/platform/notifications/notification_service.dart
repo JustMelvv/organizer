@@ -5,7 +5,7 @@ import 'package:drift/drift.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:local_notifier/local_notifier.dart';
+import 'package:path/path.dart' as p;
 import 'package:timezone/data/latest_all.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
 
@@ -70,12 +70,13 @@ class NotificationService {
 
   final FlutterLocalNotificationsPlugin _plugin =
       FlutterLocalNotificationsPlugin();
-  final List<Timer> _windowsTimers = <Timer>[];
-  final List<LocalNotification> _windowsNotifications = <LocalNotification>[];
+  final List<ScheduledReminder> _pendingWindowsReminders = <ScheduledReminder>[];
+  final Set<String> _windowsNativelyScheduledKeys = <String>{};
+  final Set<String> _firedWindowsKeys = <String>{};
+  Timer? _windowsWallClockTimer;
   Timer? _windowsRefreshTimer;
   Future<void>? _initFuture;
   bool _initialized = false;
-  bool _windowsLocalNotifierReady = false;
   bool _tzInitialized = false;
   Timer? _rescheduleDebounce;
   Future<void> _rescheduleQueue = Future<void>.value();
@@ -105,12 +106,11 @@ class NotificationService {
 
   Future<void> _doInitialize() async {
     try {
+      if (!_tzInitialized) {
+        tz_data.initializeTimeZones();
+        _tzInitialized = true;
+      }
       if (PlatformInfo.isAndroid) {
-        if (!_tzInitialized) {
-          tz_data.initializeTimeZones();
-          _tzInitialized = true;
-        }
-
         const initSettings = InitializationSettings(
           android: AndroidInitializationSettings('ic_stat_organizer'),
         );
@@ -120,30 +120,21 @@ class NotificationService {
           onDidReceiveBackgroundNotificationResponse: notificationTapBackground,
         );
       } else if (PlatformInfo.isWindows) {
-        try {
-          await localNotifier.setup(
-            appName: 'Organizer',
-            shortcutPolicy: ShortcutPolicy.requireCreate,
-          );
-          _windowsLocalNotifierReady = true;
-        } catch (_) {
-          _windowsLocalNotifierReady = false;
-        }
-        const initSettings = InitializationSettings(
+        final exeDir = p.dirname(Platform.resolvedExecutable);
+        final candidateIcon = p.join(exeDir, 'data', 'organizer_app.ico');
+        final iconPath = File(candidateIcon).existsSync() ? candidateIcon : null;
+        final initSettings = InitializationSettings(
           windows: WindowsInitializationSettings(
             appName: 'Organizer',
             appUserModelId: 'dev.personal.Organizer',
             guid: 'd49b0314-ee7a-4626-bf79-97cdb8a991bb',
+            iconPath: iconPath,
           ),
         );
-        try {
-          await _plugin.initialize(
-            settings: initSettings,
-            onDidReceiveNotificationResponse: _onForegroundResponse,
-          );
-        } catch (_) {
-          if (!_windowsLocalNotifierReady) rethrow;
-        }
+        await _plugin.initialize(
+          settings: initSettings,
+          onDidReceiveNotificationResponse: _onForegroundResponse,
+        );
       }
       _initialized = true;
     } catch (_) {
@@ -166,14 +157,40 @@ class NotificationService {
     } catch (_) {}
   }
 
+  /// Parses `mark_done` action payload across Android (`actionId == 'mark_done'`)
+  /// and Windows (`actionId == 'mark_done:<payload>'`).
+  @visibleForTesting
+  static String? parseMarkDonePayload({
+    String? actionId,
+    String? payload,
+  }) {
+    if (actionId == 'mark_done') {
+      return (payload != null && payload.isNotEmpty) ? payload : null;
+    }
+    if (actionId != null && actionId.startsWith('mark_done:')) {
+      final extracted = actionId.substring('mark_done:'.length);
+      return extracted.isNotEmpty ? extracted : null;
+    }
+    return null;
+  }
+
   void _onForegroundResponse(NotificationResponse response) {
-    if (response.actionId != 'mark_done' || response.payload == null) return;
-    final db = _boundDb;
-    final sync = _boundSync;
-    if (db != null && sync != null) {
-      unawaited(
-        applyMarkDonePayload(payload: response.payload!, db: db, sync: sync),
-      );
+    final markDonePayload = parseMarkDonePayload(
+      actionId: response.actionId,
+      payload: response.payload,
+    );
+    if (markDonePayload != null) {
+      final db = _boundDb;
+      final sync = _boundSync;
+      if (db != null && sync != null) {
+        unawaited(
+          applyMarkDonePayload(payload: markDonePayload, db: db, sync: sync),
+        );
+      }
+      return;
+    }
+    if (PlatformInfo.isWindows) {
+      unawaited(WindowsDesktopService.instance.showMainWindow());
     }
   }
 
@@ -269,7 +286,7 @@ class NotificationService {
       if (PlatformInfo.isAndroid) {
         await _rescheduleAndroid(reminders);
       } else if (PlatformInfo.isWindows) {
-        _rescheduleWindows(reminders);
+        await _rescheduleWindows(reminders);
       }
     } catch (_) {
       // Never crash app startup or background sync on notification failures.
@@ -375,93 +392,143 @@ class NotificationService {
   }
 
   void _clearWindowsScheduled() {
-    for (final timer in _windowsTimers) {
-      timer.cancel();
-    }
-    _windowsTimers.clear();
+    _windowsWallClockTimer?.cancel();
+    _windowsWallClockTimer = null;
     _windowsRefreshTimer?.cancel();
     _windowsRefreshTimer = null;
-    for (final n in _windowsNotifications) {
-      localNotifier.removeListener(n);
-    }
-    _windowsNotifications.clear();
+    _pendingWindowsReminders.clear();
+    _windowsNativelyScheduledKeys.clear();
   }
 
-  void _rescheduleWindows(List<ScheduledReminder> reminders) {
+  String _windowsReminderKey(ScheduledReminder r) =>
+      '${r.kind.name}:${r.entityId}:${r.date.toIsoString()}:${r.hour}:${r.minute}';
+
+  WindowsNotificationDetails _windowsDetailsFor(ScheduledReminder r) {
+    final allowMarkDone =
+        r.kind == ReminderTargetKind.task || r.kind == ReminderTargetKind.habit;
+    return WindowsNotificationDetails(
+      actions: allowMarkDone
+          ? <WindowsAction>[
+              WindowsAction(
+                content: 'Выполнено',
+                arguments: 'mark_done:${r.payload}',
+              ),
+            ]
+          : const <WindowsAction>[],
+    );
+  }
+
+  Future<void> _rescheduleWindows(List<ScheduledReminder> reminders) async {
     _clearWindowsScheduled();
+    try {
+      await _plugin.cancelAll();
+    } catch (_) {}
 
     final now = DateTime.now();
-    final cutoff = now.add(const Duration(hours: 24));
+    final cutoff = now.add(const Duration(hours: 48));
 
     for (final r in reminders) {
       final fireAt = r.localDateTime;
-      if (!fireAt.isAfter(now) || fireAt.isAfter(cutoff)) continue;
-      final delay = fireAt.difference(now);
-      final allowMarkDone =
-          r.kind == ReminderTargetKind.task || r.kind == ReminderTargetKind.habit;
+      if (fireAt.isAfter(cutoff)) continue;
+      // Skip items more than 15 minutes in the past, keep short catch-up window.
+      if (fireAt.isBefore(now.subtract(const Duration(minutes: 15)))) continue;
 
-      _windowsTimers.add(
-        Timer(delay, () async {
-          try {
-            if (_windowsLocalNotifierReady) {
-              final notification = LocalNotification(
-                identifier:
-                    '${r.kind.name}:${r.entityId}:${r.date.toIsoString()}:${r.hour}:${r.minute}',
-                title: r.title,
-                body: r.body,
-                actions: allowMarkDone
-                    ? <LocalNotificationAction>[
-                        LocalNotificationAction(text: 'Выполнено'),
-                      ]
-                    : null,
-              );
-              notification.onClick = () async {
-                try {
-                  await WindowsDesktopService.instance.showMainWindow();
-                } catch (_) {}
-              };
-              if (allowMarkDone) {
-                notification.onClickAction = (_) {
-                  final db = _boundDb;
-                  final sync = _boundSync;
-                  if (db != null && sync != null) {
-                    unawaited(
-                      applyMarkDonePayload(
-                        payload: r.payload,
-                        db: db,
-                        sync: sync,
-                      ),
-                    );
-                  }
-                };
-              }
-              notification.onClose = (_) {
-                localNotifier.removeListener(notification);
-                _windowsNotifications.remove(notification);
-              };
-              _windowsNotifications.add(notification);
-              await notification.show();
-            } else {
-              await _plugin.show(
-                id: r.notificationId,
-                title: r.title,
-                body: r.body,
-                notificationDetails: const NotificationDetails(
-                  windows: WindowsNotificationDetails(),
-                ),
-                payload: r.payload,
-              );
-            }
-          } catch (_) {}
-        }),
+      final key = _windowsReminderKey(r);
+      _pendingWindowsReminders.add(r);
+
+      if (fireAt.isAfter(now.add(const Duration(seconds: 2))) &&
+          !_firedWindowsKeys.contains(key)) {
+        final scheduledAt = tz.TZDateTime.from(fireAt, tz.UTC);
+        final details = NotificationDetails(windows: _windowsDetailsFor(r));
+        try {
+          await _plugin.zonedSchedule(
+            id: r.notificationId,
+            scheduledDate: scheduledAt,
+            notificationDetails: details,
+            androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+            title: r.title,
+            body: r.body,
+            payload: r.payload,
+          );
+          _windowsNativelyScheduledKeys.add(key);
+        } catch (_) {
+          // Will be handled by the wall-clock fallback ticker below.
+        }
+      }
+    }
+
+    if (_pendingWindowsReminders.isNotEmpty) {
+      _checkWindowsWallClockDue();
+      _windowsWallClockTimer = Timer.periodic(
+        const Duration(seconds: 20),
+        (_) => _checkWindowsWallClockDue(),
       );
     }
 
     final db = _boundDb;
     if (db != null) {
-      _windowsRefreshTimer = Timer(const Duration(hours: 12), () {
+      _windowsRefreshTimer = Timer(const Duration(hours: 6), () {
         scheduleReschedule(db);
       });
+    }
+  }
+
+  void _checkWindowsWallClockDue() {
+    if (!PlatformInfo.isWindows || !_initialized) return;
+    final now = DateTime.now();
+    for (final r in _pendingWindowsReminders) {
+      final key = _windowsReminderKey(r);
+      if (_windowsNativelyScheduledKeys.contains(key)) continue;
+      if (_firedWindowsKeys.contains(key)) continue;
+
+      final fireAt = r.localDateTime;
+      final diff = now.difference(fireAt);
+      if (diff >= Duration.zero && diff <= const Duration(minutes: 15)) {
+        _firedWindowsKeys.add(key);
+        unawaited(
+          _plugin
+              .show(
+                id: r.notificationId,
+                title: r.title,
+                body: r.body,
+                notificationDetails: NotificationDetails(
+                  windows: _windowsDetailsFor(r),
+                ),
+                payload: r.payload,
+              )
+              .catchError((_) {}),
+        );
+      }
+    }
+  }
+
+  /// Shows an immediate test notification (useful on Windows desktop settings).
+  Future<bool> showTestNotification() async {
+    if (!_isSupportedRuntime) return false;
+    try {
+      await initialize();
+      if (!_initialized) return false;
+      const details = NotificationDetails(
+        android: AndroidNotificationDetails(
+          'tasks_reminders_v2',
+          'Напоминания задач',
+          channelDescription: 'Уведомления о запланированных задачах',
+          icon: 'ic_stat_organizer',
+          importance: Importance.max,
+          priority: Priority.max,
+        ),
+        windows: WindowsNotificationDetails(),
+      );
+      await _plugin.show(
+        id: 990001,
+        title: 'Organizer',
+        body: 'Уведомления работают корректно.',
+        notificationDetails: details,
+        payload: 'test:notification',
+      );
+      return true;
+    } catch (_) {
+      return false;
     }
   }
 

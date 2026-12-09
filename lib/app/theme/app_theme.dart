@@ -4,14 +4,21 @@ import 'app_colors.dart';
 import 'app_spacing.dart';
 import 'app_typography.dart';
 
-/// Builds the Antigravity ThemeData (Dark Pure Black or Crisp Light) without Material 3 elevation or tints.
+/// Builds the Organizer ThemeData (Pure Black, Crisp Light, or Obsidian Minimal)
+/// without Material 3 elevation or surface tints.
 ThemeData buildAppTheme({
-  AccentPreset accent = AccentPreset.purple,
-  Brightness brightness = Brightness.dark,
+  AccentPreset accent = AccentPreset.monochrome,
+  Brightness? brightness,
+  AppThemePreset? theme,
 }) {
-  final colors = AppColors.fromAccent(accent, brightness: brightness);
+  final resolvedTheme = theme ??
+      ((brightness ?? Brightness.dark) == Brightness.light
+          ? AppThemePreset.light
+          : AppThemePreset.dark);
+  final resolvedBrightness = resolvedTheme.brightness;
+  final colors = AppColors.fromAccent(accent, theme: resolvedTheme);
   final textTheme = AppTypography.buildTextTheme(colors);
-  final isLight = brightness == Brightness.light;
+  final isLight = resolvedBrightness == Brightness.light;
 
   final colorScheme = isLight
       ? ColorScheme.light(
@@ -51,7 +58,7 @@ ThemeData buildAppTheme({
 
   return ThemeData(
     useMaterial3: true,
-    brightness: brightness,
+    brightness: resolvedBrightness,
     fontFamily: AppTypography.fontFamily,
     colorScheme: colorScheme,
     scaffoldBackgroundColor: colors.bgCanvas,

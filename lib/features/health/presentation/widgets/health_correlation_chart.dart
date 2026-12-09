@@ -104,14 +104,19 @@ class _HealthCorrelationChartState extends State<HealthCorrelationChart> {
                   child: GestureDetector(
                     onTapDown: (d) =>
                         setState(() => _hoveredIndex = indexAt(d.localPosition)),
-                    child: RepaintBoundary(
-                      child: CustomPaint(
-                        size: Size(width, 156),
-                        painter: _CorrelationPainter(
-                          points: widget.points,
-                          metricKind: widget.metricKind,
-                          hoveredIndex: _hoveredIndex,
-                          colors: c,
+                    child: Semantics(
+                      label:
+                          '${widget.metricKind.label} и выполнение привычек за ${widget.points.length} дней',
+                      value: inspectionText ?? 'График сопоставления',
+                      child: RepaintBoundary(
+                        child: CustomPaint(
+                          size: Size(width, 156),
+                          painter: _CorrelationPainter(
+                            points: widget.points,
+                            metricKind: widget.metricKind,
+                            hoveredIndex: _hoveredIndex,
+                            colors: c,
+                          ),
                         ),
                       ),
                     ),
@@ -121,26 +126,38 @@ class _HealthCorrelationChartState extends State<HealthCorrelationChart> {
             ),
           ),
           const SizedBox(height: 10),
-          Row(
+          Wrap(
+            spacing: 16,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: <Widget>[
-              Container(
-                width: 10,
-                height: 10,
-                decoration: BoxDecoration(
-                  color: c.semanticSuccess.withValues(alpha: 0.35),
-                  borderRadius: BorderRadius.circular(2),
-                ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Container(
+                    width: 10,
+                    height: 10,
+                    decoration: BoxDecoration(
+                      color: c.semanticSuccess.withValues(alpha: 0.35),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Text('Привычки дня (%)', style: AppTypography.meta(c)),
+                ],
               ),
-              const SizedBox(width: 6),
-              Text('Привычки дня (%)', style: AppTypography.meta(c)),
-              const SizedBox(width: 16),
-              Container(
-                width: 12,
-                height: 2,
-                color: c.accentPrimary,
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Container(
+                    width: 12,
+                    height: 2,
+                    color: c.accentPrimary,
+                  ),
+                  const SizedBox(width: 6),
+                  Text(widget.metricKind.label, style: AppTypography.meta(c)),
+                ],
               ),
-              const SizedBox(width: 6),
-              Text(widget.metricKind.label, style: AppTypography.meta(c)),
             ],
           ),
         ],
@@ -166,10 +183,15 @@ class _CorrelationPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     if (points.isEmpty) return;
 
-    const topPad = 10.0;
+    const topPad = 12.0;
     const bottomPad = 20.0;
+    const leftAxisWidth = 34.0;
+    const rightAxisWidth = 36.0;
+    final plotLeft = leftAxisWidth;
+    final plotWidth =
+        math.max(24.0, size.width - leftAxisWidth - rightAxisWidth);
     final chartHeight = math.max(12.0, size.height - topPad - bottomPad);
-    final step = size.width / points.length;
+    final step = plotWidth / points.length;
 
     // 1px horizontal guides
     final guidePaint = Paint()
@@ -177,7 +199,11 @@ class _CorrelationPainter extends CustomPainter {
       ..strokeWidth = 1.0;
     for (final ratio in <double>[0.0, 0.5, 1.0]) {
       final y = topPad + chartHeight * (1.0 - ratio);
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), guidePaint);
+      canvas.drawLine(
+        Offset(plotLeft, y),
+        Offset(plotLeft + plotWidth, y),
+        guidePaint,
+      );
     }
 
     // Habit completion bars
@@ -186,7 +212,7 @@ class _CorrelationPainter extends CustomPainter {
     for (var i = 0; i < points.length; i++) {
       final ratio = points[i].habitCompletionRatio;
       if (ratio == null) continue;
-      final cx = step * i + step / 2;
+      final cx = plotLeft + step * i + step / 2;
       final h = math.max(2.0, chartHeight * ratio.clamp(0.0, 1.0));
       final rect = RRect.fromRectAndRadius(
         Rect.fromLTWH(
@@ -250,7 +276,7 @@ class _CorrelationPainter extends CustomPainter {
         prev = null;
         continue;
       }
-      final cx = step * i + step / 2;
+      final cx = plotLeft + step * i + step / 2;
       final norm = ((v - minY) / spanY).clamp(0.0, 1.0);
       final y = topPad + chartHeight * (1.0 - norm);
       final pt = Offset(cx, y);
@@ -274,7 +300,7 @@ class _CorrelationPainter extends CustomPainter {
       canvas.drawCircle(item.$2, isHovered ? 4.2 : 2.6, dotPaint);
     }
 
-    // Start & end date labels
+    // Left (habits %) and right (metric with units) Y-axis labels
     final labelStyle = TextStyle(
       fontFamily: AppTypography.fontFamily,
       fontSize: 10,
@@ -282,6 +308,34 @@ class _CorrelationPainter extends CustomPainter {
       fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
       color: colors.textMuted,
     );
+    String fmtRight(double v) => switch (metricKind) {
+          HealthMetricKind.sleepHours =>
+            '${v == v.roundToDouble() ? v.toInt() : v.toStringAsFixed(1)} ч',
+          HealthMetricKind.weightKg => '${v.toStringAsFixed(0)} кг',
+          HealthMetricKind.energy || HealthMetricKind.mood => '${v.toInt()}',
+        };
+    for (final ratio in <double>[0.0, 0.5, 1.0]) {
+      final y = topPad + chartHeight * (1.0 - ratio);
+      final leftTp = TextPainter(
+        text: TextSpan(text: '${(ratio * 100).round()}%', style: labelStyle),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      leftTp.paint(
+        canvas,
+        Offset(leftAxisWidth - leftTp.width - 4, y - leftTp.height / 2),
+      );
+      final rightVal = minY + spanY * ratio;
+      final rightTp = TextPainter(
+        text: TextSpan(text: fmtRight(rightVal), style: labelStyle),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      rightTp.paint(
+        canvas,
+        Offset(plotLeft + plotWidth + 4, y - rightTp.height / 2),
+      );
+    }
+
+    // Start & end date labels
     for (final idx in <int>[0, points.length - 1]) {
       final tp = TextPainter(
         text: TextSpan(
@@ -290,7 +344,7 @@ class _CorrelationPainter extends CustomPainter {
         ),
         textDirection: TextDirection.ltr,
       )..layout();
-      final x = idx == 0 ? 0.0 : size.width - tp.width;
+      final x = idx == 0 ? plotLeft : plotLeft + plotWidth - tp.width;
       tp.paint(canvas, Offset(x, size.height - tp.height));
     }
   }

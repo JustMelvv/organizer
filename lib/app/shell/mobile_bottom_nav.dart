@@ -96,15 +96,9 @@ class _BottomNavItem extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
               decoration: BoxDecoration(
                 color: selected
-                    ? c.accentPrimary.withValues(alpha: 0.14)
-                    : c.accentPrimary.withValues(alpha: 0),
+                    ? c.activeFill
+                    : c.bgSurface2.withValues(alpha: 0),
                 borderRadius: BorderRadius.circular(12),
-                border: Border.all(
-                  color: selected
-                      ? c.accentPrimary.withValues(alpha: 0.32)
-                      : c.accentPrimary.withValues(alpha: 0),
-                  width: 1,
-                ),
               ),
               child: Icon(selected ? activeIcon : icon, size: 21, color: iconColor),
             ),

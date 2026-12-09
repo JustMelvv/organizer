@@ -1,6 +1,6 @@
 ; Inno Setup 6 script for Organizer (personal_os) Windows x64 installer
 #ifndef MyAppVersion
-  #define MyAppVersion "1.3.4"
+  #define MyAppVersion "1.4.0"
 #endif
 
 [Setup]
@@ -34,8 +34,8 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Source: "..\build\windows\x64\runner\Release\*"; DestDir: "{app}"; Excludes: "*.zip"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\Organizer"; Filename: "{app}\personal_os.exe"
-Name: "{autodesktop}\Organizer"; Filename: "{app}\personal_os.exe"; Tasks: desktopicon
+Name: "{group}\Organizer"; Filename: "{app}\personal_os.exe"; AppUserModelID: "dev.personal.Organizer"
+Name: "{autodesktop}\Organizer"; Filename: "{app}\personal_os.exe"; AppUserModelID: "dev.personal.Organizer"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\personal_os.exe"; Description: "{cm:LaunchProgram,Organizer}"; Flags: nowait postinstall skipifsilent

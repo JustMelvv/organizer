@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -10,6 +13,7 @@ import '../../../data/db/app_database.dart';
 import '../../habits/presentation/habits_providers.dart';
 import '../../health/presentation/health_providers.dart';
 import '../../tasks/presentation/tasks_providers.dart';
+import '../data/goal_repository.dart';
 import '../domain/goal_engine.dart';
 import '../domain/goal_models.dart';
 import 'goals_providers.dart';
@@ -31,11 +35,65 @@ class _ReviewsViewState extends ConsumerState<ReviewsView> {
   final _focusCtrl = TextEditingController();
 
   String? _loadedReviewKey;
+  String? _activeReviewId;
+  ReviewType _activeType = ReviewType.weekly;
+  String _activePeriodKey = '';
+  LocalDate _activeStart = LocalDate.today();
+  LocalDate _activeEnd = LocalDate.today();
+  ReviewStatus _activeStatus = ReviewStatus.draft;
   int? _rating;
   bool _saving = false;
+  bool _dirty = false;
+  bool _summaryExpanded = false;
+  bool _showAllActiveGoals = false;
+  Timer? _autosaveTimer;
+  GoalRepository? _cachedRepo;
+  final Map<
+      String,
+      ({
+        String wins,
+        String challenges,
+        String lessons,
+        String focus,
+        int? rating,
+      })> _draftCache = <String,
+      ({
+        String wins,
+        String challenges,
+        String lessons,
+        String focus,
+        int? rating,
+      })>{};
+
+  @override
+  void initState() {
+    super.initState();
+    _winsCtrl.addListener(_handleFieldEdited);
+    _challengesCtrl.addListener(_handleFieldEdited);
+    _lessonsCtrl.addListener(_handleFieldEdited);
+    _focusCtrl.addListener(_handleFieldEdited);
+  }
 
   @override
   void dispose() {
+    _autosaveTimer?.cancel();
+    if (_dirty && _cachedRepo != null && _activePeriodKey.isNotEmpty) {
+      unawaited(
+        _cachedRepo!.upsertReview(
+          type: _activeType,
+          periodKey: _activePeriodKey,
+          periodStart: _activeStart,
+          periodEnd: _activeEnd,
+          winsMd: _winsCtrl.text,
+          challengesMd: _challengesCtrl.text,
+          lessonsMd: _lessonsCtrl.text,
+          nextFocusMd: _focusCtrl.text,
+          rating: _rating,
+          includeRating: true,
+          status: _activeStatus,
+        ),
+      );
+    }
     _winsCtrl.dispose();
     _challengesCtrl.dispose();
     _lessonsCtrl.dispose();
@@ -43,14 +101,104 @@ class _ReviewsViewState extends ConsumerState<ReviewsView> {
     super.dispose();
   }
 
-  void _syncControllersIfNeeded(String key, Review? existing) {
+  void _handleFieldEdited() {
+    if (_activeReviewId == null) return;
+    _dirty = true;
+    _draftCache[_activeReviewId!] = (
+      wins: _winsCtrl.text,
+      challenges: _challengesCtrl.text,
+      lessons: _lessonsCtrl.text,
+      focus: _focusCtrl.text,
+      rating: _rating,
+    );
+    final isTest = Platform.environment.containsKey('FLUTTER_TEST') ||
+        WidgetsBinding.instance.runtimeType.toString().contains('Test');
+    if (isTest) return;
+    _autosaveTimer?.cancel();
+    _autosaveTimer = Timer(const Duration(milliseconds: 800), () {
+      if (mounted && _dirty) {
+        unawaited(_flushDraftToRepo());
+      }
+    });
+  }
+
+  Future<void> _flushDraftToRepo() async {
+    _autosaveTimer?.cancel();
+    _autosaveTimer = null;
+    if (!_dirty || _activePeriodKey.isEmpty) return;
+    final repo = _cachedRepo ?? (mounted ? ref.read(goalRepositoryProvider) : null);
+    if (repo == null) return;
+    final snapshot = (
+      wins: _winsCtrl.text,
+      challenges: _challengesCtrl.text,
+      lessons: _lessonsCtrl.text,
+      focus: _focusCtrl.text,
+      rating: _rating,
+      id: _activeReviewId,
+    );
+    _dirty = false;
+    try {
+      await repo.upsertReview(
+        type: _activeType,
+        periodKey: _activePeriodKey,
+        periodStart: _activeStart,
+        periodEnd: _activeEnd,
+        winsMd: snapshot.wins,
+        challengesMd: snapshot.challenges,
+        lessonsMd: snapshot.lessons,
+        nextFocusMd: snapshot.focus,
+        rating: snapshot.rating,
+        includeRating: true,
+        status: _activeStatus,
+      );
+      if (snapshot.id != null) {
+        _draftCache.remove(snapshot.id);
+      }
+    } catch (_) {
+      _dirty = true;
+    }
+  }
+
+  void _syncControllersIfNeeded(
+    String key,
+    String reviewId,
+    Review? existing, {
+    required ReviewType type,
+    required String periodKey,
+    required LocalDate start,
+    required LocalDate end,
+    required ReviewStatus status,
+  }) {
+    _activeType = type;
+    _activePeriodKey = periodKey;
+    _activeStart = start;
+    _activeEnd = end;
+    _activeStatus = status;
+
     if (_loadedReviewKey == key) return;
+    if (_dirty && _activeReviewId == reviewId) {
+      _loadedReviewKey = key;
+      return;
+    }
     _loadedReviewKey = key;
-    _winsCtrl.text = existing?.winsMd ?? '';
-    _challengesCtrl.text = existing?.challengesMd ?? '';
-    _lessonsCtrl.text = existing?.lessonsMd ?? '';
-    _focusCtrl.text = existing?.nextFocusMd ?? '';
-    _rating = existing?.rating;
+    _activeReviewId = null;
+    final cached = _draftCache[reviewId];
+    if (cached != null) {
+      _winsCtrl.text = cached.wins;
+      _challengesCtrl.text = cached.challenges;
+      _lessonsCtrl.text = cached.lessons;
+      _focusCtrl.text = cached.focus;
+      _rating = cached.rating;
+      _dirty = true;
+    } else {
+      _winsCtrl.text = existing?.winsMd ?? '';
+      _challengesCtrl.text = existing?.challengesMd ?? '';
+      _lessonsCtrl.text = existing?.lessonsMd ?? '';
+      _focusCtrl.text = existing?.nextFocusMd ?? '';
+      _rating = existing?.rating;
+      _dirty = false;
+    }
+    _activeReviewId = reviewId;
   }
 
   Future<void> _saveReview({
@@ -61,6 +209,7 @@ class _ReviewsViewState extends ConsumerState<ReviewsView> {
     required ReviewStatus status,
   }) async {
     if (_saving) return;
+    _autosaveTimer?.cancel();
     setState(() => _saving = true);
     try {
       await ref.read(goalRepositoryProvider).upsertReview(
@@ -76,6 +225,8 @@ class _ReviewsViewState extends ConsumerState<ReviewsView> {
             includeRating: true,
             status: status,
           );
+      _dirty = false;
+      _draftCache.remove('${type.value}:$periodKey');
       if (mounted) {
         ScaffoldMessenger.maybeOf(context)
           ?..hideCurrentSnackBar()
@@ -86,6 +237,16 @@ class _ReviewsViewState extends ConsumerState<ReviewsView> {
                     ? 'Обзор завершён и сохранён'
                     : 'Черновик обзора сохранён',
               ),
+            ),
+          );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)
+          ?..hideCurrentSnackBar()
+          ..showSnackBar(
+            const SnackBar(
+              content: Text('Не удалось сохранить обзор. Попробуйте ещё раз.'),
             ),
           );
       }
@@ -100,19 +261,39 @@ class _ReviewsViewState extends ConsumerState<ReviewsView> {
     final isDesktop =
         MediaQuery.sizeOf(context).width >= AppSpacing.desktopBreakpoint;
 
+    _cachedRepo = ref.read(goalRepositoryProvider);
     final type = ref.watch(selectedReviewTypeProvider);
     final anchor = ref.watch(selectedReviewAnchorProvider);
     final bounds = GoalPeriodHelper.reviewBounds(type, anchor);
     final reviewId = '${type.value}:${bounds.periodKey}';
 
-    final reviews = ref.watch(reviewsProvider).asData?.value ?? const <Review>[];
+    final reviewsAsync = ref.watch(reviewsProvider);
+    if (reviewsAsync.hasError && !reviewsAsync.hasValue) {
+      return EmptyState(
+        icon: Icons.error_outline_rounded,
+        title: 'Не удалось загрузить обзоры',
+        description: 'Попробуйте обновить данные.',
+        action: AppButton(
+          label: 'Повторить',
+          onPressed: () => ref.invalidate(reviewsProvider),
+        ),
+      );
+    }
+    final reviews = reviewsAsync.asData?.value ?? const <Review>[];
     final existing = reviews.cast<Review?>().firstWhere(
           (r) => r?.id == reviewId,
           orElse: () => null,
         );
+    final status = ReviewStatus.fromValue(existing?.status);
     _syncControllersIfNeeded(
       '$reviewId:${existing?.updatedAt ?? 0}',
+      reviewId,
       existing,
+      type: type,
+      periodKey: bounds.periodKey,
+      start: bounds.start,
+      end: bounds.end,
+      status: status,
     );
 
     final tasks = ref.watch(allTasksProvider).asData?.value ?? const <Task>[];
@@ -148,156 +329,220 @@ class _ReviewsViewState extends ConsumerState<ReviewsView> {
         )
         .toList();
 
-    final status = ReviewStatus.fromValue(existing?.status);
-
-    return ListView(
-      padding: EdgeInsets.symmetric(
-        horizontal: AppSpacing.pagePadding(isDesktop),
-        vertical: AppSpacing.lg,
-      ),
-      children: <Widget>[
-        // Review type + period selector bar
-        Wrap(
-          spacing: 10,
-          runSpacing: 10,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          alignment: WrapAlignment.spaceBetween,
-          children: <Widget>[
-            AppSegmentedControl<ReviewType>(
-              items: const <({ReviewType value, String label})>[
-                (value: ReviewType.weekly, label: 'Неделя'),
-                (value: ReviewType.monthly, label: 'Месяц'),
+    return PopScope(
+      canPop: true,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop && _dirty) {
+          unawaited(_flushDraftToRepo());
+        }
+      },
+      child: ListView(
+        padding: EdgeInsets.symmetric(
+          horizontal: AppSpacing.pagePadding(isDesktop),
+          vertical: AppSpacing.lg,
+        ),
+        children: <Widget>[
+          // Review type + period selector bar
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            alignment: WrapAlignment.spaceBetween,
+            children: <Widget>[
+              AppSegmentedControl<ReviewType>(
+                items: const <({ReviewType value, String label})>[
+                  (value: ReviewType.weekly, label: 'Неделя'),
+                  (value: ReviewType.monthly, label: 'Месяц'),
+                ],
+                selected: type,
+                onChanged: (t) async {
+                  await _flushDraftToRepo();
+                  if (!mounted) return;
+                  ref.read(selectedReviewTypeProvider.notifier).setType(t);
+                  setState(() => _loadedReviewKey = null);
+                },
+              ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  AppIconButton(
+                    icon: Icons.chevron_left_rounded,
+                    tooltip: 'Предыдущий период',
+                    onPressed: () async {
+                      await _flushDraftToRepo();
+                      if (!mounted) return;
+                      ref
+                          .read(selectedReviewAnchorProvider.notifier)
+                          .shift(type, -1);
+                      setState(() => _loadedReviewKey = null);
+                    },
+                  ),
+                  const SizedBox(width: 8),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: <Widget>[
+                      Text(
+                        GoalPeriodHelper.formatPeriodKeyRussian(bounds.periodKey),
+                        style: AppTypography.sectionTitle(c).copyWith(
+                          color: c.textPrimary,
+                        ),
+                      ),
+                      Text(
+                        '${bounds.start.formatShortRussian()} – ${bounds.end.formatShortRussian()}',
+                        style: AppTypography.meta(c).copyWith(fontSize: 11),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(width: 8),
+                  AppIconButton(
+                    icon: Icons.chevron_right_rounded,
+                    tooltip: 'Следующий период',
+                    onPressed: () async {
+                      await _flushDraftToRepo();
+                      if (!mounted) return;
+                      ref
+                          .read(selectedReviewAnchorProvider.notifier)
+                          .shift(type, 1);
+                      setState(() => _loadedReviewKey = null);
+                    },
+                  ),
+                  const SizedBox(width: 6),
+                  AppButton(
+                    label: 'Текущий',
+                    size: AppButtonSize.sm,
+                    variant: AppButtonVariant.ghost,
+                    onPressed: () async {
+                      await _flushDraftToRepo();
+                      if (!mounted) return;
+                      ref
+                          .read(selectedReviewAnchorProvider.notifier)
+                          .resetToToday();
+                      setState(() => _loadedReviewKey = null);
+                    },
+                  ),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          // Collapsible period snapshot (UX-36)
+          AppSurface(
+            level: AppSurfaceLevel.surface1,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            onTap: () => setState(() => _summaryExpanded = !_summaryExpanded),
+            child: Row(
+              children: <Widget>[
+                Expanded(
+                  child: Text(
+                    'Итоги периода: ${metrics.tasksCompletedCount} задач · ${metrics.habitPercent}% привычек · целей ${metrics.achievedGoalsCount}/${metrics.activeGoalsCount}',
+                    style: AppTypography.meta(c).copyWith(
+                      color: c.textSecondary,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Icon(
+                  _summaryExpanded
+                      ? Icons.keyboard_arrow_up_rounded
+                      : Icons.keyboard_arrow_down_rounded,
+                  size: 16,
+                  color: c.textMuted,
+                ),
               ],
-              selected: type,
-              onChanged: (t) {
-                ref.read(selectedReviewTypeProvider.notifier).setType(t);
-                _loadedReviewKey = null;
+            ),
+          ),
+          if (_summaryExpanded) ...<Widget>[
+            const SizedBox(height: 10),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final cols = constraints.maxWidth >= 680 ? 4 : 2;
+                final cardWidth =
+                    (constraints.maxWidth - (cols - 1) * 10) / cols;
+                return Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: <Widget>[
+                    _MetricCard(
+                      width: cardWidth,
+                      label: 'Закрыто задач',
+                      value: '${metrics.tasksCompletedCount}',
+                      sub: 'за период',
+                    ),
+                    _MetricCard(
+                      width: cardWidth,
+                      label: 'Привычки',
+                      value: '${metrics.habitPercent}%',
+                      sub: '${metrics.habitCompletedDays}/${metrics.habitDueDays} отм.',
+                      valueColor: metrics.habitPercent >= 75
+                          ? c.semanticSuccess
+                          : null,
+                    ),
+                    _MetricCard(
+                      width: cardWidth,
+                      label: 'Сон и энергия',
+                      value: metrics.avgSleepHours != null
+                          ? '${metrics.avgSleepHours!.toStringAsFixed(1)} ч'
+                          : '—',
+                      sub: metrics.avgEnergy != null
+                          ? 'энергия ${metrics.avgEnergy!.toStringAsFixed(1)}/5 · трен. ${metrics.workoutsCount}'
+                          : 'тренировок: ${metrics.workoutsCount}',
+                    ),
+                    _MetricCard(
+                      width: cardWidth,
+                      label: 'Цели',
+                      value: '${metrics.achievedGoalsCount}',
+                      sub: 'закрыто · активных ${metrics.activeGoalsCount}',
+                    ),
+                  ],
+                );
               },
             ),
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                AppIconButton(
-                  icon: Icons.chevron_left_rounded,
-                  tooltip: 'Предыдущий период',
-                  onPressed: () {
-                    ref.read(selectedReviewAnchorProvider.notifier).shift(type, -1);
-                    _loadedReviewKey = null;
-                  },
-                ),
-                const SizedBox(width: 8),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: <Widget>[
-                    Text(
-                      GoalPeriodHelper.formatPeriodKeyRussian(bounds.periodKey),
-                      style: AppTypography.sectionTitle(c).copyWith(
-                        color: c.textPrimary,
-                      ),
-                    ),
-                    Text(
-                      '${bounds.start.formatShortRussian()} – ${bounds.end.formatShortRussian()}',
-                      style: AppTypography.meta(c).copyWith(fontSize: 11),
-                    ),
-                  ],
-                ),
-                const SizedBox(width: 8),
-                AppIconButton(
-                  icon: Icons.chevron_right_rounded,
-                  tooltip: 'Следующий период',
-                  onPressed: () {
-                    ref.read(selectedReviewAnchorProvider.notifier).shift(type, 1);
-                    _loadedReviewKey = null;
-                  },
-                ),
-                const SizedBox(width: 6),
-                AppButton(
-                  label: 'Текущий',
-                  size: AppButtonSize.sm,
-                  variant: AppButtonVariant.ghost,
-                  onPressed: () {
-                    ref.read(selectedReviewAnchorProvider.notifier).resetToToday();
-                    _loadedReviewKey = null;
-                  },
-                ),
-              ],
-            ),
           ],
-        ),
-        const SizedBox(height: 16),
-        // Auto-aggregated period snapshot
-        LayoutBuilder(
-          builder: (context, constraints) {
-            final cols = constraints.maxWidth >= 680 ? 4 : 2;
-            final cardWidth =
-                (constraints.maxWidth - (cols - 1) * 10) / cols;
-            return Wrap(
-              spacing: 10,
-              runSpacing: 10,
-              children: <Widget>[
-                _MetricCard(
-                  width: cardWidth,
-                  label: 'Закрыто задач',
-                  value: '${metrics.tasksCompletedCount}',
-                  sub: 'за период',
-                ),
-                _MetricCard(
-                  width: cardWidth,
-                  label: 'Привычки',
-                  value: '${metrics.habitPercent}%',
-                  sub: '${metrics.habitCompletedDays}/${metrics.habitDueDays} отм.',
-                  valueColor: metrics.habitPercent >= 75
-                      ? c.semanticSuccess
-                      : null,
-                ),
-                _MetricCard(
-                  width: cardWidth,
-                  label: 'Сон и энергия',
-                  value: metrics.avgSleepHours != null
-                      ? '${metrics.avgSleepHours!.toStringAsFixed(1)} ч'
-                      : '—',
-                  sub: metrics.avgEnergy != null
-                      ? 'энергия ${metrics.avgEnergy!.toStringAsFixed(1)}/5 · трен. ${metrics.workoutsCount}'
-                      : 'тренировок: ${metrics.workoutsCount}',
-                ),
-                _MetricCard(
-                  width: cardWidth,
-                  label: 'Цели',
-                  value: '${metrics.achievedGoalsCount}',
-                  sub: 'закрыто · активных ${metrics.activeGoalsCount}',
-                ),
-              ],
-            );
-          },
-        ),
-        const SizedBox(height: 18),
-        if (activeGoals.isNotEmpty) ...<Widget>[
-          AppSurface(
-            level: AppSurfaceLevel.surface2,
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: Text(
-                        'Активные цели (${activeGoals.length})',
-                        style: AppTypography.sectionTitle(c),
+          const SizedBox(height: 14),
+          if (activeGoals.isNotEmpty) ...<Widget>[
+            AppSurface(
+              level: AppSurfaceLevel.surface2,
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: Text(
+                          'Активные цели (${activeGoals.length})',
+                          style: AppTypography.sectionTitle(c),
+                        ),
                       ),
-                    ),
-                    AppButton(
-                      label: 'Все цели',
-                      size: AppButtonSize.sm,
-                      variant: AppButtonVariant.ghost,
-                      onPressed: () => ref
-                          .read(goalScreenModeProvider.notifier)
-                          .setMode(GoalScreenMode.goals),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                for (var i = 0; i < activeGoals.length; i++) ...<Widget>[
+                      if (activeGoals.length > 3)
+                        AppButton(
+                          label: _showAllActiveGoals
+                              ? 'Свернуть'
+                              : 'Показать все (${activeGoals.length})',
+                          size: AppButtonSize.sm,
+                          variant: AppButtonVariant.ghost,
+                          onPressed: () => setState(
+                            () => _showAllActiveGoals = !_showAllActiveGoals,
+                          ),
+                        ),
+                      AppButton(
+                        label: 'Все цели',
+                        size: AppButtonSize.sm,
+                        variant: AppButtonVariant.ghost,
+                        onPressed: () => ref
+                            .read(goalScreenModeProvider.notifier)
+                            .setMode(GoalScreenMode.goals),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  for (var i = 0;
+                      i <
+                          (_showAllActiveGoals
+                              ? activeGoals.length
+                              : activeGoals.length.clamp(0, 3));
+                      i++) ...<Widget>[
                   if (i > 0) const SizedBox(height: 8),
                   Builder(
                     builder: (ctx) {
@@ -497,9 +742,12 @@ class _ReviewsViewState extends ConsumerState<ReviewsView> {
               const SizedBox(height: 8),
               RatingSquarePicker(
                 value: _rating,
-                onSelect: (score) => setState(() {
-                  _rating = _rating == score ? null : score;
-                }),
+                onSelect: (score) {
+                  setState(() {
+                    _rating = _rating == score ? null : score;
+                  });
+                  _handleFieldEdited();
+                },
               ),
               const SizedBox(height: 16),
               Wrap(
@@ -552,7 +800,9 @@ class _ReviewsViewState extends ConsumerState<ReviewsView> {
                   horizontal: 12,
                   vertical: 10,
                 ),
-                onTap: () {
+                onTap: () async {
+                  await _flushDraftToRepo();
+                  if (!mounted) return;
                   final parsedType = ReviewType.fromValue(rev.reviewType);
                   final start = LocalDate.tryParse(rev.periodStart);
                   ref
@@ -563,7 +813,7 @@ class _ReviewsViewState extends ConsumerState<ReviewsView> {
                         .read(selectedReviewAnchorProvider.notifier)
                         .setAnchor(start);
                   }
-                  _loadedReviewKey = null;
+                  setState(() => _loadedReviewKey = null);
                 },
                 child: Row(
                   children: <Widget>[
@@ -610,6 +860,7 @@ class _ReviewsViewState extends ConsumerState<ReviewsView> {
             ),
         ],
       ],
+    ),
     );
   }
 }

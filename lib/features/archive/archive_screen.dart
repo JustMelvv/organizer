@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/shell/app_shell.dart';
 import '../../app/theme/app_colors.dart';
 import '../../app/theme/app_spacing.dart';
 import '../../app/theme/app_typography.dart';
@@ -71,9 +72,12 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
 
     final query = _searchQuery.trim().toLowerCase();
 
-    final completedTasks = allTasks.where((t) {
-      if (t.deletedAt != null) return false;
-      if (!TaskStatus.fromValue(t.status).isClosed) return false;
+    final allClosedTasks = allTasks
+        .where(
+          (t) => t.deletedAt == null && TaskStatus.fromValue(t.status).isClosed,
+        )
+        .toList();
+    final completedTasks = allClosedTasks.where((t) {
       if (query.isEmpty) return true;
       final projName =
           t.projectId != null ? (projectById[t.projectId]?.name ?? '') : '';
@@ -96,21 +100,26 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
           areaName.toLowerCase().contains(query);
     }).toList();
 
-    final dailyNotes = healthLogsMap.entries
+    final allDailyNotes = healthLogsMap.entries
         .where((e) {
           final log = e.value;
           if (log.deletedAt != null) return false;
           final text = log.notesMd?.trim() ?? '';
-          if (text.isEmpty) return false;
-          if (query.isEmpty) return true;
-          return text.toLowerCase().contains(query) ||
-              e.key.formatFullRussian().toLowerCase().contains(query) ||
-              e.key.toIsoString().contains(query);
+          return text.isNotEmpty;
         })
         .map((e) => (date: e.key, log: e.value))
-        .toList()
+        .toList();
+    final dailyNotes = allDailyNotes.where((e) {
+      if (query.isEmpty) return true;
+      final text = e.log.notesMd?.trim() ?? '';
+      return text.toLowerCase().contains(query) ||
+          e.date.formatFullRussian().toLowerCase().contains(query) ||
+          e.date.toIsoString().contains(query);
+    }).toList()
       ..sort((a, b) => b.date.compareTo(a.date));
 
+    final totalTrashCount =
+        deletedTasks.length + deletedHabits.length + deletedGoals.length;
     final trashItems = <_TrashEntry>[
       for (final t in deletedTasks)
         if (query.isEmpty || t.title.toLowerCase().contains(query))
@@ -128,14 +137,27 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
     final goalRepo = ref.read(goalRepositoryProvider);
     final trashService = ref.read(trashServiceProvider);
 
+    final subtitleText = query.isNotEmpty
+        ? 'Найдено: задач ${completedTasks.length} из ${allClosedTasks.length} · привычек ${filteredHabits.length} из ${archivedHabits.length} · заметок ${dailyNotes.length} из ${allDailyNotes.length} · корзина ${trashItems.length} из $totalTrashCount'
+        : 'Задачи: ${allClosedTasks.length} · Привычки: ${archivedHabits.length} · Заметки: ${allDailyNotes.length} · Корзина: $totalTrashCount';
+
     final mainColumn = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         ScreenHeader(
           title: 'Архив',
-          subtitle:
-              'Задачи: ${completedTasks.length} · Привычки: ${filteredHabits.length} · Заметки: ${dailyNotes.length} · Корзина: ${trashItems.length}',
-          onBack: isDesktop ? null : () => context.go('/today'),
+          subtitle: subtitleText,
+          onBack: isDesktop
+              ? null
+              : () {
+                  final back =
+                      ref.read(appShellActionsProvider).returnToLastMainBranch;
+                  if (back != null) {
+                    back();
+                  } else {
+                    context.go('/today');
+                  }
+                },
         ),
         Container(
           padding: EdgeInsets.symmetric(
@@ -237,16 +259,30 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
                   },
                 ),
                 onDeleteTask: (t) async {
+                  final messenger = ScaffoldMessenger.maybeOf(context);
                   final confirmed = await showConfirmDeleteDialog(
                     context,
-                    title: 'Удалить задачу «${t.title}»?',
-                    message: 'Это действие нельзя отменить.',
+                    title: 'Переместить задачу «${t.title}» в корзину?',
+                    message:
+                        'Задача останется в корзине ${TrashService.defaultRetentionDays} дней, затем удалится автоматически.',
+                    confirmLabel: 'В корзину',
                   );
                   if (!confirmed || !mounted) return;
                   if (_selectedTaskId == t.id) {
                     setState(() => _selectedTaskId = null);
                   }
                   await taskRepo.deleteTask(t.id);
+                  if (!mounted) return;
+                  messenger?.hideCurrentSnackBar();
+                  messenger?.showSnackBar(
+                    SnackBar(
+                      content: const Text('Перемещено в корзину на 7 дней'),
+                      action: SnackBarAction(
+                        label: 'Отменить',
+                        onPressed: () => taskRepo.restoreDeletedTask(t.id),
+                      ),
+                    ),
+                  );
                 },
               ),
             1 => _buildHabitsTable(
@@ -259,14 +295,27 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
                 areaById: areaById,
                 onRestoreHabit: (h) => habitRepo.restoreHabit(h),
                 onDeleteHabit: (h) async {
+                  final messenger = ScaffoldMessenger.maybeOf(context);
                   final confirmed = await showConfirmDeleteDialog(
                     context,
-                    title: 'Удалить привычку «${h.name}»?',
+                    title: 'Переместить привычку «${h.name}» в корзину?',
                     message:
-                        'Привычка и вся её история отметок будут удалены безвозвратно.',
+                        'Привычка и её история останутся в корзине ${TrashService.defaultRetentionDays} дней.',
+                    confirmLabel: 'В корзину',
                   );
                   if (!confirmed || !mounted) return;
                   await habitRepo.deleteHabit(h.id);
+                  if (!mounted) return;
+                  messenger?.hideCurrentSnackBar();
+                  messenger?.showSnackBar(
+                    SnackBar(
+                      content: const Text('Перемещено в корзину на 7 дней'),
+                      action: SnackBarAction(
+                        label: 'Отменить',
+                        onPressed: () => habitRepo.restoreDeletedHabit(h.id),
+                      ),
+                    ),
+                  );
                 },
               ),
             2 => _buildDailyNotesList(
@@ -280,6 +329,8 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
                 c: c,
                 isDesktop: isDesktop,
                 items: trashItems,
+                totalTrashCount: totalTrashCount,
+                hasSearchFilter: query.isNotEmpty,
                 onRestore: (entry) async {
                   switch (entry.kind) {
                     case _TrashKind.task:
@@ -307,11 +358,15 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
                   }
                 },
                 onEmptyTrash: () async {
+                  final scopeMessage = query.isNotEmpty
+                      ? 'Показанные по фильтру элементы (${trashItems.length} из $totalTrashCount) будут удалены безвозвратно. Остальные останутся в корзине.'
+                      : 'Все элементы в корзине ($totalTrashCount) будут удалены безвозвратно.';
                   final confirmed = await showConfirmDeleteDialog(
                     context,
-                    title: 'Очистить корзину?',
-                    message:
-                        'Все элементы в корзине (${trashItems.length}) будут удалены безвозвратно.',
+                    title: query.isNotEmpty
+                        ? 'Удалить показанные элементы?'
+                        : 'Очистить всю корзину?',
+                    message: scopeMessage,
                   );
                   if (!confirmed || !mounted) return;
                   for (final entry in trashItems) {
@@ -381,6 +436,98 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
     return LayoutBuilder(
       builder: (ctx, constraints) {
         final minTableWidth = 740.0;
+        if (constraints.maxWidth < minTableWidth) {
+          return ListView.separated(
+            padding: const EdgeInsets.all(14),
+            itemCount: tasks.length,
+            separatorBuilder: (_, _) => const SizedBox(height: 8),
+            itemBuilder: (_, idx) {
+              final t = tasks[idx];
+              final status = TaskStatus.fromValue(t.status);
+              final proj = t.projectId != null ? projectById[t.projectId] : null;
+              final area = t.areaId != null ? areaById[t.areaId] : null;
+              final contextName = proj?.name ?? area?.name;
+              final completedEpoch = t.completedAt ?? t.updatedAt;
+              final completedDate = LocalDate.fromDateTime(
+                DateTime.fromMillisecondsSinceEpoch(completedEpoch),
+              );
+              return AppSurface(
+                level: AppSurfaceLevel.surface1,
+                padding: const EdgeInsets.all(12),
+                onTap: () => onOpenTask(t),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    Row(
+                      children: <Widget>[
+                        Icon(
+                          status == TaskStatus.done
+                              ? Icons.check_circle_rounded
+                              : Icons.cancel_outlined,
+                          size: 16,
+                          color: status == TaskStatus.done
+                              ? c.semanticSuccess
+                              : c.textMuted,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            t.title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTypography.bodyDesktop(c),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: <Widget>[
+                        _StatusBadge(
+                          label: status.label,
+                          color: status == TaskStatus.done
+                              ? c.semanticSuccess
+                              : c.textMuted,
+                        ),
+                        if (contextName != null)
+                          Text(contextName, style: AppTypography.meta(c)),
+                        Text(
+                          completedDate.formatShortRussian(),
+                          style: AppTypography.meta(c),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: <Widget>[
+                        AppButton(
+                          label: 'Вернуть',
+                          size: AppButtonSize.sm,
+                          variant: AppButtonVariant.ghost,
+                          onPressed: () => onRestoreTask(t),
+                        ),
+                        const SizedBox(width: 6),
+                        IconButton(
+                          tooltip: 'В корзину',
+                          onPressed: () => onDeleteTask(t),
+                          icon: Icon(
+                            Icons.delete_outline_rounded,
+                            size: 17,
+                            color: c.textMuted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              );
+            },
+          );
+        }
         final tableWidth = constraints.maxWidth > minTableWidth
             ? constraints.maxWidth
             : minTableWidth;
@@ -615,6 +762,74 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
 
     return LayoutBuilder(
       builder: (ctx, constraints) {
+        if (constraints.maxWidth < 740.0) {
+          return ListView.separated(
+            padding: const EdgeInsets.all(14),
+            itemCount: habits.length,
+            separatorBuilder: (_, _) => const SizedBox(height: 8),
+            itemBuilder: (_, idx) {
+              final h = habits[idx];
+              final type = HabitType.fromValue(h.habitType);
+              final area = h.areaId != null ? areaById[h.areaId] : null;
+              final doneCount = (logsByHabit[h.id]?.values ?? const <HabitLog>[])
+                  .where((l) => HabitEngine.isDayCompleted(h, l))
+                  .length;
+              final isExpiredMed = HabitEngine.isMedicationExpired(h, today);
+              return AppSurface(
+                level: AppSurfaceLevel.surface1,
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    Text(
+                      h.name,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTypography.bodyDesktop(c),
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: <Widget>[
+                        _StatusBadge(
+                          label: type.label,
+                          color: c.textSecondary,
+                        ),
+                        if (area != null)
+                          Text(area.name, style: AppTypography.meta(c)),
+                        Text('Отметок: $doneCount', style: AppTypography.meta(c)),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: <Widget>[
+                        AppButton(
+                          label: isExpiredMed ? 'Повторить' : 'Восстановить',
+                          size: AppButtonSize.sm,
+                          variant: AppButtonVariant.ghost,
+                          onPressed: () => onRestoreHabit(h),
+                        ),
+                        const SizedBox(width: 6),
+                        IconButton(
+                          tooltip: 'В корзину',
+                          onPressed: () => onDeleteHabit(h),
+                          icon: Icon(
+                            Icons.delete_outline_rounded,
+                            size: 17,
+                            color: c.textMuted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              );
+            },
+          );
+        }
         final minTableWidth = 820.0;
         final tableWidth = constraints.maxWidth > minTableWidth
             ? constraints.maxWidth
@@ -916,6 +1131,8 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
     required AppColors c,
     required bool isDesktop,
     required List<_TrashEntry> items,
+    required int totalTrashCount,
+    required bool hasSearchFilter,
     required Future<void> Function(_TrashEntry) onRestore,
     required Future<void> Function(_TrashEntry) onDeleteForever,
     required Future<void> Function() onEmptyTrash,
@@ -946,12 +1163,16 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
             children: <Widget>[
               Expanded(
                 child: Text(
-                  'Удаляются автоматически через ${TrashService.defaultRetentionDays} дн.',
+                  hasSearchFilter
+                      ? 'Показано ${items.length} из $totalTrashCount · автоудаление через ${TrashService.defaultRetentionDays} дн.'
+                      : 'Удаляются автоматически через ${TrashService.defaultRetentionDays} дн.',
                   style: AppTypography.meta(c).copyWith(color: c.textMuted),
                 ),
               ),
               AppButton(
-                label: 'Очистить корзину',
+                label: hasSearchFilter
+                    ? 'Удалить показанные (${items.length})'
+                    : 'Очистить корзину ($totalTrashCount)',
                 size: AppButtonSize.sm,
                 variant: AppButtonVariant.ghost,
                 onPressed: onEmptyTrash,

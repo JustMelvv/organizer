@@ -6,6 +6,22 @@ import '../../app/theme/app_spacing.dart';
 import '../../app/theme/app_typography.dart';
 import 'color_dot.dart';
 
+/// Safely dismisses only the modal route owning [context], never popping an
+/// underlying root GoRouter shell route even during concurrent exit/auto-close.
+void safePopModalRoute<T>(BuildContext context, [T? result]) {
+  if (!context.mounted) return;
+  final route = ModalRoute.of(context);
+  if (route == null || !route.isActive) return;
+  final nav = Navigator.of(context);
+  if (route.isCurrent) {
+    if (nav.canPop()) {
+      nav.pop<T>(result);
+    }
+  } else {
+    nav.removeRoute(route);
+  }
+}
+
 /// Accessible icon-only button with hover, keyboard focus ring, tooltip, and
 /// mobile-safe 44x44 touch target.
 class AppIconButton extends StatefulWidget {
@@ -37,6 +53,7 @@ class AppIconButton extends StatefulWidget {
 class _AppIconButtonState extends State<AppIconButton> {
   bool _hovered = false;
   bool _focused = false;
+  bool _pressed = false;
 
   @override
   Widget build(BuildContext context) {
@@ -49,13 +66,17 @@ class _AppIconButtonState extends State<AppIconButton> {
     final glyphSize = widget.iconSize ?? (isMobile ? 20.0 : 17.0);
 
     final bg = widget.backgroundColor ??
-        (_hovered && enabled
-            ? (c.isLight ? c.bgSurface2 : c.bgSurface3)
-            : (c.isLight ? c.bgCanvas : c.bgSurface2));
+        (_pressed && enabled
+            ? c.selectedSurface
+            : (_hovered && enabled
+                ? (c.isLight ? c.bgSurface2 : c.bgSurface3)
+                : (c.isLight ? c.bgCanvas : c.bgSurface2)));
     final border = _focused && enabled
         ? c.accentPrimary
         : (widget.borderColor ??
-            (_hovered && enabled ? c.borderStrong : c.borderSubtle));
+            ((_hovered || _pressed) && enabled
+                ? c.borderStrong
+                : c.borderSubtle));
     final fg = enabled
         ? (widget.iconColor ?? (_hovered ? c.textPrimary : c.textSecondary))
         : c.textMuted.withValues(alpha: 0.45);
@@ -89,6 +110,11 @@ class _AppIconButtonState extends State<AppIconButton> {
             },
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
+              onTapDown: enabled ? (_) => setState(() => _pressed = true) : null,
+              onTapUp: enabled ? (_) => setState(() => _pressed = false) : null,
+              onTapCancel: () {
+                if (_pressed) setState(() => _pressed = false);
+              },
               onTap: widget.onPressed,
               child: AnimatedContainer(
                 duration: AppSpacing.anim(context),
@@ -145,6 +171,7 @@ class AppChoiceChip extends StatefulWidget {
 class _AppChoiceChipState extends State<AppChoiceChip> {
   bool _hovered = false;
   bool _focused = false;
+  bool _pressed = false;
 
   @override
   Widget build(BuildContext context) {
@@ -156,19 +183,20 @@ class _AppChoiceChipState extends State<AppChoiceChip> {
         ? (isMobile ? 34.0 : 28.0)
         : (isMobile ? AppSpacing.controlHeightSmMobile : AppSpacing.controlHeightSm);
 
-    final bg = widget.selected
+    final bg = _pressed && enabled
         ? c.selectedSurface
-        : (_hovered && enabled
-            ? (c.isLight ? c.hoverFill : c.bgSurface2)
-            : c.controlSurface);
+        : (widget.selected
+            ? c.selectedSurface
+            : (_hovered && enabled
+                ? (c.isLight ? c.hoverFill : c.bgSurface2)
+                : c.controlSurface));
     final border = _focused && enabled
         ? c.accentPrimary
         : (widget.selected
-            ? (widget.activeBorderColor ??
-                (c.isLight
-                    ? c.accentPrimary.withValues(alpha: 0.35)
-                    : c.borderStrong))
-            : (_hovered && enabled ? c.borderStrong : c.borderSubtle));
+            ? (widget.activeBorderColor ?? c.borderStrong)
+            : ((_hovered || _pressed) && enabled
+                ? c.borderStrong
+                : c.borderSubtle));
     final resolvedDot = widget.dotColor ??
         (widget.dotToken != null ? c.dotColor(widget.dotToken) : null);
 
@@ -200,15 +228,21 @@ class _AppChoiceChipState extends State<AppChoiceChip> {
           },
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
+            onTapDown: enabled ? (_) => setState(() => _pressed = true) : null,
+            onTapUp: enabled ? (_) => setState(() => _pressed = false) : null,
+            onTapCancel: () {
+              if (_pressed) setState(() => _pressed = false);
+            },
             onTap: widget.onTap,
             child: Opacity(
               opacity: enabled ? 1.0 : 0.42,
               child: AnimatedContainer(
                 duration: AppSpacing.anim(context),
                 curve: AppSpacing.animCurve,
-                height: height,
+                constraints: BoxConstraints(minHeight: height),
                 padding: EdgeInsets.symmetric(
                   horizontal: widget.compact ? 8 : 12,
+                  vertical: 4,
                 ),
                 alignment: widget.centered ? Alignment.center : null,
                 decoration: BoxDecoration(
@@ -281,7 +315,7 @@ class AppSegmentedControl<T> extends StatelessWidget {
         isMobile ? AppSpacing.controlHeightSmMobile : AppSpacing.controlHeightSm;
 
     return Container(
-      height: height,
+      constraints: BoxConstraints(minHeight: height),
       padding: const EdgeInsets.all(2),
       decoration: BoxDecoration(
         color: c.isLight ? c.bgSurface2 : c.bgSurface1,
@@ -330,6 +364,7 @@ class _SegmentItem extends StatefulWidget {
 class _SegmentItemState extends State<_SegmentItem> {
   bool _hovered = false;
   bool _focused = false;
+  bool _pressed = false;
 
   @override
   Widget build(BuildContext context) {
@@ -362,6 +397,11 @@ class _SegmentItemState extends State<_SegmentItem> {
         },
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
+          onTapDown: (_) => setState(() => _pressed = true),
+          onTapUp: (_) => setState(() => _pressed = false),
+          onTapCancel: () {
+            if (_pressed) setState(() => _pressed = false);
+          },
           onTap: widget.onTap,
           child: AnimatedContainer(
             duration: AppSpacing.anim(context),
@@ -369,11 +409,13 @@ class _SegmentItemState extends State<_SegmentItem> {
             padding: EdgeInsets.symmetric(horizontal: isCompact ? 8 : 12),
             alignment: Alignment.center,
             decoration: BoxDecoration(
-              color: widget.selected
-                  ? (c.isLight ? c.bgCanvas : c.bgSurface3)
-                  : (_hovered
-                      ? (c.isLight ? c.bgSurface1 : c.bgSurface2)
-                      : c.bgSurface3.withValues(alpha: 0)),
+              color: _pressed
+                  ? c.selectedSurface
+                  : (widget.selected
+                      ? (c.isLight ? c.bgCanvas : c.bgSurface3)
+                      : (_hovered
+                          ? (c.isLight ? c.bgSurface1 : c.bgSurface2)
+                          : c.bgSurface3.withValues(alpha: 0))),
               borderRadius: BorderRadius.circular(7),
               border: _focused
                   ? Border.all(color: c.accentPrimary, width: 1.5)
@@ -560,11 +602,7 @@ class AppFilterMenuButton<T> extends StatelessWidget {
                 : (c.isLight ? c.bgCanvas : c.bgSurface1),
             borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
             border: Border.all(
-              color: active
-                  ? (c.isLight
-                      ? c.accentPrimary.withValues(alpha: 0.35)
-                      : c.borderStrong)
-                  : c.borderSubtle,
+              color: active ? c.borderStrong : c.borderSubtle,
               width: 1,
             ),
           ),

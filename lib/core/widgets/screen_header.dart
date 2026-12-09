@@ -12,6 +12,8 @@ class ScreenHeader extends StatelessWidget {
   final String? subtitle;
   final Widget? trailing;
   final VoidCallback? onBack;
+  final VoidCallback? onTitleTap;
+  final Widget? titleLeading;
 
   const ScreenHeader({
     super.key,
@@ -19,6 +21,8 @@ class ScreenHeader extends StatelessWidget {
     this.subtitle,
     this.trailing,
     this.onBack,
+    this.onTitleTap,
+    this.titleLeading,
   });
 
   @override
@@ -67,15 +71,67 @@ class ScreenHeader extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
-                Text(
-                  title,
-                  maxLines: 1,
-                  softWrap: false,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppTypography.screenTitle(c).copyWith(
-                    fontSize: isMobile ? 18.0 : null,
+                if (onTitleTap != null)
+                  Semantics(
+                    button: true,
+                    label: 'Выбрать раздел: $title',
+                    child: InkWell(
+                      onTap: onTitleTap,
+                      borderRadius:
+                          BorderRadius.circular(AppSpacing.radiusControl),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 2,
+                          vertical: 2,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            if (titleLeading != null) ...<Widget>[
+                              titleLeading!,
+                              const SizedBox(width: 8),
+                            ],
+                            Flexible(
+                              child: Text(
+                                title,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: AppTypography.screenTitle(c).copyWith(
+                                  fontSize: isMobile ? 18.0 : null,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            Icon(
+                              Icons.keyboard_arrow_down_rounded,
+                              size: 18,
+                              color: c.textSecondary,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  )
+                else
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      if (titleLeading != null) ...<Widget>[
+                        titleLeading!,
+                        const SizedBox(width: 8),
+                      ],
+                      Flexible(
+                        child: Text(
+                          title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTypography.screenTitle(c).copyWith(
+                            fontSize: isMobile ? 18.0 : null,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                ),
                 if (subtitle != null) ...<Widget>[
                   const SizedBox(height: 2),
                   Text(

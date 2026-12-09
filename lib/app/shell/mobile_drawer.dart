@@ -6,8 +6,8 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/widgets/app_brand_mark.dart';
 import '../../core/widgets/color_dot.dart';
 import '../../data/db/app_database.dart';
-import '../../data/sync/sync_providers.dart';
-import '../../data/sync/sync_status.dart';
+import '../../features/goals/presentation/goals_providers.dart';
+import '../../features/habits/presentation/habits_providers.dart';
 import '../../features/tasks/presentation/tasks_providers.dart';
 import '../../features/tasks/presentation/widgets/project_area_dialogs.dart';
 import '../state/ui_prefs_provider.dart';
@@ -39,8 +39,6 @@ class MobileDrawer extends ConsumerWidget {
         ref.watch(projectsProvider).asData?.value ?? const <Project>[];
     final uiPrefs = ref.watch(uiPrefsProvider);
     final activeScope = ref.watch(taskListScopeProvider);
-    final syncStatus = ref.watch(syncStatusProvider);
-    final isSyncing = syncStatus.state == SyncConnectionState.syncing;
     final repo = ref.read(taskRepositoryProvider);
     final areaById = <String, Area>{for (final a in areas) a.id: a};
     final projectById = <String, Project>{for (final p in projects) p.id: p};
@@ -116,7 +114,7 @@ class MobileDrawer extends ConsumerWidget {
                   child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
                     onTap: () {
-                      Navigator.of(context).pop();
+                      Scaffold.maybeOf(context)?.closeDrawer();
                       onOpenQuickCapture!();
                     },
                     child: Container(
@@ -128,7 +126,7 @@ class MobileDrawer extends ConsumerWidget {
                           AppSpacing.radiusControl,
                         ),
                         border: Border.all(
-                          color: c.accentPrimary.withValues(alpha: 0.45),
+                          color: c.borderStrong,
                           width: 1,
                         ),
                       ),
@@ -137,7 +135,7 @@ class MobileDrawer extends ConsumerWidget {
                           Icon(
                             Icons.add_rounded,
                             size: 19,
-                            color: c.accentPrimary,
+                            color: c.textPrimary,
                           ),
                           const SizedBox(width: 8),
                           Text(
@@ -158,7 +156,7 @@ class MobileDrawer extends ConsumerWidget {
                   child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
                     onTap: () {
-                      Navigator.of(context).pop();
+                      Scaffold.maybeOf(context)?.closeDrawer();
                       onOpenCommandPalette!();
                     },
                     child: Container(
@@ -199,9 +197,10 @@ class MobileDrawer extends ConsumerWidget {
                   padding: const EdgeInsets.all(14),
                   children: <Widget>[
                     Text(
-                      'СФЕРЫ И ПРОЕКТЫ',
+                      'Сферы и проекты',
                       style: AppTypography.meta(c).copyWith(
-                        letterSpacing: 0.6,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
                         color: c.textMuted,
                       ),
                     ),
@@ -224,7 +223,7 @@ class MobileDrawer extends ConsumerWidget {
                                       .read(taskListScopeProvider.notifier)
                                       .setScope(TaskListScope.area(id));
                                   if (context.mounted) {
-                                    Navigator.of(context).pop();
+                                    Scaffold.maybeOf(context)?.closeDrawer();
                                     context.go('/tasks');
                                   }
                                 },
@@ -260,7 +259,7 @@ class MobileDrawer extends ConsumerWidget {
                                       .read(taskListScopeProvider.notifier)
                                       .setScope(TaskListScope.project(id));
                                   if (context.mounted) {
-                                    Navigator.of(context).pop();
+                                    Scaffold.maybeOf(context)?.closeDrawer();
                                     context.go('/tasks');
                                   }
                                 },
@@ -304,6 +303,7 @@ class MobileDrawer extends ConsumerWidget {
                                 _DrawerNavRow(
                                   label: area.name,
                                   colorToken: area.colorToken,
+                                  reserveExpandSpace: true,
                                   hasChildren: childProjects.isNotEmpty,
                                   isExpanded: !isAreaCollapsed,
                                   onToggleExpand: childProjects.isNotEmpty
@@ -315,46 +315,72 @@ class MobileDrawer extends ConsumerWidget {
                                     ref
                                         .read(taskListScopeProvider.notifier)
                                         .setScope(areaScope);
-                                    Navigator.of(context).pop();
+                                    Scaffold.maybeOf(context)?.closeDrawer();
                                     context.go('/tasks');
                                   },
                                   onEdit: () => showEditAreaDialog(
-                                    ctx,
+                                    context,
                                     area: area,
                                     onSubmit: (name, color) => repo.updateArea(
                                       area.id,
                                       name: name,
                                       colorToken: color,
                                     ),
-                                  ),
-                                  onDelete: () async {
-                                    final confirmed =
-                                        await showConfirmDeleteDialog(
-                                      ctx,
-                                      title: 'Удалить сферу «${area.name}»?',
-                                      message:
-                                          'Сфера будет удалена. Проекты и задачи сохранятся.',
-                                    );
-                                    if (!confirmed) return;
-                                    if (activeScope == areaScope) {
+                                    onDelete: () async {
+                                      final confirmed =
+                                          await showConfirmDeleteDialog(
+                                        context,
+                                        title: 'Удалить сферу «${area.name}»?',
+                                        message:
+                                            'Сфера будет удалена. Проекты и задачи сохранятся.',
+                                      );
+                                      if (!confirmed || !context.mounted) {
+                                        return false;
+                                      }
+                                      if (activeScope == areaScope) {
+                                        ref
+                                            .read(
+                                              taskListScopeProvider.notifier,
+                                            )
+                                            .setScope(
+                                              const TaskListScope.inbox(),
+                                            );
+                                      }
+                                      if (ref.read(
+                                              selectedHabitAreaFilterProvider) ==
+                                          area.id) {
+                                        ref
+                                            .read(
+                                              selectedHabitAreaFilterProvider
+                                                  .notifier,
+                                            )
+                                            .select(null);
+                                      }
+                                      if (ref.read(
+                                              selectedGoalAreaFilterProvider) ==
+                                          area.id) {
+                                        ref
+                                            .read(
+                                              selectedGoalAreaFilterProvider
+                                                  .notifier,
+                                            )
+                                            .select(null);
+                                      }
                                       ref
-                                          .read(taskListScopeProvider.notifier)
-                                          .setScope(
-                                            const TaskListScope.inbox(),
-                                          );
-                                    }
-                                    ref
-                                        .read(uiPrefsProvider.notifier)
-                                        .removeScopeKey(areaKey);
-                                    await repo.deleteArea(area.id);
-                                  },
+                                          .read(uiPrefsProvider.notifier)
+                                          .removeScopeKey(areaKey);
+                                      await repo.deleteArea(area.id);
+                                      return true;
+                                    },
+                                  ),
                                 ),
                                 if (!isAreaCollapsed)
                                   for (final proj in childProjects)
                                     _DrawerNavRow(
                                       label: proj.name,
                                       colorToken: proj.colorToken,
-                                      indent: 24,
+                                      indent: 22,
+                                      reserveExpandSpace: true,
                                       onTap: () {
                                         ref
                                             .read(
@@ -363,11 +389,11 @@ class MobileDrawer extends ConsumerWidget {
                                             .setScope(
                                               TaskListScope.project(proj.id),
                                             );
-                                        Navigator.of(context).pop();
+                                        Scaffold.maybeOf(context)?.closeDrawer();
                                         context.go('/tasks');
                                       },
                                       onEdit: () => showEditProjectDialog(
-                                        ctx,
+                                        context,
                                         project: proj,
                                         areas: areas,
                                         onSubmit: (
@@ -391,34 +417,38 @@ class MobileDrawer extends ConsumerWidget {
                                                 );
                                           }
                                         },
-                                      ),
-                                      onDelete: () async {
-                                        final confirmed =
-                                            await showConfirmDeleteDialog(
-                                          ctx,
-                                          title:
-                                              'Удалить проект «${proj.name}»?',
-                                          message:
-                                              'Проект и его секции будут удалены. Задачи сохранятся.',
-                                        );
-                                        if (!confirmed) return;
-                                        if (activeScope ==
-                                            TaskListScope.project(proj.id)) {
+                                        onDelete: () async {
+                                          final confirmed =
+                                              await showConfirmDeleteDialog(
+                                            context,
+                                            title:
+                                                'Удалить проект «${proj.name}»?',
+                                            message:
+                                                'Проект и его секции будут удалены. Задачи сохранятся.',
+                                          );
+                                          if (!confirmed || !context.mounted) {
+                                            return false;
+                                          }
+                                          if (activeScope ==
+                                              TaskListScope.project(proj.id)) {
+                                            ref
+                                                .read(
+                                                  taskListScopeProvider
+                                                      .notifier,
+                                                )
+                                                .setScope(
+                                                  const TaskListScope.inbox(),
+                                                );
+                                          }
                                           ref
-                                              .read(
-                                                taskListScopeProvider.notifier,
-                                              )
-                                              .setScope(
-                                                const TaskListScope.inbox(),
+                                              .read(uiPrefsProvider.notifier)
+                                              .removeScopeKey(
+                                                'project:${proj.id}',
                                               );
-                                        }
-                                        ref
-                                            .read(uiPrefsProvider.notifier)
-                                            .removeScopeKey(
-                                              'project:${proj.id}',
-                                            );
-                                        await repo.deleteProject(proj.id);
-                                      },
+                                          await repo.deleteProject(proj.id);
+                                          return true;
+                                        },
+                                      ),
                                     ),
                               ],
                             );
@@ -431,15 +461,16 @@ class MobileDrawer extends ConsumerWidget {
                             return _DrawerNavRow(
                               label: proj.name,
                               colorToken: proj.colorToken,
+                              reserveExpandSpace: true,
                               onTap: () {
                                 ref
                                     .read(taskListScopeProvider.notifier)
                                     .setScope(projScope);
-                                Navigator.of(context).pop();
+                                Scaffold.maybeOf(context)?.closeDrawer();
                                 context.go('/tasks');
                               },
                               onEdit: () => showEditProjectDialog(
-                                ctx,
+                                context,
                                 project: proj,
                                 areas: areas,
                                 onSubmit: (name, color, nextAreaId) async {
@@ -456,25 +487,29 @@ class MobileDrawer extends ConsumerWidget {
                                         .setAreaCollapsed(nextAreaId, false);
                                   }
                                 },
-                              ),
-                              onDelete: () async {
-                                final confirmed = await showConfirmDeleteDialog(
-                                  ctx,
-                                  title: 'Удалить проект «${proj.name}»?',
-                                  message:
-                                      'Проект и его секции будут удалены. Задачи сохранятся.',
-                                );
-                                if (!confirmed) return;
-                                if (activeScope == projScope) {
+                                onDelete: () async {
+                                  final confirmed =
+                                      await showConfirmDeleteDialog(
+                                    context,
+                                    title: 'Удалить проект «${proj.name}»?',
+                                    message:
+                                        'Проект и его секции будут удалены. Задачи сохранятся.',
+                                  );
+                                  if (!confirmed || !context.mounted) {
+                                    return false;
+                                  }
+                                  if (activeScope == projScope) {
+                                    ref
+                                        .read(taskListScopeProvider.notifier)
+                                        .setScope(const TaskListScope.inbox());
+                                  }
                                   ref
-                                      .read(taskListScopeProvider.notifier)
-                                      .setScope(const TaskListScope.inbox());
-                                }
-                                ref
-                                    .read(uiPrefsProvider.notifier)
-                                    .removeScopeKey('project:${proj.id}');
-                                await repo.deleteProject(proj.id);
-                              },
+                                      .read(uiPrefsProvider.notifier)
+                                      .removeScopeKey('project:${proj.id}');
+                                  await repo.deleteProject(proj.id);
+                                  return true;
+                                },
+                              ),
                             );
                           },
                         ),
@@ -490,7 +525,7 @@ class MobileDrawer extends ConsumerWidget {
                   children: <Widget>[
                     SyncStatusIndicator(
                       onTap: () {
-                        Navigator.of(context).pop();
+                        Scaffold.maybeOf(context)?.closeDrawer();
                         onOpenSettings();
                       },
                     ),
@@ -498,59 +533,7 @@ class MobileDrawer extends ConsumerWidget {
                     GestureDetector(
                       behavior: HitTestBehavior.opaque,
                       onTap: () {
-                        HapticFeedback.lightImpact();
-                        ref.read(syncCoordinatorProvider).syncNow();
-                      },
-                      child: Container(
-                        height: 44,
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                        decoration: BoxDecoration(
-                          color: isSyncing
-                              ? c.selectedSurface
-                              : c.controlSurface,
-                          borderRadius: BorderRadius.circular(
-                            AppSpacing.radiusControl,
-                          ),
-                          border: Border.all(
-                            color: isSyncing
-                                ? c.accentPrimary.withValues(alpha: 0.5)
-                                : c.borderSubtle,
-                            width: 1,
-                          ),
-                        ),
-                        child: Row(
-                          children: <Widget>[
-                            Icon(
-                              Icons.sync_rounded,
-                              size: 18,
-                              color: isSyncing
-                                  ? c.accentPrimary
-                                  : c.textSecondary,
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Text(
-                                isSyncing
-                                    ? 'Синхронизация...'
-                                    : 'Синхронизировать',
-                                style: AppTypography.bodyMobile(c).copyWith(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w500,
-                                  color: isSyncing
-                                      ? c.accentPrimary
-                                      : c.textPrimary,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () {
-                        Navigator.of(context).pop();
+                        Scaffold.maybeOf(context)?.closeDrawer();
                         if (onOpenArchive != null) {
                           onOpenArchive!();
                         } else {
@@ -589,7 +572,7 @@ class MobileDrawer extends ConsumerWidget {
                     GestureDetector(
                       behavior: HitTestBehavior.opaque,
                       onTap: () {
-                        Navigator.of(context).pop();
+                        Scaffold.maybeOf(context)?.closeDrawer();
                         onOpenSettings();
                       },
                       child: Container(
@@ -635,23 +618,23 @@ class _DrawerNavRow extends StatelessWidget {
   final String label;
   final String? colorToken;
   final double indent;
+  final bool reserveExpandSpace;
   final bool hasChildren;
   final bool isExpanded;
   final VoidCallback? onToggleExpand;
   final VoidCallback onTap;
   final VoidCallback? onEdit;
-  final VoidCallback? onDelete;
 
   const _DrawerNavRow({
     required this.label,
     required this.onTap,
     this.colorToken,
     this.indent = 6,
+    this.reserveExpandSpace = false,
     this.hasChildren = false,
     this.isExpanded = false,
     this.onToggleExpand,
     this.onEdit,
-    this.onDelete,
   });
 
   @override
@@ -664,20 +647,22 @@ class _DrawerNavRow extends StatelessWidget {
         padding: EdgeInsets.only(top: 4, bottom: 4, left: indent, right: 6),
         child: Row(
           children: <Widget>[
-            if (hasChildren && onToggleExpand != null)
-              GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: onToggleExpand,
-                child: Padding(
-                  padding: const EdgeInsets.only(right: 6),
-                  child: Icon(
-                    isExpanded
-                        ? Icons.keyboard_arrow_down_rounded
-                        : Icons.keyboard_arrow_right_rounded,
-                    size: 18,
-                    color: c.textMuted,
-                  ),
-                ),
+            if (reserveExpandSpace)
+              SizedBox(
+                width: 24,
+                child: hasChildren && onToggleExpand != null
+                    ? GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: onToggleExpand,
+                        child: Icon(
+                          isExpanded
+                              ? Icons.keyboard_arrow_down_rounded
+                              : Icons.keyboard_arrow_right_rounded,
+                          size: 18,
+                          color: c.textMuted,
+                        ),
+                      )
+                    : null,
               ),
             ColorDot(token: colorToken, size: 7),
             const SizedBox(width: 10),
@@ -698,19 +683,6 @@ class _DrawerNavRow extends StatelessWidget {
                   color: c.textSecondary,
                 ),
                 tooltip: 'Редактировать',
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
-              ),
-            if (onEdit != null && onDelete != null) const SizedBox(width: 4),
-            if (onDelete != null)
-              IconButton(
-                onPressed: onDelete,
-                icon: Icon(
-                  Icons.delete_outline_rounded,
-                  size: 17,
-                  color: c.textSecondary,
-                ),
-                tooltip: 'Удалить',
                 padding: EdgeInsets.zero,
                 constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
               ),
@@ -752,7 +724,7 @@ class _DrawerActionButton extends StatelessWidget {
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: <Widget>[
-            Icon(icon, size: 15, color: c.accentPrimary),
+            Icon(icon, size: 15, color: c.textSecondary),
             const SizedBox(width: 6),
             Flexible(
               child: Text(

@@ -31,6 +31,7 @@ class AppShellActions {
   VoidCallback? openQuickCapture;
   VoidCallback? openCommandPalette;
   ValueChanged<int>? selectBranch;
+  VoidCallback? returnToLastMainBranch;
 }
 
 final appShellActionsProvider = Provider<AppShellActions>((ref) {
@@ -72,6 +73,7 @@ class _AppShellState extends ConsumerState<AppShell> {
     _actions.openQuickCapture = _openQuickCapture;
     _actions.openCommandPalette = _openCommandPalette;
     _actions.selectBranch = _selectBranch;
+    _actions.returnToLastMainBranch = () => _selectBranch(_lastMainBranch);
   }
 
   @override
@@ -82,6 +84,7 @@ class _AppShellState extends ConsumerState<AppShell> {
       _actions.openQuickCapture = null;
       _actions.openCommandPalette = null;
       _actions.selectBranch = null;
+      _actions.returnToLastMainBranch = null;
     }
     super.dispose();
   }
@@ -90,23 +93,26 @@ class _AppShellState extends ConsumerState<AppShell> {
     if (ref.read(fullWindowTaskIdProvider) != null) {
       ref.read(fullWindowTaskIdProvider.notifier).select(null);
     }
+    final isReselect = index == widget.navigationShell.currentIndex;
     if (index != DesktopSidebar.settingsBranchIndex &&
         index != DesktopSidebar.archiveBranchIndex) {
       _lastMainBranch = index;
     }
-    if (index == DesktopSidebar.tasksBranchIndex) {
-      ref.read(tasksDateResetTickProvider.notifier).bump();
-    } else if (index == 2) {
-      ref.read(selectedWeekStartProvider.notifier).goToCurrentWeek();
-    } else if (index == 4) {
-      ref.read(selectedReviewAnchorProvider.notifier).resetToToday();
-    } else if (index == 5) {
-      ref.read(selectedHealthDateProvider.notifier).resetToToday();
+    if (isReselect) {
+      if (index == DesktopSidebar.tasksBranchIndex) {
+        ref.read(tasksDateResetTickProvider.notifier).bump();
+      } else if (index == 2) {
+        ref.read(selectedWeekStartProvider.notifier).goToCurrentWeek();
+      } else if (index == 4) {
+        ref.read(selectedReviewAnchorProvider.notifier).resetToToday();
+      } else if (index == 5) {
+        ref.read(selectedHealthDateProvider.notifier).resetToToday();
+      }
     }
     ref.read(uiPrefsProvider.notifier).setLastBranchIndex(index);
     widget.navigationShell.goBranch(
       index,
-      initialLocation: index == widget.navigationShell.currentIndex,
+      initialLocation: isReselect,
     );
   }
 
@@ -117,9 +123,30 @@ class _AppShellState extends ConsumerState<AppShell> {
 
   void _openQuickCapture() {
     if (!mounted) return;
-    final defaultDate =
-        widget.navigationShell.currentIndex == 0 ? LocalDate.today() : null;
-    showQuickCaptureDialog(context, defaultScheduledDate: defaultDate);
+    final currentBranch = widget.navigationShell.currentIndex;
+    LocalDate? defaultDate = currentBranch == 0 ? LocalDate.today() : null;
+    String? defaultAreaId;
+    String? defaultProjectId;
+    if (currentBranch == DesktopSidebar.tasksBranchIndex) {
+      final scope = ref.read(taskListScopeProvider);
+      switch (scope.kind) {
+        case TaskScopeKind.area:
+          defaultAreaId = scope.targetId;
+        case TaskScopeKind.project:
+          defaultProjectId = scope.targetId;
+        case TaskScopeKind.upcoming:
+          defaultDate = LocalDate.today();
+        case TaskScopeKind.inbox:
+        case TaskScopeKind.all:
+          break;
+      }
+    }
+    showQuickCaptureDialog(
+      context,
+      defaultScheduledDate: defaultDate,
+      defaultAreaId: defaultAreaId,
+      defaultProjectId: defaultProjectId,
+    );
   }
 
   bool _isTextInputFocused() {

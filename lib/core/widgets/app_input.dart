@@ -229,7 +229,9 @@ class _AppInputState extends State<AppInput> {
     final field = AnimatedContainer(
       duration: AppSpacing.anim(context),
       curve: AppSpacing.animCurve,
-      height: isSingleLine ? singleLineHeight : null,
+      constraints:
+          isSingleLine ? BoxConstraints(minHeight: singleLineHeight) : null,
+      padding: isSingleLine ? const EdgeInsets.symmetric(vertical: 2) : null,
       alignment: isSingleLine ? Alignment.center : null,
       decoration: BoxDecoration(
         color: c.controlSurface,
@@ -244,42 +246,47 @@ class _AppInputState extends State<AppInput> {
       child: innerContent,
     );
 
-    if (widget.labelText == null && !hasError) {
-      return field;
-    }
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        if (widget.labelText != null) ...<Widget>[
-          Text(widget.labelText!, style: AppTypography.meta(c)),
-          const SizedBox(height: 6),
-        ],
-        field,
-        if (hasError) ...<Widget>[
-          const SizedBox(height: 4),
-          Row(
+    final result = (widget.labelText == null && !hasError)
+        ? field
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              Icon(
-                Icons.error_outline_rounded,
-                size: 13,
-                color: c.semanticDanger,
-              ),
-              const SizedBox(width: 4),
-              Expanded(
-                child: Text(
-                  widget.errorText!,
-                  style: AppTypography.meta(c).copyWith(
-                    fontSize: 11.5,
-                    color: c.semanticDanger,
-                  ),
+              if (widget.labelText != null) ...<Widget>[
+                Text(widget.labelText!, style: AppTypography.meta(c)),
+                const SizedBox(height: 6),
+              ],
+              field,
+              if (hasError) ...<Widget>[
+                const SizedBox(height: 4),
+                Row(
+                  children: <Widget>[
+                    Icon(
+                      Icons.error_outline_rounded,
+                      size: 13,
+                      color: c.semanticDanger,
+                    ),
+                    const SizedBox(width: 4),
+                    Expanded(
+                      child: Text(
+                        widget.errorText!,
+                        style: AppTypography.meta(c).copyWith(
+                          fontSize: 11.5,
+                          color: c.semanticDanger,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-              ),
+              ],
             ],
-          ),
-        ],
-      ],
+          );
+
+    return Semantics(
+      container: true,
+      label: widget.labelText == null ? widget.hintText : null,
+      hint: hasError ? 'Ошибка: ${widget.errorText}' : null,
+      child: result,
     );
   }
 }

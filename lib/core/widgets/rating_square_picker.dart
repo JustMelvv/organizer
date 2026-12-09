@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -114,8 +116,10 @@ class _SquareCellState extends State<_SquareCell> {
     final isExact = widget.selectedVal == widget.number;
 
     final double fillAlpha = isExact
-        ? (c.isLight ? 0.92 : 0.88)
-        : (0.14 + 0.10 * widget.number).clamp(0.14, 0.56);
+        ? (c.isLight ? 0.90 : 0.86)
+        : (c.isLight
+            ? (0.08 + 0.04 * widget.number).clamp(0.08, 0.24)
+            : (0.10 + 0.045 * widget.number).clamp(0.10, 0.28));
     final Color bg = isLit
         ? Color.alphaBlend(
             widget.accent.withValues(alpha: fillAlpha),
@@ -125,13 +129,11 @@ class _SquareCellState extends State<_SquareCell> {
     final Color border = _focused
         ? c.accentPrimary
         : (isLit
-            ? widget.accent.withValues(alpha: isExact ? 1.0 : 0.65)
+            ? widget.accent.withValues(alpha: isExact ? 0.9 : 0.36)
             : c.borderSubtle);
     final Color textColor = isExact
         ? c.accentForeground
-        : (isLit
-            ? (bg.computeLuminance() < 0.36 ? Colors.white : c.textPrimary)
-            : c.textSecondary);
+        : (isLit ? _bestContrastInk(bg, c.textPrimary) : c.textSecondary);
 
     return Semantics(
       button: true,
@@ -187,4 +189,18 @@ class _SquareCellState extends State<_SquareCell> {
       ),
     );
   }
+}
+
+Color _bestContrastInk(Color bg, Color primaryText) {
+  double ratio(Color a, Color b) {
+    final l1 = a.computeLuminance();
+    final l2 = b.computeLuminance();
+    final hi = math.max(l1, l2);
+    final lo = math.min(l1, l2);
+    return (hi + 0.05) / (lo + 0.05);
+  }
+
+  return ratio(Colors.white, bg) >= ratio(primaryText, bg)
+      ? Colors.white
+      : primaryText;
 }

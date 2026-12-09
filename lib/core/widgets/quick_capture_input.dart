@@ -115,6 +115,9 @@ class _QuickCaptureInputState extends ConsumerState<QuickCaptureInput> {
   final Set<int> _ignoredStarts = <int>{};
   String _lastText = '';
   bool _focused = false;
+  bool _submitting = false;
+  bool _showSyntaxHint = false;
+  String? _errorText;
 
   TextEditingController get _controller =>
       widget.controller ?? (_ownedController ??= TextEditingController());
@@ -157,6 +160,9 @@ class _QuickCaptureInputState extends ConsumerState<QuickCaptureInput> {
 
   void _onTextChanged() {
     final text = _controller.text;
+    if (_errorText != null) {
+      setState(() => _errorText = null);
+    }
     if (text != _lastText) {
       _lastText = text;
       _ignoredStarts.removeWhere((s) => s >= text.length);
@@ -164,19 +170,23 @@ class _QuickCaptureInputState extends ConsumerState<QuickCaptureInput> {
     }
   }
 
+  Future<void> _openDetailedEditor() async {
+    final createdId = await showTaskEditorDialog(
+      context,
+      initialScheduledDate: widget.defaultScheduledDate,
+      initialAreaId: widget.defaultAreaId,
+      initialProjectId: widget.defaultProjectId,
+      initialStatus: widget.defaultStatus,
+    );
+    if (createdId != null) {
+      widget.onCreated?.call();
+    }
+  }
+
   Future<void> _submit(List<Project> projects) async {
+    if (_submitting) return;
     final text = _controller.text;
     if (text.trim().isEmpty) {
-      final createdId = await showTaskEditorDialog(
-        context,
-        initialScheduledDate: widget.defaultScheduledDate,
-        initialAreaId: widget.defaultAreaId,
-        initialProjectId: widget.defaultProjectId,
-        initialStatus: widget.defaultStatus,
-      );
-      if (createdId != null) {
-        widget.onCreated?.call();
-      }
       return;
     }
 
@@ -199,19 +209,34 @@ class _QuickCaptureInputState extends ConsumerState<QuickCaptureInput> {
           )
         : parsed;
 
-    _controller.clear();
-    _ignoredStarts.clear();
-
-    await createTaskFromQuickCapture(
-      repo: ref.read(taskRepositoryProvider),
-      parsed: effectiveParsed,
-      projects: projects,
-      defaultScheduledDate: widget.defaultScheduledDate,
-      defaultAreaId: widget.defaultAreaId,
-      defaultProjectId: widget.defaultProjectId,
-      defaultStatus: widget.defaultStatus,
-    );
-    widget.onCreated?.call();
+    setState(() {
+      _submitting = true;
+      _errorText = null;
+    });
+    try {
+      await createTaskFromQuickCapture(
+        repo: ref.read(taskRepositoryProvider),
+        parsed: effectiveParsed,
+        projects: projects,
+        defaultScheduledDate: widget.defaultScheduledDate,
+        defaultAreaId: widget.defaultAreaId,
+        defaultProjectId: widget.defaultProjectId,
+        defaultStatus: widget.defaultStatus,
+      );
+      if (!mounted) return;
+      _controller.clear();
+      _ignoredStarts.clear();
+      widget.onCreated?.call();
+    } catch (_) {
+      if (!mounted) return;
+      setState(
+        () => _errorText = 'Не удалось сохранить задачу. Проверьте текст и повторите.',
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _submitting = false);
+      }
+    }
   }
 
   List<(String label, String replacement)> _computeSuggestions(
@@ -272,7 +297,9 @@ class _QuickCaptureInputState extends ConsumerState<QuickCaptureInput> {
           );
     final suggestions = _computeSuggestions(text, projects, tags);
 
-    final hasTopBar = suggestions.isNotEmpty ||
+    final hasTopBar = _errorText != null ||
+        _showSyntaxHint ||
+        suggestions.isNotEmpty ||
         (parsed != null && parsed.tokens.isNotEmpty);
 
     return AnimatedContainer(
@@ -282,8 +309,10 @@ class _QuickCaptureInputState extends ConsumerState<QuickCaptureInput> {
         color: c.bgSurface1,
         borderRadius: BorderRadius.circular(AppSpacing.radiusCard),
         border: Border.all(
-          color: _focused ? c.accentPrimary : c.borderSubtle,
-          width: _focused ? 1.5 : 1,
+          color: _errorText != null
+              ? c.semanticDanger
+              : (_focused ? c.accentPrimary : c.borderSubtle),
+          width: _focused || _errorText != null ? 1.5 : 1,
         ),
       ),
       child: Column(
@@ -303,6 +332,41 @@ class _QuickCaptureInputState extends ConsumerState<QuickCaptureInput> {
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: <Widget>[
+                        if (_errorText != null) ...<Widget>[
+                          Row(
+                            children: <Widget>[
+                              Icon(
+                                Icons.error_outline_rounded,
+                                size: 14,
+                                color: c.semanticDanger,
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  _errorText!,
+                                  style: AppTypography.meta(c)
+                                      .copyWith(color: c.semanticDanger),
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (_showSyntaxHint ||
+                              suggestions.isNotEmpty ||
+                              (parsed != null && parsed.tokens.isNotEmpty))
+                            const SizedBox(height: 6),
+                        ],
+                        if (_showSyntaxHint) ...<Widget>[
+                          Text(
+                            'Подсказка: завтра · 14:00 · до пт · !важно · #тег · @проект',
+                            style: AppTypography.meta(c).copyWith(
+                              fontSize: 11.5,
+                              color: c.textSecondary,
+                            ),
+                          ),
+                          if (suggestions.isNotEmpty ||
+                              (parsed != null && parsed.tokens.isNotEmpty))
+                            const SizedBox(height: 6),
+                        ],
                         if (suggestions.isNotEmpty)
                           SingleChildScrollView(
                             scrollDirection: Axis.horizontal,
@@ -405,12 +469,46 @@ class _QuickCaptureInputState extends ConsumerState<QuickCaptureInput> {
                     ),
                   ),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 4),
+                IconButton(
+                  tooltip: 'Подсказка синтаксиса',
+                  visualDensity: VisualDensity.compact,
+                  style: IconButton.styleFrom(
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    minimumSize: const Size(30, 30),
+                    fixedSize: const Size(30, 30),
+                    padding: EdgeInsets.zero,
+                  ),
+                  icon: Icon(
+                    Icons.help_outline_rounded,
+                    size: 16,
+                    color: _showSyntaxHint ? c.accentPrimary : c.textMuted,
+                  ),
+                  onPressed: () =>
+                      setState(() => _showSyntaxHint = !_showSyntaxHint),
+                ),
+                IconButton(
+                  tooltip: 'Подробно',
+                  visualDensity: VisualDensity.compact,
+                  style: IconButton.styleFrom(
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    minimumSize: const Size(30, 30),
+                    fixedSize: const Size(30, 30),
+                    padding: EdgeInsets.zero,
+                  ),
+                  icon: Icon(
+                    Icons.tune_rounded,
+                    size: 16,
+                    color: c.textSecondary,
+                  ),
+                  onPressed: _submitting ? null : _openDetailedEditor,
+                ),
+                const SizedBox(width: 4),
                 AppButton(
-                  label: widget.submitLabel,
+                  label: _submitting ? '...' : widget.submitLabel,
                   variant: widget.submitVariant,
                   size: AppButtonSize.sm,
-                  onPressed: () => _submit(projects),
+                  onPressed: _submitting ? null : () => _submit(projects),
                 ),
               ],
             ),
@@ -434,23 +532,21 @@ class _ParsedTokenChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.colors;
     final Color color = switch (token.kind) {
-      QuickTokenKind.scheduledDate ||
-      QuickTokenKind.scheduledTime =>
-        c.accentPrimary,
-      QuickTokenKind.deadline => c.semanticDanger,
+      QuickTokenKind.deadline ||
+      QuickTokenKind.urgent =>
+        c.semanticDanger,
       QuickTokenKind.important => c.semanticImportant,
-      QuickTokenKind.urgent => c.semanticDanger,
-      QuickTokenKind.tag => c.semanticSuccess,
-      QuickTokenKind.project => c.dotColor('sky'),
-      QuickTokenKind.event => c.accentPrimary,
+      _ => c.textSecondary,
     };
+    final Color chipBg = c.subtleBadgeSurface;
+    final Color chipBorder = c.borderSubtle;
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.14),
+        color: chipBg,
         borderRadius: BorderRadius.circular(5),
-        border: Border.all(color: color.withValues(alpha: 0.45), width: 1),
+        border: Border.all(color: chipBorder, width: 1),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,

@@ -374,7 +374,7 @@ class SyncCoordinator {
             ..where((s) => s.id.equals('singleton')))
           .getSingleOrNull();
       final devId = existingSettings?.deviceId ?? _deviceId ?? _generateDeviceId();
-      final accent = existingSettings?.accentColorToken ?? 'purple';
+      final accent = existingSettings?.accentColorToken ?? 'monochrome';
       final nowMs = DateTime.now().millisecondsSinceEpoch;
 
       await db.transaction(() async {
@@ -525,7 +525,7 @@ class SyncCoordinator {
       await db.into(db.appSettings).insert(
             AppSettingsCompanion.insert(
               deviceId: generatedId,
-              accentColorToken: const Value('purple'),
+              accentColorToken: const Value('monochrome'),
               updatedAt: nowMs,
             ),
           );

@@ -113,17 +113,41 @@ class HealthCorrelationsView extends ConsumerWidget {
           metricKind: metricKind,
         ),
         const SizedBox(height: 16),
-        _ComparisonCard(
-          title: 'Влияние сна на привычки',
-          leftLabel: 'Сон ≥ 7.5 ч',
-          leftRate: report.habitRateGoodSleep,
-          rightLabel: 'Сон < 7.5 ч',
-          rightRate: report.habitRateLowSleep,
-        ),
-        const SizedBox(height: 20),
-        Text(
-          'Корреляция привычек со сном (r Пирсона)',
-          style: AppTypography.sectionTitle(c),
+        Builder(
+          builder: (_) {
+            final pairedDays = report.points
+                .where(
+                  (p) => p.sleepHours != null && p.habitCompletionRatio != null,
+                )
+                .length;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                _ComparisonCard(
+                  title: 'Влияние сна на привычки ($pairedDays дн. с данными)',
+                  leftLabel: 'Сон ≥ 7.5 ч',
+                  leftRate: report.habitRateGoodSleep,
+                  rightLabel: 'Сон < 7.5 ч',
+                  rightRate: report.habitRateLowSleep,
+                ),
+                const SizedBox(height: 20),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: Text(
+                        'Связь привычек со сном',
+                        style: AppTypography.sectionTitle(c),
+                      ),
+                    ),
+                    Text(
+                      '$pairedDays дн.',
+                      style: AppTypography.meta(c).copyWith(color: c.textMuted),
+                    ),
+                  ],
+                ),
+              ],
+            );
+          },
         ),
         const SizedBox(height: 8),
         if (report.perHabit.isEmpty)

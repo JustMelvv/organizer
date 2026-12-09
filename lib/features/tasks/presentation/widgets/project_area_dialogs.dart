@@ -28,6 +28,7 @@ Future<void> showEditAreaDialog(
   BuildContext context, {
   required Area area,
   required Future<void> Function(String name, String colorToken) onSubmit,
+  Future<bool> Function()? onDelete,
 }) {
   return showDialog<void>(
     context: context,
@@ -39,6 +40,7 @@ Future<void> showEditAreaDialog(
       initialName: area.name,
       initialColorToken: area.colorToken,
       onSubmit: (name, colorToken, _) => onSubmit(name, colorToken),
+      onDelete: onDelete,
     ),
   );
 }
@@ -73,6 +75,7 @@ Future<void> showEditProjectDialog(
   required List<Area> areas,
   required Future<void> Function(String name, String colorToken, String? areaId)
       onSubmit,
+  Future<bool> Function()? onDelete,
 }) {
   return showDialog<void>(
     context: context,
@@ -87,6 +90,7 @@ Future<void> showEditProjectDialog(
       initialColorToken: project.colorToken,
       initialAreaId: project.areaId,
       onSubmit: onSubmit,
+      onDelete: onDelete,
     ),
   );
 }
@@ -120,6 +124,7 @@ class _CreateNamedEntityDialog extends StatefulWidget {
   final String? initialAreaId;
   final Future<void> Function(String name, String colorToken, String? areaId)
       onSubmit;
+  final Future<bool> Function()? onDelete;
 
   const _CreateNamedEntityDialog({
     required this.title,
@@ -127,6 +132,7 @@ class _CreateNamedEntityDialog extends StatefulWidget {
     required this.submitLabel,
     required this.showColorPicker,
     required this.onSubmit,
+    this.onDelete,
     this.showAreaPicker = false,
     this.areas = const <Area>[],
     this.initialName,
@@ -144,7 +150,38 @@ class _CreateNamedEntityDialogState extends State<_CreateNamedEntityDialog> {
   late String _selectedColor;
   String? _selectedAreaId;
   String? _nameError;
+  String? _submitError;
   bool _saving = false;
+  bool _closing = false;
+
+  bool get _hasUnsavedChanges =>
+      _controller.text.trim() != (widget.initialName ?? '').trim() ||
+      _selectedColor !=
+          (widget.initialColorToken ?? DotColorToken.indigo.token) ||
+      _selectedAreaId != widget.initialAreaId;
+
+  Future<void> _confirmDiscard() async {
+    if (_saving || _closing) return;
+    if (!_hasUnsavedChanges) {
+      _closeDialog();
+      return;
+    }
+    final discard = await showConfirmDeleteDialog(
+      context,
+      title: 'Закрыть без сохранения?',
+      message: 'Изменения не сохранятся.',
+      confirmLabel: 'Закрыть',
+    );
+    if (discard && mounted) {
+      _closeDialog();
+    }
+  }
+
+  void _closeDialog() {
+    if (_closing || !mounted) return;
+    _closing = true;
+    safePopModalRoute<void>(context);
+  }
 
   @override
   void initState() {
@@ -170,11 +207,20 @@ class _CreateNamedEntityDialogState extends State<_CreateNamedEntityDialog> {
     }
     setState(() {
       _nameError = null;
+      _submitError = null;
       _saving = true;
     });
-    await widget.onSubmit(name, _selectedColor, _selectedAreaId);
-    if (mounted) {
-      Navigator.of(context).pop();
+    try {
+      await widget.onSubmit(name, _selectedColor, _selectedAreaId);
+      if (mounted) {
+        _closeDialog();
+      }
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _submitError = 'Не удалось сохранить. Попробуйте ещё раз.';
+      });
     }
   }
 
@@ -184,7 +230,14 @@ class _CreateNamedEntityDialogState extends State<_CreateNamedEntityDialog> {
     final isMobile =
         MediaQuery.sizeOf(context).width < AppSpacing.desktopBreakpoint;
 
-    return Dialog(
+    return PopScope(
+      canPop: _closing || !_hasUnsavedChanges,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) {
+          _confirmDiscard();
+        }
+      },
+      child: Dialog(
       insetPadding: isMobile
           ? const EdgeInsets.symmetric(horizontal: 10, vertical: 16)
           : const EdgeInsets.symmetric(horizontal: 40, vertical: 24),
@@ -271,20 +324,52 @@ class _CreateNamedEntityDialogState extends State<_CreateNamedEntityDialog> {
                   ],
                 ),
               ],
-              const SizedBox(height: 20),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: <Widget>[
-                  AppButton(
-                    label: 'Отмена',
-                    variant: AppButtonVariant.ghost,
-                    onPressed: () => Navigator.of(context).pop(),
+              if (_submitError != null) ...<Widget>[
+                const SizedBox(height: 10),
+                Text(
+                  _submitError!,
+                  style: AppTypography.meta(c).copyWith(
+                    color: c.semanticDanger,
                   ),
-                  const SizedBox(width: 8),
-                  AppButton(
-                    label: widget.submitLabel,
-                    variant: AppButtonVariant.primary,
-                    onPressed: _submit,
+                ),
+              ],
+              const SizedBox(height: 20),
+              Wrap(
+                alignment: widget.onDelete != null
+                    ? WrapAlignment.spaceBetween
+                    : WrapAlignment.end,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                runSpacing: 8,
+                children: <Widget>[
+                  if (widget.onDelete != null)
+                    AppButton(
+                      label: 'Удалить',
+                      variant: AppButtonVariant.danger,
+                      onPressed: _saving
+                          ? null
+                          : () async {
+                              final deleted = await widget.onDelete!();
+                              if (deleted && mounted) {
+                                _closeDialog();
+                              }
+                            },
+                    ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      AppButton(
+                        label: 'Отмена',
+                        variant: AppButtonVariant.ghost,
+                        onPressed: _saving ? null : _confirmDiscard,
+                      ),
+                      const SizedBox(width: 8),
+                      AppButton(
+                        label: widget.submitLabel,
+                        variant: AppButtonVariant.primary,
+                        onPressed: _saving ? null : _submit,
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -292,6 +377,7 @@ class _CreateNamedEntityDialogState extends State<_CreateNamedEntityDialog> {
           ),
         ),
       ),
+    ),
     );
   }
 }
@@ -358,6 +444,19 @@ Future<bool> showConfirmDeleteDialog(
       final c = ctx.colors;
       final isMobile =
           MediaQuery.sizeOf(ctx).width < AppSpacing.desktopBreakpoint;
+      var popped = false;
+      void finish(bool value) {
+        if (popped || !ctx.mounted) return;
+        popped = true;
+        final route = ModalRoute.of(ctx);
+        if (route != null && route.isActive && route.isCurrent) {
+          final nav = Navigator.of(ctx);
+          if (nav.canPop()) {
+            nav.pop(value);
+          }
+        }
+      }
+
       return Dialog(
         insetPadding: isMobile
             ? const EdgeInsets.symmetric(horizontal: 12, vertical: 16)
@@ -394,13 +493,13 @@ Future<bool> showConfirmDeleteDialog(
                   AppButton(
                     label: 'Отмена',
                     variant: AppButtonVariant.ghost,
-                    onPressed: () => Navigator.of(ctx).pop(false),
+                    onPressed: () => finish(false),
                   ),
                   const SizedBox(width: 8),
                   AppButton(
                     label: confirmLabel,
                     variant: AppButtonVariant.danger,
-                    onPressed: () => Navigator.of(ctx).pop(true),
+                    onPressed: () => finish(true),
                   ),
                 ],
               ),

@@ -11,7 +11,6 @@ import '../data/db/database_provider.dart';
 import '../data/sync/sync_providers.dart';
 import '../features/habits/presentation/habits_providers.dart';
 import '../platform/android/android_widget_service.dart';
-import '../platform/android/health_connect_service.dart';
 import '../platform/notifications/notification_service.dart';
 import '../platform/platform_info.dart';
 import '../platform/updates/update_providers.dart';
@@ -19,6 +18,7 @@ import '../platform/windows/windows_desktop_service.dart';
 import 'router.dart';
 import 'shell/app_shell.dart';
 import 'state/ui_prefs_provider.dart';
+import 'theme/app_colors.dart';
 import 'theme/app_theme.dart';
 import 'theme/theme_provider.dart';
 
@@ -132,12 +132,6 @@ class _PersonalOsAppState extends ConsumerState<PersonalOsApp>
             })
             .catchError((_) {}),
       );
-      unawaited(
-        ref
-            .read(healthConnectServiceProvider)
-            .autoSyncIfNeeded()
-            .catchError((_) => const HealthConnectSyncResult(synced: false)),
-      );
     }
   }
 
@@ -199,16 +193,9 @@ class _PersonalOsAppState extends ConsumerState<PersonalOsApp>
               .runDailyBackupIfNeeded()
               .catchError((_) => false),
         );
+        NotificationService.instance
+            .scheduleReschedule(ref.read(databaseProvider));
       } catch (_) {}
-      if (PlatformInfo.isAndroid &&
-          !Platform.environment.containsKey('FLUTTER_TEST')) {
-        unawaited(
-          ref
-              .read(healthConnectServiceProvider)
-              .autoSyncIfNeeded()
-              .catchError((_) => const HealthConnectSyncResult(synced: false)),
-        );
-      }
     }
   }
 
@@ -225,20 +212,20 @@ class _PersonalOsAppState extends ConsumerState<PersonalOsApp>
     ref.watch(notificationCoordinatorProvider);
     ref.watch(androidWidgetSyncProvider);
     final accent = ref.watch(accentPresetProvider);
-    final isLight = ref.watch(uiPrefsProvider.select((s) => s.isLightTheme));
-    final brightness = isLight ? Brightness.light : Brightness.dark;
+    final themePreset = ref.watch(uiPrefsProvider.select((s) => s.themePreset));
+    final themeColors = AppColors.fromAccent(accent, theme: themePreset);
+    final isLight = themePreset.brightness == Brightness.light;
+    final brightness = themePreset.brightness;
     final router = ref.watch(appRouterProvider);
 
     final overlayStyle = SystemUiOverlayStyle(
       statusBarColor: const Color(0x00000000),
       statusBarIconBrightness: isLight ? Brightness.dark : Brightness.light,
       statusBarBrightness: brightness,
-      systemNavigationBarColor:
-          isLight ? const Color(0xFFF6F7FA) : const Color(0xFF111114),
+      systemNavigationBarColor: themeColors.bgSurface1,
       systemNavigationBarIconBrightness:
           isLight ? Brightness.dark : Brightness.light,
-      systemNavigationBarDividerColor:
-          isLight ? const Color(0xFFE2E5EE) : const Color(0xFF24242B),
+      systemNavigationBarDividerColor: themeColors.borderSubtle,
     );
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
@@ -246,8 +233,18 @@ class _PersonalOsAppState extends ConsumerState<PersonalOsApp>
       child: MaterialApp.router(
         title: 'Organizer',
         debugShowCheckedModeBanner: false,
+        locale: const Locale('ru', 'RU'),
+        supportedLocales: const <Locale>[
+          Locale('ru', 'RU'),
+          Locale('en', 'US'),
+        ],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: true),
+          child: child ?? const SizedBox.shrink(),
+        ),
         scrollBehavior: const _AppScrollBehavior(),
-        theme: buildAppTheme(accent: accent, brightness: brightness),
+        theme: buildAppTheme(accent: accent, theme: themePreset),
         routerConfig: router,
       ),
     );

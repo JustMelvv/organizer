@@ -1571,7 +1571,7 @@ class $AppSettingsTable extends AppSettings
     false,
     type: DriftSqlType.string,
     requiredDuringInsert: false,
-    defaultValue: const Constant('slate_blue'),
+    defaultValue: const Constant('monochrome'),
   );
   static const VerificationMeta _syncFolderPathMeta = const VerificationMeta(
     'syncFolderPath',

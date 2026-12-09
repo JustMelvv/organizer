@@ -10,6 +10,7 @@ import '../../../../data/db/app_database.dart';
 import '../../domain/task_models.dart';
 import '../tasks_providers.dart';
 import '../views/task_view_shared.dart';
+import 'project_area_dialogs.dart';
 
 /// Opens a full modal dialog for creating a task or event with all fields.
 /// Returns the created task's ID if saved, or `null` if cancelled.
@@ -120,6 +121,7 @@ class _TaskEditorDialogState extends ConsumerState<TaskEditorDialog> {
   final Set<String> _selectedTagIds = <String>{};
   _RecurrencePreset _recurrence = _RecurrencePreset.none;
   String? _titleError;
+  String? _submitError;
   bool _saving = false;
 
   @override
@@ -144,6 +146,31 @@ class _TaskEditorDialogState extends ConsumerState<TaskEditorDialog> {
     super.dispose();
   }
 
+  bool get _hasUnsavedChanges =>
+      _titleController.text.trim().isNotEmpty ||
+      _notesController.text.trim().isNotEmpty ||
+      _selectedTagIds.isNotEmpty ||
+      _scheduledDate != widget.initialScheduledDate ||
+      _deadline != null ||
+      _scheduledTime != null;
+
+  Future<void> _confirmDiscard() async {
+    if (_saving) return;
+    if (!_hasUnsavedChanges) {
+      Navigator.of(context).pop();
+      return;
+    }
+    final discard = await showConfirmDeleteDialog(
+      context,
+      title: 'Закрыть без сохранения?',
+      message: 'Введённые данные задачи будут потеряны.',
+      confirmLabel: 'Закрыть',
+    );
+    if (discard && mounted) {
+      Navigator.of(context).pop();
+    }
+  }
+
   Future<void> _save() async {
     final title = _titleController.text.trim();
     if (_saving) return;
@@ -153,32 +180,41 @@ class _TaskEditorDialogState extends ConsumerState<TaskEditorDialog> {
     }
     setState(() {
       _titleError = null;
+      _submitError = null;
       _saving = true;
     });
 
-    final repo = ref.read(taskRepositoryProvider);
-    final anchor = _scheduledDate ?? _deadline ?? LocalDate.today();
-    final desc = _notesController.text.trim();
-    final id = await repo.createTask(
-      title: title,
-      descriptionMd: desc.isEmpty ? null : desc,
-      areaId: _areaId,
-      projectId: _projectId,
-      sectionId: _sectionId,
-      status: _isEvent ? TaskStatus.todo : _status,
-      isImportant: _isImportant,
-      isUrgent: _isUrgent,
-      isEvent: _isEvent,
-      scheduledDate: _scheduledDate,
-      scheduledTime: _scheduledDate != null ? _scheduledTime : null,
-      deadline: _isEvent ? null : _deadline,
-      recurrence: _recurrence.toRule(anchor),
-    );
-    for (final tagId in _selectedTagIds) {
-      await repo.setTaskTag(taskId: id, tagId: tagId, attached: true);
-    }
+    try {
+      final repo = ref.read(taskRepositoryProvider);
+      final anchor = _scheduledDate ?? _deadline ?? LocalDate.today();
+      final desc = _notesController.text.trim();
+      final id = await repo.createTask(
+        title: title,
+        descriptionMd: desc.isEmpty ? null : desc,
+        areaId: _areaId,
+        projectId: _projectId,
+        sectionId: _sectionId,
+        status: _isEvent ? TaskStatus.todo : _status,
+        isImportant: _isImportant,
+        isUrgent: _isUrgent,
+        isEvent: _isEvent,
+        scheduledDate: _scheduledDate,
+        scheduledTime: _scheduledDate != null ? _scheduledTime : null,
+        deadline: _isEvent ? null : _deadline,
+        recurrence: _recurrence.toRule(anchor),
+      );
+      for (final tagId in _selectedTagIds) {
+        await repo.setTaskTag(taskId: id, tagId: tagId, attached: true);
+      }
 
-    if (mounted) Navigator.of(context).pop(id);
+      if (mounted) Navigator.of(context).pop(id);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _submitError = 'Не удалось создать задачу. Попробуйте ещё раз.';
+      });
+    }
   }
 
   @override
@@ -202,7 +238,14 @@ class _TaskEditorDialogState extends ConsumerState<TaskEditorDialog> {
     final areaById = <String, Area>{for (final a in areas) a.id: a};
     final projectById = <String, Project>{for (final p in projects) p.id: p};
 
-    return Dialog(
+    return PopScope(
+      canPop: !_hasUnsavedChanges || _saving,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) {
+          _confirmDiscard();
+        }
+      },
+      child: Dialog(
       insetPadding: isMobile
           ? const EdgeInsets.symmetric(horizontal: 12, vertical: 16)
           : const EdgeInsets.symmetric(horizontal: 40, vertical: 24),
@@ -230,7 +273,7 @@ class _TaskEditorDialogState extends ConsumerState<TaskEditorDialog> {
                   AppIconButton(
                     icon: Icons.close_rounded,
                     tooltip: 'Закрыть',
-                    onPressed: () => Navigator.of(context).pop(),
+                    onPressed: _confirmDiscard,
                   ),
                 ],
               ),
@@ -582,7 +625,7 @@ class _TaskEditorDialogState extends ConsumerState<TaskEditorDialog> {
                             for (final tag in tags)
                               _TaskDialogPill(
                                 label: '#${tag.name}',
-                                accentColor: c.dotColor(tag.colorToken),
+                                accentColor: c.dotTextColor(tag.colorToken),
                                 selected: _selectedTagIds.contains(tag.id),
                                 onTap: () => setState(() {
                                   if (_selectedTagIds.contains(tag.id)) {
@@ -623,6 +666,15 @@ class _TaskEditorDialogState extends ConsumerState<TaskEditorDialog> {
                   ),
                 ),
               ),
+              if (_submitError != null) ...<Widget>[
+                const SizedBox(height: 10),
+                Text(
+                  _submitError!,
+                  style: AppTypography.meta(c).copyWith(
+                    color: c.semanticDanger,
+                  ),
+                ),
+              ],
               const SizedBox(height: 18),
               Row(
                 mainAxisAlignment: MainAxisAlignment.end,
@@ -630,7 +682,7 @@ class _TaskEditorDialogState extends ConsumerState<TaskEditorDialog> {
                   AppButton(
                     label: 'Отмена',
                     variant: AppButtonVariant.ghost,
-                    onPressed: () => Navigator.of(context).pop(),
+                    onPressed: _saving ? null : _confirmDiscard,
                   ),
                   const SizedBox(width: 8),
                   AppButton(
@@ -644,6 +696,7 @@ class _TaskEditorDialogState extends ConsumerState<TaskEditorDialog> {
           ),
         ),
       ),
+    ),
     );
   }
 }

@@ -278,6 +278,15 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
       _CalendarSpan.day => _anchorDate.formatFullRussian(),
     };
 
+    final isOffToday = switch (_span) {
+      _CalendarSpan.day => _anchorDate != widget.today,
+      _CalendarSpan.week =>
+        !dates.contains(widget.today) || _selectedDate != widget.today,
+      _CalendarSpan.month => _anchorDate.year != widget.today.year ||
+          _anchorDate.month != widget.today.month ||
+          _selectedDate != widget.today,
+    };
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
@@ -320,6 +329,7 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
               ),
               _CompactDateStepper(
                 height: widget.isDesktop ? 26.0 : 34.0,
+                showTodayButton: isOffToday,
                 onPrev: () => _stepPeriod(-1),
                 onToday: () => setState(() {
                   _lastStepDirection = 0;
@@ -1283,66 +1293,75 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
   Widget _buildSelectedDayTaskRow(Task t, dynamic repo) {
     final c = context.colors;
     final subs = widget.subtasksByTask[t.id] ?? const <Subtask>[];
-    return Column(
+    final row = TaskRow(
+      task: t,
+      project: t.projectId != null ? widget.projectById[t.projectId] : null,
+      area: t.areaId != null ? widget.areaById[t.areaId] : null,
+      tags: widget.tagsByTask[t.id] ?? const <Tag>[],
+      subtaskDone: subs.where((s) => s.isDone).length,
+      subtaskTotal: subs.length,
+      autoUrgentDays: widget.autoUrgentDays,
+      today: widget.today,
+      onToggleComplete: () =>
+          repo.toggleTaskCompletion(t, today: widget.today),
+      onTap: () => widget.onOpenTask(t.id),
+      onDoubleTap: widget.onOpenTaskFullScreen != null
+          ? () => widget.onOpenTaskFullScreen!(t.id)
+          : null,
+    );
+    if (widget.isDesktop) return row;
+
+    return Row(
       children: <Widget>[
-        TaskRow(
-          task: t,
-          project: t.projectId != null ? widget.projectById[t.projectId] : null,
-          area: t.areaId != null ? widget.areaById[t.areaId] : null,
-          tags: widget.tagsByTask[t.id] ?? const <Tag>[],
-          subtaskDone: subs.where((s) => s.isDone).length,
-          subtaskTotal: subs.length,
-          autoUrgentDays: widget.autoUrgentDays,
-          today: widget.today,
-          onToggleComplete: () =>
-              repo.toggleTaskCompletion(t, today: widget.today),
-          onTap: () => widget.onOpenTask(t.id),
-          onDoubleTap: widget.onOpenTaskFullScreen != null
-              ? () => widget.onOpenTaskFullScreen!(t.id)
-              : null,
-        ),
-        if (!widget.isDesktop)
-          Padding(
-            padding: const EdgeInsets.only(left: 34, bottom: 4),
-            child: Row(
-              children: <Widget>[
-                Text(
-                  'Перенести:',
-                  style: AppTypography.meta(c).copyWith(
-                    fontSize: 11,
-                    color: c.textMuted,
-                  ),
-                ),
-                const SizedBox(width: 6),
-                ViewTogglePill(
-                  label: 'Сегодня',
-                  selected: false,
-                  onTap: () => _scheduleTask(t, widget.today),
-                ),
-                const SizedBox(width: 4),
-                ViewTogglePill(
-                  label: 'Завтра',
-                  selected: false,
-                  onTap: () => _scheduleTask(t, widget.today.addDays(1)),
-                ),
-                const SizedBox(width: 4),
-                ViewTogglePill(
-                  label: 'Дата...',
-                  selected: false,
-                  onTap: () async {
-                    final picked = await TaskViewHelpers.pickLocalDate(
-                      context,
-                      initialDate: LocalDate.tryParse(t.scheduledDate) ??
-                          _selectedDate,
-                    );
-                    if (picked != null) {
-                      await _scheduleTask(t, picked);
-                    }
-                  },
-                ),
-              ],
+        Expanded(child: row),
+        PopupMenuButton<String>(
+          color: c.bgSurface2,
+          tooltip: 'Перенести',
+          onSelected: (choice) async {
+            if (choice == 'today') {
+              await _scheduleTask(t, widget.today);
+            } else if (choice == 'tomorrow') {
+              await _scheduleTask(t, widget.today.addDays(1));
+            } else if (choice == 'pick') {
+              final picked = await TaskViewHelpers.pickLocalDate(
+                context,
+                initialDate:
+                    LocalDate.tryParse(t.scheduledDate) ?? _selectedDate,
+              );
+              if (picked != null) {
+                await _scheduleTask(t, picked);
+              }
+            }
+          },
+          itemBuilder: (_) => <PopupMenuEntry<String>>[
+            PopupMenuItem<String>(
+              value: 'today',
+              child: Text('На сегодня', style: AppTypography.bodyDesktop(c)),
+            ),
+            PopupMenuItem<String>(
+              value: 'tomorrow',
+              child: Text('На завтра', style: AppTypography.bodyDesktop(c)),
+            ),
+            PopupMenuItem<String>(
+              value: 'pick',
+              child:
+                  Text('Выбрать дату…', style: AppTypography.bodyDesktop(c)),
+            ),
+          ],
+          child: Semantics(
+            button: true,
+            label: 'Перенести задачу «${t.title}»',
+            child: SizedBox(
+              width: 40,
+              height: 40,
+              child: Icon(
+                Icons.more_horiz_rounded,
+                size: 18,
+                color: c.textMuted,
+              ),
             ),
           ),
+        ),
       ],
     );
   }
@@ -2006,12 +2025,14 @@ class _CompactSegmentedTabs extends StatelessWidget {
 
 class _CompactDateStepper extends StatelessWidget {
   final double height;
+  final bool showTodayButton;
   final VoidCallback onPrev;
   final VoidCallback onToday;
   final VoidCallback onNext;
 
   const _CompactDateStepper({
     this.height = 26.0,
+    this.showTodayButton = true,
     required this.onPrev,
     required this.onToday,
     required this.onNext,
@@ -2046,27 +2067,29 @@ class _CompactDateStepper extends StatelessWidget {
               ),
             ),
           ),
-          Container(
-            width: 1,
-            height: innerHeight * 0.58,
-            color: c.borderSubtle,
-          ),
-          GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: onToday,
-            child: Container(
-              height: innerHeight,
-              padding: EdgeInsets.symmetric(horizontal: height > 30 ? 10 : 8),
-              alignment: Alignment.center,
-              child: Text(
-                'Сегодня',
-                style: AppTypography.meta(c).copyWith(
-                  fontSize: height > 30 ? 12 : 11.5,
-                  color: c.textPrimary,
+          if (showTodayButton) ...<Widget>[
+            Container(
+              width: 1,
+              height: innerHeight * 0.58,
+              color: c.borderSubtle,
+            ),
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: onToday,
+              child: Container(
+                height: innerHeight,
+                padding: EdgeInsets.symmetric(horizontal: height > 30 ? 10 : 8),
+                alignment: Alignment.center,
+                child: Text(
+                  'Сегодня',
+                  style: AppTypography.meta(c).copyWith(
+                    fontSize: height > 30 ? 12 : 11.5,
+                    color: c.textPrimary,
+                  ),
                 ),
               ),
             ),
-          ),
+          ],
           Container(
             width: 1,
             height: innerHeight * 0.58,

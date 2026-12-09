@@ -218,7 +218,7 @@ abstract final class AndroidWidgetService {
               ),
               'meta': t.scheduledTime ??
                   (LocalDate.tryParse(t.deadline) != null
-                      ? '⚑ ${LocalDate.parse(t.deadline!).formatShortRussian()}'
+                      ? 'До ${LocalDate.parse(t.deadline!).formatShortRussian()}'
                       : ''),
             },
         ],
