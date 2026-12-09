@@ -78,7 +78,7 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
         hasArea ? c.dotTextColor(widget.area!.colorToken) : c.textSecondary;
     final isMedication =
         HabitType.fromValue(widget.habit.habitType) == HabitType.medication;
-    final medNote = isMedication ? widget.habit.description?.trim() : null;
+    final medNote = widget.habit.description?.trim();
     final medDoses = HabitEngine.medicationDoseLabels(widget.habit);
     final medCourse = HabitEngine.medicationCourseInfo(
       widget.habit,

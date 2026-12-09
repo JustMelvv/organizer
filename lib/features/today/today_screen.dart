@@ -127,6 +127,7 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
     }
 
     final logsByHabit = ref.watch(habitLogsMapProvider);
+    final medications = <_TodayHabit>[];
     final daily = <_TodayHabit>[];
     final weekly = <_TodayHabit>[];
     final processedHabits = <_TodayHabit>[];
@@ -146,8 +147,15 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
         processedHabits.add(item);
         continue;
       }
+      final habitType = HabitType.fromValue(habit.habitType);
+      if (habitType == HabitType.medication) {
+        if (evaluation.isDueToday) {
+          medications.add(item);
+        }
+        continue;
+      }
       final isWeekly =
-          HabitType.fromValue(habit.habitType) != HabitType.anti &&
+          habitType != HabitType.anti &&
           HabitScheduleType.fromValue(habit.scheduleType) ==
               HabitScheduleType.timesPerWeek;
       if (isWeekly) {
@@ -164,15 +172,6 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
       final riskCmp = HabitEngine.riskPriority(a.evaluation.riskState)
           .compareTo(HabitEngine.riskPriority(b.evaluation.riskState));
       if (riskCmp != 0) return riskCmp;
-      final aMed =
-          HabitType.fromValue(a.habit.habitType) == HabitType.medication;
-      final bMed =
-          HabitType.fromValue(b.habit.habitType) == HabitType.medication;
-      if (aMed != bMed) return aMed ? -1 : 1;
-      if (aMed) {
-        final areaCmp = HabitEngine.compareWithArea(a.habit, b.habit, areaById);
-        if (areaCmp != 0) return areaCmp;
-      }
       final aTime = HabitEngine.parseReminderTimes(a.habit.reminderTime);
       final bTime = HabitEngine.parseReminderTimes(b.habit.reminderTime);
       final timeCmp = (aTime.firstOrNull ?? '99:99').compareTo(
@@ -182,6 +181,7 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
       return HabitEngine.compareWithArea(a.habit, b.habit, areaById);
     }
 
+    medications.sort(compareHabits);
     daily.sort(compareHabits);
     weekly.sort(compareHabits);
     processedHabits.sort(compareHabits);
@@ -382,58 +382,42 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
                 for (final task in due) taskTile(task),
               ],
             );
+            Widget buildHabitBlock(String title, List<_TodayHabit> items) {
+              return AppSurface(
+                level: AppSurfaceLevel.surface1,
+                padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _TodaySectionHeader(title: title, count: items.length),
+                    for (var i = 0; i < items.length; i++) ...[
+                      if (i > 0)
+                        Divider(
+                          color: c.borderSubtle,
+                          height: 1,
+                          indent: 8,
+                          endIndent: 8,
+                        ),
+                      habitTile(items[i]),
+                    ],
+                  ],
+                ),
+              );
+            }
+
             final habitsSection = Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (daily.isNotEmpty)
-                  AppSurface(
-                    level: AppSurfaceLevel.surface1,
-                    padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        _TodaySectionHeader(
-                          title: 'Привычки',
-                          count: daily.length,
-                        ),
-                        for (var i = 0; i < daily.length; i++) ...[
-                          if (i > 0)
-                            Divider(
-                              color: c.borderSubtle,
-                              height: 1,
-                              indent: 8,
-                              endIndent: 8,
-                            ),
-                          habitTile(daily[i]),
-                        ],
-                      ],
-                    ),
-                  ),
+                if (medications.isNotEmpty)
+                  buildHabitBlock('Лекарства', medications),
+                if (daily.isNotEmpty) ...[
+                  if (medications.isNotEmpty) const SizedBox(height: 12),
+                  buildHabitBlock('Привычки', daily),
+                ],
                 if (weekly.isNotEmpty) ...[
-                  if (daily.isNotEmpty) const SizedBox(height: 12),
-                  AppSurface(
-                    level: AppSurfaceLevel.surface1,
-                    padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        _TodaySectionHeader(
-                          title: 'На неделе',
-                          count: weekly.length,
-                        ),
-                        for (var i = 0; i < weekly.length; i++) ...[
-                          if (i > 0)
-                            Divider(
-                              color: c.borderSubtle,
-                              height: 1,
-                              indent: 8,
-                              endIndent: 8,
-                            ),
-                          habitTile(weekly[i]),
-                        ],
-                      ],
-                    ),
-                  ),
+                  if (medications.isNotEmpty || daily.isNotEmpty)
+                    const SizedBox(height: 12),
+                  buildHabitBlock('На неделе', weekly),
                 ],
               ],
             );
@@ -506,7 +490,9 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
                               padding: padding,
                               children: [
                                 tasksSection,
-                                if (daily.isNotEmpty || weekly.isNotEmpty) ...[
+                                if (medications.isNotEmpty ||
+                                    daily.isNotEmpty ||
+                                    weekly.isNotEmpty) ...[
                                   const SizedBox(height: 24),
                                   habitsSection,
                                 ],
@@ -710,11 +696,9 @@ class _TodayHabitRow extends StatelessWidget {
                       Expanded(
                         child: LayoutBuilder(
                           builder: (context, box) {
-                            final medNote = type == HabitType.medication
-                                ? habit.description?.trim()
-                                : null;
+                            final habitNote = habit.description?.trim();
                             final hasNote =
-                                medNote != null && medNote.isNotEmpty;
+                                habitNote != null && habitNote.isNotEmpty;
                             final nameStyle =
                                 AppTypography.bodyDesktop(c).copyWith(
                               color: done || relapse
@@ -738,15 +722,13 @@ class _TodayHabitRow extends StatelessWidget {
                                 textDirection: TextDirection.ltr,
                               )..layout();
                               final noteTp = TextPainter(
-                                text: TextSpan(text: medNote, style: noteStyle),
+                                text: TextSpan(text: habitNote, style: noteStyle),
                                 maxLines: 1,
                                 textScaler: scaler,
                                 textDirection: TextDirection.ltr,
                               )..layout();
-                              final iconSpace =
-                                  type == HabitType.medication ? 20.0 : 0.0;
                               showInlineNote =
-                                  nameTp.width + iconSpace + 8.0 + noteTp.width <=
+                                  nameTp.width + 8.0 + noteTp.width <=
                                       box.maxWidth;
                             }
 
@@ -764,18 +746,10 @@ class _TodayHabitRow extends StatelessWidget {
                                     ),
                                   ),
                                 ),
-                                if (type == HabitType.medication) ...[
-                                  const SizedBox(width: 6),
-                                  Icon(
-                                    Icons.medication_outlined,
-                                    size: 14,
-                                    color: c.textMuted,
-                                  ),
-                                ],
                                 if (hasNote && showInlineNote) ...[
                                   const SizedBox(width: 8),
                                   Text(
-                                    medNote,
+                                    habitNote,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: noteStyle,
@@ -795,7 +769,7 @@ class _TodayHabitRow extends StatelessWidget {
                                 nameRow,
                                 const SizedBox(height: 1),
                                 Text(
-                                  medNote,
+                                  habitNote,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: noteStyle,

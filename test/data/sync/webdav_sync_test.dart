@@ -10,6 +10,7 @@ import 'package:personal_os/app/state/ui_prefs_provider.dart';
 import 'package:personal_os/core/date/local_date.dart';
 import 'package:personal_os/data/db/app_database.dart';
 import 'package:personal_os/data/sync/sync_coordinator.dart';
+import 'package:personal_os/data/sync/sync_exporter.dart';
 import 'package:personal_os/data/sync/sync_status.dart';
 import 'package:personal_os/data/sync/webdav_client.dart';
 import 'package:personal_os/features/habits/data/habit_repository.dart';
@@ -482,5 +483,73 @@ void main() {
         .getSingle();
     expect(log.value, 1000.0);
     expect(log.status, HabitLogStatus.partial.value);
+  });
+
+  test('Medication habit description syncs across devices and through backup export/import',
+      () async {
+    final remoteDir = await Directory.systemTemp.createTemp('org_med_sync_');
+    addTearDown(() async {
+      if (await remoteDir.exists()) {
+        await remoteDir.delete(recursive: true);
+      }
+    });
+
+    final dbA = AppDatabase(NativeDatabase.memory());
+    final dbB = AppDatabase(NativeDatabase.memory());
+    addTearDown(dbA.close);
+    addTearDown(dbB.close);
+
+    final syncA = SyncCoordinator(db: dbA);
+    final syncB = SyncCoordinator(db: dbB);
+    addTearDown(syncA.dispose);
+    addTearDown(syncB.dispose);
+
+    await syncA.initialize();
+    await syncB.initialize();
+    await syncA.setSyncFolder(remoteDir.path);
+    await syncB.setSyncFolder(remoteDir.path);
+
+    final habitsA = HabitRepository(db: dbA, sync: syncA);
+    final habitId = await habitsA.createHabit(
+      name: 'Магний',
+      habitType: HabitType.medication,
+      description: 'после ужина',
+    );
+    await syncB.syncNow();
+
+    final onB1 = await (dbB.select(dbB.habits)
+          ..where((h) => h.id.equals(habitId)))
+        .getSingle();
+    expect(onB1.description, 'после ужина');
+
+    await habitsA.updateHabit(habitId, <String, Object?>{
+      'description': 'во время еды',
+    });
+    await syncB.syncNow();
+
+    final onB2 = await (dbB.select(dbB.habits)
+          ..where((h) => h.id.equals(habitId)))
+        .getSingle();
+    expect(onB2.description, 'во время еды');
+
+    // Backup export + import preserves medication description.
+    final exporterA = SyncExporter(db: dbA);
+    final backupDir = await Directory.systemTemp.createTemp('org_med_bak_');
+    addTearDown(() async {
+      if (await backupDir.exists()) {
+        await backupDir.delete(recursive: true);
+      }
+    });
+    final backupFile = await exporterA.exportBackupJson(backupDir);
+    final payload =
+        jsonDecode(await backupFile.readAsString()) as Map<String, dynamic>;
+
+    final dbC = AppDatabase(NativeDatabase.memory());
+    addTearDown(dbC.close);
+    await SyncExporter(db: dbC).importBackupMap(payload);
+    final onC = await (dbC.select(dbC.habits)
+          ..where((h) => h.id.equals(habitId)))
+        .getSingle();
+    expect(onC.description, 'во время еды');
   });
 }

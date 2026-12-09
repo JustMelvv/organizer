@@ -1922,7 +1922,7 @@ void main() {
       );
       await tester.pump();
 
-      expect(find.text('Лекарства'), findsNothing);
+      expect(find.text('Лекарства'), findsOneWidget);
       expect(find.text('Привычки'), findsOneWidget);
       // Only 1 active daily habit (<= 3), so no redundant time-of-day subgroup header
       expect(find.text('Вечер'), findsOneWidget);

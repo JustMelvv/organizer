@@ -38,7 +38,7 @@ class AppDatabase extends _$AppDatabase {
       : super(executor ?? _openDefaultConnection());
 
   @override
-  int get schemaVersion => 9;
+  int get schemaVersion => 10;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -149,6 +149,31 @@ class AppDatabase extends _$AppDatabase {
           }
           if (from < 9) {
             await addColumnIfMissing('habits', habits, habits.description);
+          }
+          if (from < 10) {
+            await addColumnIfMissing('habits', habits, habits.description);
+            Future<void> execIfTableExists(String table, String sql) async {
+              final exists = await customSelect(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
+                variables: <Variable<Object>>[Variable.withString(table)],
+              ).getSingleOrNull();
+              if (exists != null) {
+                await customStatement(sql);
+              }
+            }
+
+            await execIfTableExists(
+              'field_clocks',
+              "DELETE FROM field_clocks WHERE entity_type = 'habit' AND field_name = 'description';",
+            );
+            await execIfTableExists(
+              'applied_events',
+              'DELETE FROM applied_events;',
+            );
+            await execIfTableExists(
+              'sync_cursors',
+              "DELETE FROM sync_cursors WHERE file_path NOT LIKE 'webdav_push:%';",
+            );
           }
         },
         beforeOpen: (details) async {

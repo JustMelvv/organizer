@@ -256,7 +256,7 @@ class _HabitEditorDialogState extends ConsumerState<HabitEditorDialog> {
       final String? effectiveCourseStart =
           isMed ? _courseStartDate.toIsoString() : null;
       final String? effectiveDescription =
-          isMed && _descriptionController.text.trim().isNotEmpty
+          _descriptionController.text.trim().isNotEmpty
               ? _descriptionController.text.trim()
               : null;
 
@@ -425,6 +425,14 @@ class _HabitEditorDialogState extends ConsumerState<HabitEditorDialog> {
                             }
                           },
                         ),
+                        const SizedBox(height: 12),
+                        AppInput(
+                          controller: _descriptionController,
+                          labelText: 'Описание',
+                          hintText: _habitType == HabitType.medication
+                              ? 'Например: до еды, во время еды, 1 таблетка'
+                              : 'Короткая заметка или контекст',
+                        ),
                         const SizedBox(height: 14),
                         Text('Тип привычки', style: AppTypography.meta(c)),
                         const SizedBox(height: 6),
@@ -507,12 +515,6 @@ class _HabitEditorDialogState extends ConsumerState<HabitEditorDialog> {
                         ],
                         if (_habitType == HabitType.medication) ...<Widget>[
                           const SizedBox(height: 14),
-                          AppInput(
-                            controller: _descriptionController,
-                            labelText: 'Заметка к приёму',
-                            hintText: 'Например: до еды, во время еды, 1 таблетка',
-                          ),
-                          const SizedBox(height: 12),
                           Text(
                             'Курс приёма лекарства',
                             style: AppTypography.meta(c),

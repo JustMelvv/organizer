@@ -166,9 +166,7 @@ class _HabitDetailPanelState extends ConsumerState<HabitDetailPanel> {
                         subtitleText,
                         style: AppTypography.meta(c).copyWith(fontSize: 11),
                       ),
-                      if (HabitType.fromValue(habit.habitType) ==
-                              HabitType.medication &&
-                          (habit.description?.trim().isNotEmpty ?? false))
+                      if (habit.description?.trim().isNotEmpty ?? false)
                         Padding(
                           padding: const EdgeInsets.only(top: 2),
                           child: Text(
