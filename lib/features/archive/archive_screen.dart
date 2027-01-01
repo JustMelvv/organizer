@@ -16,14 +16,12 @@ import '../goals/presentation/goals_providers.dart';
 import '../habits/domain/habit_engine.dart';
 import '../habits/domain/habit_models.dart';
 import '../habits/presentation/habits_providers.dart';
-import '../health/presentation/health_providers.dart';
-import '../health/presentation/widgets/daily_note_editor_screen.dart';
 import '../tasks/domain/task_models.dart';
 import '../tasks/presentation/tasks_providers.dart';
 import '../tasks/presentation/widgets/project_area_dialogs.dart';
 import '../tasks/presentation/widgets/task_detail_panel.dart';
 
-/// Unified tabular archive of completed/cancelled tasks, archived habits, daily notes, and Trash ("Корзина").
+/// Unified tabular archive of completed/cancelled tasks, archived habits, and Trash ("Корзина").
 class ArchiveScreen extends ConsumerStatefulWidget {
   const ArchiveScreen({super.key});
 
@@ -32,7 +30,7 @@ class ArchiveScreen extends ConsumerStatefulWidget {
 }
 
 class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
-  int _tabIndex = 0; // 0 = Tasks, 1 = Habits, 2 = Notes, 3 = Trash
+  int _tabIndex = 0; // 0 = Tasks, 1 = Habits, 2 = Trash
   String _searchQuery = '';
   String? _selectedTaskId;
   final TextEditingController _searchController = TextEditingController();
@@ -63,7 +61,6 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
     final deletedGoals =
         ref.watch(deletedGoalsProvider).asData?.value ?? const <Goal>[];
     final logsByHabit = ref.watch(habitLogsMapProvider);
-    final healthLogsMap = ref.watch(healthLogsMapProvider);
     final areas = ref.watch(areasProvider).asData?.value ?? const <Area>[];
     final projects =
         ref.watch(projectsProvider).asData?.value ?? const <Project>[];
@@ -101,24 +98,6 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
           areaName.toLowerCase().contains(query);
     }).toList();
 
-    final allDailyNotes = healthLogsMap.entries
-        .where((e) {
-          final log = e.value;
-          if (log.deletedAt != null) return false;
-          final text = log.notesMd?.trim() ?? '';
-          return text.isNotEmpty;
-        })
-        .map((e) => (date: e.key, log: e.value))
-        .toList();
-    final dailyNotes = allDailyNotes.where((e) {
-      if (query.isEmpty) return true;
-      final text = e.log.notesMd?.trim() ?? '';
-      return text.toLowerCase().contains(query) ||
-          e.date.formatFullRussian().toLowerCase().contains(query) ||
-          e.date.toIsoString().contains(query);
-    }).toList()
-      ..sort((a, b) => b.date.compareTo(a.date));
-
     final totalTrashCount =
         deletedTasks.length + deletedHabits.length + deletedGoals.length;
     final trashItems = <_TrashEntry>[
@@ -139,8 +118,8 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
     final trashService = ref.read(trashServiceProvider);
 
     final subtitleText = query.isNotEmpty
-        ? 'Найдено: задач ${completedTasks.length} из ${allClosedTasks.length} · привычек ${filteredHabits.length} из ${archivedHabits.length} · заметок ${dailyNotes.length} из ${allDailyNotes.length} · корзина ${trashItems.length} из $totalTrashCount'
-        : 'Задачи: ${allClosedTasks.length} · Привычки: ${archivedHabits.length} · Заметки: ${allDailyNotes.length} · Корзина: $totalTrashCount';
+        ? 'Найдено: задач ${completedTasks.length} из ${allClosedTasks.length} · привычек ${filteredHabits.length} из ${archivedHabits.length} · корзина ${trashItems.length} из $totalTrashCount'
+        : 'Задачи: ${allClosedTasks.length} · Привычки: ${archivedHabits.length} · Корзина: $totalTrashCount';
 
     final mainColumn = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -178,7 +157,6 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
                       selectedIndex: _tabIndex,
                       tasksCount: completedTasks.length,
                       habitsCount: filteredHabits.length,
-                      notesCount: dailyNotes.length,
                       trashCount: trashItems.length,
                       onSelect: (idx) => setState(() => _tabIndex = idx),
                     ),
@@ -207,7 +185,6 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
                       selectedIndex: _tabIndex,
                       tasksCount: completedTasks.length,
                       habitsCount: filteredHabits.length,
-                      notesCount: dailyNotes.length,
                       trashCount: trashItems.length,
                       expanded: true,
                       onSelect: (idx) => setState(() => _tabIndex = idx),
@@ -324,12 +301,6 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
                     ),
                   );
                 },
-              ),
-            2 => _buildDailyNotesList(
-                context: context,
-                c: c,
-                isDesktop: isDesktop,
-                notes: dailyNotes,
               ),
             _ => _buildTrashList(
                 context: context,
@@ -1063,76 +1034,6 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
     );
   }
 
-  Widget _buildDailyNotesList({
-    required BuildContext context,
-    required AppColors c,
-    required bool isDesktop,
-    required List<({LocalDate date, HealthDailyLog log})> notes,
-  }) {
-    if (notes.isEmpty) {
-      return EmptyState(
-        icon: Icons.edit_note_rounded,
-        title: _searchQuery.trim().isNotEmpty
-            ? 'Ничего не найдено'
-            : 'Нет ежедневных заметок',
-        description:
-            'Ежедневные заметки появляются после записи на вкладках «Сегодня» или «Здоровье».',
-      );
-    }
-    return ListView.separated(
-      padding: EdgeInsets.symmetric(
-        horizontal: AppSpacing.pagePadding(isDesktop),
-        vertical: AppSpacing.lg,
-      ),
-      itemCount: notes.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 8),
-      itemBuilder: (ctx, i) {
-        final entry = notes[i];
-        final text = entry.log.notesMd!.trim();
-        return AppSurface(
-          level: AppSurfaceLevel.surface1,
-          padding: const EdgeInsets.all(AppSpacing.lg),
-          onTap: () => openDailyNoteEditor(context, entry.date),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              Row(
-                children: <Widget>[
-                  Text(
-                    entry.date.formatFullRussian(),
-                    style: AppTypography.sectionTitle(c)
-                        .copyWith(color: c.textPrimary),
-                  ),
-                  const Spacer(),
-                  if (entry.log.sleepHours != null)
-                    Text(
-                      'Сон ${entry.log.sleepHours!.toStringAsFixed(1)} ч',
-                      style: AppTypography.meta(c).copyWith(color: c.textMuted),
-                    ),
-                  const SizedBox(width: 6),
-                  Icon(
-                    Icons.chevron_right_rounded,
-                    size: 16,
-                    color: c.textMuted,
-                  ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              Text(
-                text,
-                maxLines: 3,
-                overflow: TextOverflow.ellipsis,
-                style: AppTypography.bodyDesktop(c).copyWith(
-                  fontSize: 13.5,
-                  color: c.textSecondary,
-                ),
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
   Widget _buildTrashList({
     required BuildContext context,
     required AppColors c,
@@ -1331,7 +1232,6 @@ class _ArchiveTabBar extends StatelessWidget {
   final int selectedIndex;
   final int tasksCount;
   final int habitsCount;
-  final int notesCount;
   final int trashCount;
   final bool expanded;
   final ValueChanged<int> onSelect;
@@ -1340,7 +1240,6 @@ class _ArchiveTabBar extends StatelessWidget {
     required this.selectedIndex,
     required this.tasksCount,
     required this.habitsCount,
-    required this.notesCount,
     required this.trashCount,
     this.expanded = false,
     required this.onSelect,
@@ -1352,8 +1251,7 @@ class _ArchiveTabBar extends StatelessWidget {
       items: <({int value, String label})>[
         (value: 0, label: 'Задачи ($tasksCount)'),
         (value: 1, label: 'Привычки ($habitsCount)'),
-        (value: 2, label: 'Заметки ($notesCount)'),
-        (value: 3, label: 'Корзина ($trashCount)'),
+        (value: 2, label: 'Корзина ($trashCount)'),
       ],
       selected: selectedIndex,
       expanded: false,

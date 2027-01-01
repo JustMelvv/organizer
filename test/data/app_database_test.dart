@@ -16,7 +16,7 @@ void main() {
     await db.close();
   });
 
-  test('creates all 18 planned tables on initialization', () async {
+  test('creates all 22 planned tables on initialization', () async {
     final rows = await db
         .customSelect(
           "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
@@ -45,9 +45,13 @@ void main() {
         'sync_cursors',
         'applied_events',
         'field_clocks',
+        'project_members',
+        'project_web_dav_configs',
+        'activity_logs',
+        'local_prefs',
       }),
     );
-    expect(tableNames.length, 18);
+    expect(tableNames.length, 22);
   });
 
   test('supports basic insert and query round-trip across v1 and Life OS tables', () async {

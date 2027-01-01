@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/shell/quick_capture_dialog.dart';
 import '../../app/theme/app_colors.dart';
 import '../../app/theme/app_spacing.dart';
 import '../../app/theme/app_typography.dart';
@@ -16,8 +17,6 @@ import '../../platform/platform_info.dart';
 import '../habits/domain/habit_engine.dart';
 import '../habits/domain/habit_models.dart';
 import '../habits/presentation/habits_providers.dart';
-import '../health/presentation/health_providers.dart';
-import '../health/presentation/widgets/daily_note_editor_screen.dart';
 import '../tasks/domain/task_models.dart';
 import '../tasks/presentation/tasks_providers.dart';
 import '../tasks/presentation/widgets/project_area_dialogs.dart';
@@ -40,7 +39,6 @@ class TodayScreen extends ConsumerStatefulWidget {
 
 class _TodayScreenState extends ConsumerState<TodayScreen> {
   bool _completedExpanded = false;
-  String? _selectedTaskId;
   Timer? _clockRefreshTimer;
 
   @override
@@ -241,6 +239,7 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
           ) ==
           today;
     }).toList();
+    final selectedTaskId = ref.watch(todaySelectedTaskIdProvider);
     final taskRepo = ref.read(taskRepositoryProvider);
 
     Future<void> rescheduleOverdue() async {
@@ -304,12 +303,12 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
                 autoUrgentDays: autoUrgentDays,
                 showUrgency: false,
                 hideScheduledDateIf: today,
-                selected: sideInspector && _selectedTaskId == task.id,
+                selected: sideInspector && selectedTaskId == task.id,
                 onToggleComplete: () =>
                     taskRepo.toggleTaskCompletion(task, today: today),
                 onTap: () {
                   if (sideInspector) {
-                    setState(() => _selectedTaskId = task.id);
+                    ref.read(todaySelectedTaskIdProvider.notifier).select(task.id);
                   } else if (isDesktop || PlatformInfo.isWindows) {
                     ref.read(fullWindowTaskIdProvider.notifier).select(task.id);
                   } else {
@@ -375,7 +374,7 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 12),
                     child: Text(
-                      'На сегодня задач нет',
+                      'На сегодня нет задач',
                       style: AppTypography.meta(c),
                     ),
                   ),
@@ -453,12 +452,26 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
                       Expanded(
                         child: LayoutBuilder(
                           builder: (context, available) {
-                            final padding = EdgeInsets.all(
-                              AppSpacing.pagePadding(isDesktop),
-                            );
+                            final basePad = AppSpacing.pagePadding(isDesktop);
+                            final padding = EdgeInsets.all(basePad);
+                            final hasHabits =
+                                medications.isNotEmpty ||
+                                daily.isNotEmpty ||
+                                weekly.isNotEmpty;
                             if (available.maxWidth >= 960) {
+                              if (!hasHabits) {
+                                return ListView(
+                                  padding: padding,
+                                  children: [tasksSection, completedSection],
+                                );
+                              }
                               return Padding(
-                                padding: padding,
+                                padding: EdgeInsets.fromLTRB(
+                                  basePad,
+                                  basePad,
+                                  basePad,
+                                  0,
+                                ),
                                 child: Row(
                                   crossAxisAlignment:
                                       CrossAxisAlignment.stretch,
@@ -466,6 +479,9 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
                                     Expanded(
                                       flex: 2,
                                       child: ListView(
+                                        padding: EdgeInsets.only(
+                                          bottom: basePad,
+                                        ),
                                         children: [
                                           tasksSection,
                                           completedSection,
@@ -475,11 +491,10 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
                                     const SizedBox(width: 32),
                                     Expanded(
                                       child: ListView(
-                                        children: [
-                                          habitsSection,
-                                          const SizedBox(height: 24),
-                                          _TodayNoteFooterButton(today: today),
-                                        ],
+                                        padding: EdgeInsets.only(
+                                          bottom: basePad,
+                                        ),
+                                        children: [habitsSection],
                                       ),
                                     ),
                                   ],
@@ -490,51 +505,36 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
                               padding: padding,
                               children: [
                                 tasksSection,
-                                if (medications.isNotEmpty ||
-                                    daily.isNotEmpty ||
-                                    weekly.isNotEmpty) ...[
+                                if (hasHabits) ...[
                                   const SizedBox(height: 24),
                                   habitsSection,
                                 ],
                                 completedSection,
-                                const SizedBox(height: 24),
-                                _TodayNoteFooterButton(today: today),
                               ],
                             );
                           },
                         ),
                       ),
-                      Container(
-                        padding: EdgeInsets.symmetric(
-                          horizontal: AppSpacing.pagePadding(isDesktop),
-                          vertical: 12,
-                        ),
-                        decoration: BoxDecoration(
-                          border: Border(
-                            top: BorderSide(color: c.borderSubtle),
-                          ),
-                        ),
-                        child: SafeArea(
-                          top: false,
-                          child: QuickCaptureInput(
-                            hintText: '+ Новая задача',
-                            submitLabel: 'Добавить',
-                            submitVariant: AppButtonVariant.secondary,
-                            defaultScheduledDate: today,
-                          ),
+                      QuickCaptureInput(
+                        initialContext: CaptureContext(
+                          scheduledDate: today,
+                          source: 'today_bar',
                         ),
                       ),
                     ],
                   ),
                 ),
                 if (sideInspector &&
-                    _selectedTaskId != null &&
-                    allTasks.any((t) => t.id == _selectedTaskId))
+                    selectedTaskId != null &&
+                    (tasksAsync.isLoading ||
+                        allTasks.any((t) => t.id == selectedTaskId)))
                   SizedBox(
                     width: AppSpacing.detailPanelWidth,
                     child: TaskDetailPanel(
-                      taskId: _selectedTaskId!,
-                      onClose: () => setState(() => _selectedTaskId = null),
+                      taskId: selectedTaskId,
+                      onClose: () => ref
+                          .read(todaySelectedTaskIdProvider.notifier)
+                          .select(null),
                     ),
                   ),
               ],
@@ -854,48 +854,6 @@ class _TodayHabitRow extends StatelessWidget {
             ),
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _TodayNoteFooterButton extends ConsumerWidget {
-  final LocalDate today;
-  const _TodayNoteFooterButton({required this.today});
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final c = context.colors;
-    final log = ref.watch(healthLogsMapProvider)[today];
-    final note = log != null && log.deletedAt == null
-        ? log.notesMd?.trim() ?? ''
-        : '';
-    return AppSurface(
-      level: AppSurfaceLevel.surface1,
-      padding: const EdgeInsets.all(12),
-      onTap: () => openDailyNoteEditor(context, today),
-      child: Row(
-        children: [
-          Icon(Icons.edit_note_rounded, size: 18, color: c.textSecondary),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text('Заметка на сегодня', style: AppTypography.bodyDesktop(c)),
-                if (note.isNotEmpty)
-                  Text(
-                    note.replaceAll('\n', ' '),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppTypography.meta(c),
-                  ),
-              ],
-            ),
-          ),
-          Icon(Icons.chevron_right_rounded, size: 16, color: c.textMuted),
-        ],
       ),
     );
   }

@@ -49,6 +49,7 @@ Project _makeProject(String id, String name) => Project(
       status: 'active',
       useStatusSections: false,
       visibleStatusesJson: null,
+      isMultiwork: false,
       sortOrder: 'V',
       createdAt: 1000,
       updatedAt: 1000,

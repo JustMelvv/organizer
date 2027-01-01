@@ -27,15 +27,15 @@ class MobileBottomNav extends StatelessWidget {
           color: c.bgSurface1,
           border: Border(
             top: BorderSide(
-              color: c.borderSubtle.withValues(alpha: 0.75),
+              color: c.borderSubtle,
               width: 1,
             ),
           ),
         ),
         child: SafeArea(
           top: false,
-          child: SizedBox(
-            height: 64,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 64),
             child: Row(
               children: <Widget>[
                 for (final module in AppModuleRegistry.allModules)
@@ -60,7 +60,7 @@ class MobileBottomNav extends StatelessWidget {
   }
 }
 
-class _BottomNavItem extends StatelessWidget {
+class _BottomNavItem extends StatefulWidget {
   final IconData icon;
   final IconData activeIcon;
   final String label;
@@ -76,46 +76,91 @@ class _BottomNavItem extends StatelessWidget {
   });
 
   @override
+  State<_BottomNavItem> createState() => _BottomNavItemState();
+}
+
+class _BottomNavItemState extends State<_BottomNavItem> {
+  bool _focused = false;
+
+  @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final selected = widget.selected;
     final iconColor = selected ? c.accentPrimary : c.textSecondary;
 
     return Semantics(
       button: true,
       selected: selected,
-      label: label,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: <Widget>[
-            AnimatedContainer(
-              duration: AppSpacing.anim(context),
-              curve: AppSpacing.animCurve,
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
-              decoration: BoxDecoration(
-                color: selected
-                    ? c.activeFill
-                    : c.bgSurface2.withValues(alpha: 0),
-                borderRadius: BorderRadius.circular(12),
+      label: widget.label,
+      child: FocusableActionDetector(
+        mouseCursor: SystemMouseCursors.click,
+        onShowFocusHighlight: (value) {
+          if (_focused != value) setState(() => _focused = value);
+        },
+        shortcuts: const <ShortcutActivator, Intent>{
+          SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
+          SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
+        },
+        actions: <Type, Action<Intent>>{
+          ActivateIntent: CallbackAction<ActivateIntent>(
+            onInvoke: (_) {
+              widget.onTap();
+              return null;
+            },
+          ),
+        },
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 64),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: <Widget>[
+                  AnimatedContainer(
+                    duration: AppSpacing.anim(context),
+                    curve: AppSpacing.animCurve,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: selected
+                          ? c.activeFill
+                          : c.bgSurface2.withValues(alpha: 0),
+                      borderRadius: BorderRadius.circular(12),
+                      border: _focused
+                          ? Border.all(
+                              color: selected ? c.textPrimary : c.accentPrimary,
+                              width: selected ? 2 : 1.5,
+                            )
+                          : null,
+                    ),
+                    child: Icon(
+                      selected ? widget.activeIcon : widget.icon,
+                      size: 21,
+                      color: iconColor,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    widget.label,
+                    maxLines: 2,
+                    textAlign: TextAlign.center,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTypography.meta(c).copyWith(
+                      fontSize: 11.0,
+                      fontWeight: selected ? FontWeight.w500 : FontWeight.w400,
+                      color: selected ? c.textPrimary : c.textSecondary,
+                    ),
+                  ),
+                ],
               ),
-              child: Icon(selected ? activeIcon : icon, size: 21, color: iconColor),
             ),
-            const SizedBox(height: 2),
-            Text(
-              label,
-              maxLines: 1,
-              softWrap: false,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontFamily: AppTypography.fontFamily,
-                fontSize: 11.0,
-                fontWeight: selected ? FontWeight.w500 : FontWeight.w400,
-                color: selected ? c.textPrimary : c.textSecondary,
-              ),
-            ),
-          ],
+          ),
         ),
       ),
     );

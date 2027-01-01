@@ -42,7 +42,7 @@ class DesktopSidebar extends ConsumerWidget {
 
   static const int settingsBranchIndex = 3;
   static const int tasksBranchIndex = 1;
-  static const int archiveBranchIndex = 6;
+  static const int archiveBranchIndex = 5;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -269,6 +269,7 @@ class DesktopSidebar extends ConsumerWidget {
                             return _SidebarSubItem(
                               label: proj.name,
                               colorToken: proj.colorToken,
+                              isMultiwork: proj.isMultiwork,
                               indent: 46,
                               selected: isProjSelected,
                               highlightDrop: highlightDrop,
@@ -485,6 +486,7 @@ class DesktopSidebar extends ConsumerWidget {
                                     return _SidebarSubItem(
                                       label: proj.name,
                                       colorToken: proj.colorToken,
+                                      isMultiwork: proj.isMultiwork,
                                       reserveExpandSpace: true,
                                       selected: isProjSelected,
                                       highlightDrop: highlightDrop,
@@ -1142,6 +1144,7 @@ class _SidebarNavItemState extends State<_SidebarNavItem> {
 class _SidebarSubItem extends StatefulWidget {
   final String label;
   final String? colorToken;
+  final bool isMultiwork;
   final double indent;
   final bool reserveExpandSpace;
   final bool hasChildren;
@@ -1158,6 +1161,7 @@ class _SidebarSubItem extends StatefulWidget {
     required this.selected,
     required this.onTap,
     this.colorToken,
+    this.isMultiwork = false,
     this.indent = 10,
     this.reserveExpandSpace = false,
     this.hasChildren = false,
@@ -1178,7 +1182,10 @@ class _SidebarSubItemState extends State<_SidebarSubItem> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    return MouseRegion(
+    final accessibleLabel = widget.isMultiwork
+        ? '${widget.label}, командный проект'
+        : widget.label;
+    final rowContent = MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
@@ -1232,14 +1239,31 @@ class _SidebarSubItemState extends State<_SidebarSubItem> {
               ColorDot(token: widget.colorToken, size: 7),
               const SizedBox(width: 8),
               Expanded(
-                child: Text(
-                  widget.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppTypography.bodyDesktop(c).copyWith(
-                    fontSize: 13,
-                    color: widget.selected ? c.textPrimary : c.textSecondary,
-                  ),
+                child: Row(
+                  children: <Widget>[
+                    Flexible(
+                      child: Text(
+                        widget.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTypography.bodyDesktop(c).copyWith(
+                          fontSize: 13,
+                          color:
+                              widget.selected ? c.textPrimary : c.textSecondary,
+                        ),
+                      ),
+                    ),
+                    if (widget.isMultiwork) ...<Widget>[
+                      const SizedBox(width: 4),
+                      ExcludeSemantics(
+                        child: Icon(
+                          Icons.group_outlined,
+                          size: 13,
+                          color: c.textMuted,
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
               if (widget.trailingCount != null && !_hovered)
@@ -1267,6 +1291,16 @@ class _SidebarSubItemState extends State<_SidebarSubItem> {
             ],
           ),
         ),
+      ),
+    );
+    if (!widget.isMultiwork) {
+      return rowContent;
+    }
+    return Semantics(
+      label: accessibleLabel,
+      child: Tooltip(
+        message: accessibleLabel,
+        child: rowContent,
       ),
     );
   }

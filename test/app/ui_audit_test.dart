@@ -393,7 +393,7 @@ void main() {
       expect(find.text('Без сладкого'), findsOneWidget);
       expect(find.text('Срыв'), findsOneWidget);
       expect(find.text('Сон и энергия'), findsNothing);
-      expect(find.text('Заметка на сегодня'), findsOneWidget);
+      expect(find.text('Заметка на сегодня'), findsNothing);
     } finally {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(milliseconds: 50));
@@ -581,11 +581,11 @@ void main() {
       expect(find.text('Сегодня'), findsOneWidget);
       expect(find.text('Завтра'), findsNothing);
       expect(find.text('09:00'), findsNothing);
-      // Empty optional properties collapsed behind 'Ещё свойства'
+      // Empty optional properties collapsed behind grouped disclosure (single '+' icon, no duplicate text prefix)
       expect(find.text('Напоминания'), findsNothing);
-      expect(find.text('Ещё свойства'), findsOneWidget);
-      // Unified order: Properties above Subtasks above Description
-      final propsY = tester.getTopLeft(find.text('Свойства')).dy;
+      expect(find.text('Напоминания и повтор'), findsOneWidget);
+      // Unified order: Properties (Сроки) above Subtasks above Description
+      final propsY = tester.getTopLeft(find.text('Сроки')).dy;
       final subtasksY = tester.getTopLeft(find.text('Подзадачи')).dy;
       final descY = tester.getTopLeft(find.text('Описание')).dy;
       expect(propsY, lessThan(subtasksY));
@@ -594,33 +594,24 @@ void main() {
       expect(find.byTooltip('Ещё'), findsOneWidget);
       expect(find.byIcon(Icons.delete_outline_rounded), findsNothing);
 
-      // Syntax hint toggle
-      expect(
-        find.text('Подсказка: завтра · 14:00 · до пт · !важно · #тег · @проект'),
-        findsNothing,
-      );
-      await tester.tap(find.byTooltip('Подсказка синтаксиса'));
-      await tester.pump();
-      expect(
-        find.text('Подсказка: завтра · 14:00 · до пт · !важно · #тег · @проект'),
-        findsOneWidget,
-      );
+      // Upgraded QuickCaptureInput exposes 'Несколько' batch toggle
+      expect(find.text('Несколько'), findsOneWidget);
 
       // Error preservation on QuickCaptureInput when DB is closed
       await tester.enterText(
-        find.byKey(const ValueKey<String>('quick_capture_text_field')),
+        find.descendant(
+          of: find.byType(QuickCaptureInput),
+          matching: find.byType(TextField),
+        ),
         'Непотерянный черновик',
       );
       await tester.pump();
       await tester.runAsync(() => db.close());
-      await tester.tap(find.text('Добавить'));
+      await tester.tap(find.text('Создать'));
       await tester.pumpAndSettle();
 
       expect(find.text('Непотерянный черновик'), findsOneWidget);
-      expect(
-        find.text('Не удалось сохранить задачу. Проверьте текст и повторите.'),
-        findsOneWidget,
-      );
+      expect(find.textContaining('Не удалось сохранить'), findsOneWidget);
     } finally {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(milliseconds: 50));

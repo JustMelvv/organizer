@@ -5,7 +5,6 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/date/local_date.dart';
 import '../../core/parser/russian_quick_capture_parser.dart';
 import '../../core/widgets/color_dot.dart';
-import '../../core/widgets/quick_capture_input.dart';
 import '../../data/db/app_database.dart';
 import '../../data/sync/sync_providers.dart';
 import '../../features/goals/domain/goal_models.dart';
@@ -15,7 +14,6 @@ import '../../features/habits/domain/habit_engine.dart';
 import '../../features/habits/domain/habit_models.dart';
 import '../../features/habits/presentation/analytics/habit_detail_panel.dart';
 import '../../features/habits/presentation/habits_providers.dart';
-import '../../features/health/presentation/health_providers.dart';
 import '../../features/tasks/domain/task_models.dart';
 import '../../features/tasks/presentation/tasks_providers.dart';
 import '../../features/tasks/presentation/widgets/task_detail_panel.dart';
@@ -23,6 +21,7 @@ import '../../platform/windows/windows_desktop_service.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_spacing.dart';
 import '../theme/app_typography.dart';
+import 'app_shell.dart';
 
 /// Opens the Raycast-style Command Palette (`Ctrl+K`).
 Future<void> showCommandPalette(
@@ -178,25 +177,18 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog> {
         icon: Icons.add_circle_outline_rounded,
         iconColor: c.accentPrimary,
         shortcut: isExplicitCreate ? 'Enter' : null,
+        closeOnActivate: false,
         onActivate: () async {
-          final effective = parsed.cleanTitle.isEmpty
-              ? QuickCaptureParseResult(
-                  cleanTitle: createQuery,
-                  scheduledDate: null,
-                  scheduledTime: null,
-                  deadline: null,
-                  isImportant: false,
-                  isUrgent: false,
-                  tags: const <String>[],
-                  projectName: null,
-                  tokens: const <ParsedTokenSpan>[],
-                )
-              : parsed;
-          await createTaskFromQuickCapture(
-            repo: ref.read(taskRepositoryProvider),
-            parsed: effective,
-            projects: projects,
-          );
+          final openCapture =
+              ref.read(appShellActionsProvider).openQuickCaptureWithContext;
+          if (mounted && Navigator.of(context).canPop()) {
+            Navigator.of(context).pop();
+          }
+          if (openCapture != null) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              openCapture(initialText: createQuery);
+            });
+          }
         },
       );
     }
@@ -491,27 +483,10 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog> {
       ),
       _PaletteEntry(
         group: 'НАВИГАЦИЯ И КОМАНДЫ',
-        title: 'Перейти: Здоровье и состояние',
-        icon: Icons.monitor_heart_outlined,
-        shortcut: 'g e',
-        onActivate: () async => widget.onSelectBranch(5),
-      ),
-      _PaletteEntry(
-        group: 'НАВИГАЦИЯ И КОМАНДЫ',
-        title: 'Отметить тренировку сегодня',
-        icon: Icons.fitness_center_outlined,
-        onActivate: () async {
-          await ref
-              .read(healthRepositoryProvider)
-              .setWorkout(today, workoutFlag: true);
-        },
-      ),
-      _PaletteEntry(
-        group: 'НАВИГАЦИЯ И КОМАНДЫ',
         title: 'Перейти: Архив',
         icon: Icons.archive_outlined,
         shortcut: 'g a',
-        onActivate: () async => widget.onSelectBranch(6),
+        onActivate: () async => widget.onSelectBranch(5),
       ),
       _PaletteEntry(
         group: 'НАВИГАЦИЯ И КОМАНДЫ',

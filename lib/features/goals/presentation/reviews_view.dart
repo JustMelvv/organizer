@@ -11,7 +11,6 @@ import '../../../core/date/local_date.dart';
 import '../../../core/widgets/widgets.dart';
 import '../../../data/db/app_database.dart';
 import '../../habits/presentation/habits_providers.dart';
-import '../../health/presentation/health_providers.dart';
 import '../../tasks/presentation/tasks_providers.dart';
 import '../data/goal_repository.dart';
 import '../domain/goal_engine.dart';
@@ -303,7 +302,6 @@ class _ReviewsViewState extends ConsumerState<ReviewsView> {
         ref.watch(projectsProvider).asData?.value ?? const <Project>[];
     final habits = ref.watch(habitsProvider).asData?.value ?? const <Habit>[];
     final habitLogs = ref.watch(habitLogsMapProvider);
-    final healthLogs = ref.watch(healthLogsMapProvider);
     final goals = ref.watch(goalsProvider).asData?.value ?? const <Goal>[];
     final links =
         ref.watch(entityLinksProvider).asData?.value ?? const <EntityLink>[];
@@ -317,7 +315,7 @@ class _ReviewsViewState extends ConsumerState<ReviewsView> {
       tasks: tasks,
       habits: habits,
       habitLogsByHabit: habitLogs,
-      healthLogsByDate: healthLogs,
+      healthLogsByDate: const <LocalDate, HealthDailyLog>{},
       goals: goals,
     );
 
@@ -456,7 +454,7 @@ class _ReviewsViewState extends ConsumerState<ReviewsView> {
             const SizedBox(height: 10),
             LayoutBuilder(
               builder: (context, constraints) {
-                final cols = constraints.maxWidth >= 680 ? 4 : 2;
+                final cols = constraints.maxWidth >= 560 ? 3 : 1;
                 final cardWidth =
                     (constraints.maxWidth - (cols - 1) * 10) / cols;
                 return Wrap(
@@ -477,16 +475,6 @@ class _ReviewsViewState extends ConsumerState<ReviewsView> {
                       valueColor: metrics.habitPercent >= 75
                           ? c.semanticSuccess
                           : null,
-                    ),
-                    _MetricCard(
-                      width: cardWidth,
-                      label: 'Сон и энергия',
-                      value: metrics.avgSleepHours != null
-                          ? '${metrics.avgSleepHours!.toStringAsFixed(1)} ч'
-                          : '—',
-                      sub: metrics.avgEnergy != null
-                          ? 'энергия ${metrics.avgEnergy!.toStringAsFixed(1)}/5 · трен. ${metrics.workoutsCount}'
-                          : 'тренировок: ${metrics.workoutsCount}',
                     ),
                     _MetricCard(
                       width: cardWidth,

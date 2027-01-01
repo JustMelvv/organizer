@@ -382,6 +382,10 @@ class SyncCoordinator {
         await db.delete(db.taskTags).go();
         await db.delete(db.tasks).go();
         await db.delete(db.sections).go();
+        await db.delete(db.projectMembers).go();
+        await db.delete(db.projectWebDavConfigs).go();
+        await db.delete(db.activityLogs).go();
+        await db.delete(db.localPrefs).go();
         await db.delete(db.projects).go();
         await db.delete(db.savedFilters).go();
         await db.delete(db.habitLogs).go();

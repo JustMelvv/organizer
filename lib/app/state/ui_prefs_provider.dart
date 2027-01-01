@@ -19,6 +19,12 @@ import '../../features/tasks/presentation/tasks_providers.dart';
 /// Persisted local UI state (active views, filters, tabs/scopes order, theme prefs).
 @immutable
 class UiPrefsState {
+  /// Navigation branch mapping version.
+  /// v1: 0 Today, 1 Tasks, 2 Habits, 3 Settings, 4 Goals, 5 Health, 6 Archive.
+  /// v2: 0 Today, 1 Tasks, 2 Habits, 3 Settings, 4 Goals, 5 Archive.
+  static const int currentNavSchemaVersion = 2;
+
+  final int navSchemaVersion;
   final int lastBranchIndex;
   final bool sidebarCollapsed;
   final TaskViewMode taskViewMode;
@@ -41,6 +47,7 @@ class UiPrefsState {
   final String? selectedGoalAreaFilter;
   final GoalHorizon? selectedGoalHorizonFilter;
   final bool showClosedGoals;
+  @Deprecated('Health module removed from UI; retained for health_providers.dart.')
   final HealthScreenMode healthScreenMode;
   final List<TaskViewMode> viewModeOrder;
   final List<String> globalScopeOrder;
@@ -60,6 +67,7 @@ class UiPrefsState {
   bool get isLightTheme => themePreset.brightness == Brightness.light;
 
   const UiPrefsState({
+    this.navSchemaVersion = currentNavSchemaVersion,
     this.lastBranchIndex = 0,
     this.sidebarCollapsed = false,
     this.taskViewMode = TaskViewMode.list,
@@ -175,12 +183,12 @@ class UiPrefsState {
         2 => '/habits',
         3 => '/settings',
         4 => '/goals',
-        5 => '/health',
-        6 => '/archive',
+        5 => '/archive',
         _ => '/today',
       };
 
   UiPrefsState copyWith({
+    int? navSchemaVersion,
     int? lastBranchIndex,
     bool? sidebarCollapsed,
     TaskViewMode? taskViewMode,
@@ -224,6 +232,7 @@ class UiPrefsState {
     bool clearSkippedUpdateVersion = false,
   }) {
     return UiPrefsState(
+      navSchemaVersion: navSchemaVersion ?? this.navSchemaVersion,
       lastBranchIndex: lastBranchIndex ?? this.lastBranchIndex,
       sidebarCollapsed: sidebarCollapsed ?? this.sidebarCollapsed,
       taskViewMode: taskViewMode ?? this.taskViewMode,
@@ -281,6 +290,7 @@ class UiPrefsState {
       );
 
   Map<String, Object?> toJson() => <String, Object?>{
+        'navSchemaVersion': navSchemaVersion,
         'lastBranchIndex': lastBranchIndex,
         'sidebarCollapsed': sidebarCollapsed,
         'taskViewMode': taskViewMode.name,
@@ -395,10 +405,24 @@ class UiPrefsState {
       tableCfg = TaskFilterConfig.fromJsonString(jsonEncode(rawTable));
     }
 
+    final rawNavVersion = map['navSchemaVersion'];
+    final navVersion = rawNavVersion is num ? rawNavVersion.toInt() : 1;
     final branchRaw = map['lastBranchIndex'];
-    final branch = branchRaw is num ? branchRaw.toInt().clamp(0, 6) : 0;
+    final int rawBranch = branchRaw is num ? branchRaw.toInt() : 0;
+    final int branch;
+    if (navVersion < currentNavSchemaVersion) {
+      // Migrate v1 branch indices: old 5 (Health) -> 0 (Today), old 6 (Archive) -> 5 (Archive).
+      branch = switch (rawBranch) {
+        5 => 0,
+        6 => 5,
+        _ => rawBranch.clamp(0, 4),
+      };
+    } else {
+      branch = rawBranch.clamp(0, 5);
+    }
 
     return UiPrefsState(
+      navSchemaVersion: currentNavSchemaVersion,
       lastBranchIndex: branch,
       sidebarCollapsed: (map['sidebarCollapsed'] as bool?) ?? false,
       taskViewMode:
@@ -533,8 +557,17 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
   }
 
   void setLastBranchIndex(int index) {
-    if (state.lastBranchIndex == index) return;
-    _commit(state.copyWith(lastBranchIndex: index));
+    final safeIndex = index.clamp(0, 5);
+    if (state.lastBranchIndex == safeIndex &&
+        state.navSchemaVersion == UiPrefsState.currentNavSchemaVersion) {
+      return;
+    }
+    _commit(
+      state.copyWith(
+        navSchemaVersion: UiPrefsState.currentNavSchemaVersion,
+        lastBranchIndex: safeIndex,
+      ),
+    );
   }
 
   void setSidebarCollapsed(bool collapsed) {
@@ -671,6 +704,7 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
     _commit(state.copyWith(showClosedGoals: show));
   }
 
+  @Deprecated('Health module removed from UI; retained for health_providers.dart.')
   void setHealthMode(HealthScreenMode mode) {
     if (state.healthScreenMode == mode) return;
     _commit(state.copyWith(healthScreenMode: mode));

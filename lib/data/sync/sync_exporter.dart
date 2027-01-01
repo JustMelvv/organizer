@@ -488,6 +488,7 @@ class SyncExporter {
                 useStatusSections:
                     Value(_bool(m, 'useStatusSections') ?? false),
                 visibleStatusesJson: Value(_optStr(m, 'visibleStatusesJson')),
+                filterJson: Value(_optStr(m, 'filterJson')),
                 sortOrder: _optStr(m, 'sortOrder') ?? 'a0',
                 createdAt: _int(m, 'createdAt') ?? nowMs,
                 updatedAt: _int(m, 'updatedAt') ?? nowMs,
@@ -1045,6 +1046,7 @@ class SyncExporter {
         'status': pr.status,
         'useStatusSections': pr.useStatusSections,
         'visibleStatusesJson': pr.visibleStatusesJson,
+        'filterJson': pr.filterJson,
         'sortOrder': pr.sortOrder,
         'createdAt': pr.createdAt,
         'updatedAt': pr.updatedAt,

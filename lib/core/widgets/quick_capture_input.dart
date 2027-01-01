@@ -1,15 +1,20 @@
+import 'dart:math' as math;
+
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/shell/quick_capture_dialog.dart' show dispatchCaptureResult;
 import '../../app/theme/app_colors.dart';
 import '../../app/theme/app_spacing.dart';
 import '../../app/theme/app_typography.dart';
 import '../../data/db/app_database.dart';
+import '../../features/multiwork/multiwork_providers.dart';
 import '../../features/tasks/data/task_repository.dart';
 import '../../features/tasks/domain/task_models.dart';
 import '../../features/tasks/presentation/tasks_providers.dart';
-import '../../features/tasks/presentation/widgets/task_editor_dialog.dart';
 import '../date/local_date.dart';
+import '../parser/quick_capture_batch.dart';
 import '../parser/russian_quick_capture_parser.dart';
 import 'app_button.dart';
 
@@ -33,9 +38,10 @@ Future<String?> createTaskFromQuickCapture({
   String? areaId = defaultAreaId;
   if (parsed.projectName != null) {
     final targetLower = parsed.projectName!.toLowerCase();
-    final matched = projects
-        .where((p) => p.name.toLowerCase() == targetLower)
-        .firstOrNull ??
+    final matched =
+        projects
+            .where((p) => p.name.toLowerCase() == targetLower)
+            .firstOrNull ??
         projects
             .where((p) => p.name.toLowerCase().startsWith(targetLower))
             .firstOrNull;
@@ -47,7 +53,8 @@ Future<String?> createTaskFromQuickCapture({
 
   final hasParsedDate =
       parsed.scheduledDate != null || parsed.deadline != null;
-  final effectiveScheduled = parsed.scheduledDate ??
+  final effectiveScheduled =
+      parsed.scheduledDate ??
       (parsed.isEvent ? defaultDeadline : null) ??
       (hasParsedDate ? null : defaultScheduledDate);
   final effectiveDeadline = parsed.isEvent
@@ -75,15 +82,342 @@ Future<String?> createTaskFromQuickCapture({
   return taskId;
 }
 
-/// Smart quick-capture input with live Russian NLP token chips, `@project`/`#tag`
-/// autocomplete, and one-click token dismissal.
-class QuickCaptureInput extends ConsumerStatefulWidget {
+/// Height-matched `Несколько` toggle button matching `AppIconButton` (`32px`
+/// desktop / `48px` mobile) so header & bottom bars align pixel-for-pixel.
+class QuickCaptureBatchToggleButton extends StatefulWidget {
+  final bool active;
+  final VoidCallback? onPressed;
+
+  const QuickCaptureBatchToggleButton({
+    super.key,
+    required this.active,
+    required this.onPressed,
+  });
+
+  @override
+  State<QuickCaptureBatchToggleButton> createState() =>
+      _QuickCaptureBatchToggleButtonState();
+}
+
+class _QuickCaptureBatchToggleButtonState
+    extends State<QuickCaptureBatchToggleButton> {
+  bool _hovered = false;
+  bool _focused = false;
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final enabled = widget.onPressed != null;
+    final isMobile =
+        MediaQuery.sizeOf(context).width < AppSpacing.desktopBreakpoint;
+    final height = isMobile ? AppSpacing.touchTargetMobile : 32.0;
+
+    final bg = _pressed && enabled
+        ? c.selectedSurface
+        : (widget.active
+              ? c.selectedSurface
+              : (_hovered && enabled ? c.hoverFill : c.controlSurface));
+    final border = _focused && enabled
+        ? c.accentPrimary
+        : (widget.active
+              ? c.borderStrong
+              : (_hovered && enabled ? c.borderStrong : c.borderSubtle));
+    final fg = enabled
+        ? (widget.active || _hovered ? c.textPrimary : c.textSecondary)
+        : c.textMuted.withValues(alpha: 0.45);
+
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      toggled: widget.active,
+      label: widget.active
+          ? 'Вернуться в режим одной задачи'
+          : 'Несколько задач по строкам',
+      child: Tooltip(
+        message: widget.active
+            ? 'Вернуться в режим одной задачи'
+            : 'По одной задаче в строке',
+        child: MouseRegion(
+          cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
+          onEnter: (_) => setState(() => _hovered = true),
+          onExit: (_) => setState(() => _hovered = false),
+          child: FocusableActionDetector(
+            enabled: enabled,
+            onShowFocusHighlight: (v) {
+              if (_focused != v) setState(() => _focused = v);
+            },
+            shortcuts: const <ShortcutActivator, Intent>{
+              SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
+              SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
+            },
+            actions: <Type, Action<Intent>>{
+              ActivateIntent: CallbackAction<ActivateIntent>(
+                onInvoke: (_) {
+                  widget.onPressed?.call();
+                  return null;
+                },
+              ),
+            },
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTapDown:
+                  enabled ? (_) => setState(() => _pressed = true) : null,
+              onTapUp: enabled ? (_) => setState(() => _pressed = false) : null,
+              onTapCancel: () {
+                if (_pressed) setState(() => _pressed = false);
+              },
+              onTap: widget.onPressed,
+              child: AnimatedContainer(
+                duration: AppSpacing.anim(context),
+                curve: AppSpacing.animCurve,
+                height: height,
+                padding: EdgeInsets.symmetric(horizontal: isMobile ? 12 : 10),
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: enabled ? bg : bg.withValues(alpha: 0.5),
+                  borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
+                  border: Border.all(
+                    color: border,
+                    width: _focused && enabled ? 1.5 : 1,
+                  ),
+                ),
+                child: Text(
+                  'Несколько',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTypography.meta(c).copyWith(
+                    color: fg,
+                    fontWeight:
+                        widget.active ? FontWeight.w600 : FontWeight.w500,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Collapses multi-line batch text cleanly into a single line when toggling
+/// back from batch mode to single-line mode.
+String collapseBatchTextToSingleLine(String text) {
+  final parts = text
+      .split(RegExp(r'\r\n|\r|\n'))
+      .map((line) => line.trim())
+      .where((line) => line.isNotEmpty)
+      .toList(growable: false);
+  return parts.join(' ');
+}
+
+/// Reusable multiline-capable text editor styled like `AppInput` for both the
+/// unified Quick Capture dialog and the bottom Quick Capture bar (§1).
+class QuickCaptureEditorField extends StatefulWidget {
+  final TextEditingController controller;
+  final FocusNode focusNode;
+  final bool autofocus;
+  final bool enabled;
+  final bool isBatchMode;
+  final bool hasError;
+  final int maxBatchLines;
   final String hintText;
-  final String submitLabel;
+  final VoidCallback onSubmitSingle;
+  final VoidCallback onSubmitBatch;
+  final VoidCallback onShiftEnter;
+  final ValueChanged<String>? onChanged;
+  final KeyEventResult Function(FocusNode node, KeyEvent event)? onKeyEvent;
+
+  const QuickCaptureEditorField({
+    super.key,
+    required this.controller,
+    required this.focusNode,
+    this.autofocus = true,
+    this.enabled = true,
+    this.isBatchMode = false,
+    this.hasError = false,
+    this.maxBatchLines = 8,
+    this.hintText = 'Название, дата, время, #тег, @проект',
+    required this.onSubmitSingle,
+    required this.onSubmitBatch,
+    required this.onShiftEnter,
+    this.onChanged,
+    this.onKeyEvent,
+  });
+
+  @override
+  State<QuickCaptureEditorField> createState() =>
+      _QuickCaptureEditorFieldState();
+}
+
+class _QuickCaptureEditorFieldState extends State<QuickCaptureEditorField> {
+  bool _focused = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.focusNode.addListener(_handleFocusChange);
+    _focused = widget.focusNode.hasFocus;
+  }
+
+  @override
+  void didUpdateWidget(covariant QuickCaptureEditorField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.focusNode != widget.focusNode) {
+      oldWidget.focusNode.removeListener(_handleFocusChange);
+      widget.focusNode.addListener(_handleFocusChange);
+      _focused = widget.focusNode.hasFocus;
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.focusNode.removeListener(_handleFocusChange);
+    super.dispose();
+  }
+
+  void _handleFocusChange() {
+    if (mounted) {
+      setState(() => _focused = widget.focusNode.hasFocus);
+    }
+  }
+
+  KeyEventResult _handleKey(FocusNode node, KeyEvent event) {
+    if (widget.onKeyEvent != null) {
+      final res = widget.onKeyEvent!(node, event);
+      if (res != KeyEventResult.ignored) return res;
+    }
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+
+    final key = event.logicalKey;
+    final isEnter =
+        key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.numpadEnter;
+    if (!isEnter) return KeyEventResult.ignored;
+
+    final hardware = HardwareKeyboard.instance;
+    final ctrlOrMeta = hardware.isControlPressed || hardware.isMetaPressed;
+    final shift = hardware.isShiftPressed;
+
+    // Do not hijack IME composing Enter.
+    final composing = widget.controller.value.composing;
+    if (composing.isValid && !composing.isCollapsed) {
+      return KeyEventResult.ignored;
+    }
+
+    if (ctrlOrMeta) {
+      widget.onSubmitBatch();
+      return KeyEventResult.handled;
+    }
+
+    if (shift) {
+      widget.onShiftEnter();
+      return KeyEventResult.handled;
+    }
+
+    if (!widget.isBatchMode) {
+      widget.onSubmitSingle();
+      return KeyEventResult.handled;
+    }
+
+    return KeyEventResult.ignored;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final isMobile =
+        MediaQuery.sizeOf(context).width < AppSpacing.desktopBreakpoint;
+    final baseStyle = isMobile
+        ? AppTypography.bodyMobile(c)
+        : AppTypography.bodyDesktop(c);
+    final minVisualHeight = isMobile ? AppSpacing.touchTargetMobile : 32.0;
+
+    final borderColor = widget.hasError
+        ? c.semanticDanger
+        : (_focused && widget.enabled ? c.accentPrimary : c.borderSubtle);
+
+    return Semantics(
+      textField: true,
+      enabled: widget.enabled,
+      label: 'Текст задачи',
+      child: Focus(
+        onKeyEvent: _handleKey,
+        child: AnimatedContainer(
+          duration: AppSpacing.anim(context),
+          curve: AppSpacing.animCurve,
+          constraints: BoxConstraints(minHeight: minVisualHeight),
+          padding: EdgeInsets.symmetric(
+            horizontal: 12,
+            vertical: widget.isBatchMode ? 8 : (isMobile ? 10 : 6),
+          ),
+          alignment: widget.isBatchMode
+              ? Alignment.topLeft
+              : Alignment.centerLeft,
+          decoration: BoxDecoration(
+            color: widget.enabled
+                ? c.controlSurface
+                : c.controlSurface.withValues(alpha: 0.5),
+            borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
+            border: Border.all(
+              color: borderColor,
+              width: (_focused && widget.enabled) || widget.hasError ? 1.5 : 1,
+            ),
+          ),
+          child: TextField(
+            controller: widget.controller,
+            focusNode: widget.focusNode,
+            autofocus: widget.autofocus,
+            enabled: widget.enabled,
+            minLines: widget.isBatchMode ? 3 : 1,
+            maxLines: widget.isBatchMode ? widget.maxBatchLines : null,
+            keyboardType: TextInputType.multiline,
+            textInputAction: widget.isBatchMode
+                ? TextInputAction.newline
+                : TextInputAction.done,
+            cursorColor: c.accentPrimary,
+            style: AppTypography.tabular(
+              widget.enabled ? baseStyle : baseStyle.copyWith(color: c.textMuted),
+            ),
+            decoration: InputDecoration(
+              isCollapsed: true,
+              border: InputBorder.none,
+              enabledBorder: InputBorder.none,
+              focusedBorder: InputBorder.none,
+              disabledBorder: InputBorder.none,
+              contentPadding: EdgeInsets.zero,
+              hintText: widget.hintText,
+              hintStyle: baseStyle.copyWith(color: c.textMuted),
+            ),
+            onChanged: widget.onChanged,
+            onSubmitted: (_) {
+              if (!widget.isBatchMode) {
+                widget.onSubmitSingle();
+              }
+            },
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Sleek flat bottom Quick Capture bar powered by the unified batch parser &
+/// commit pipeline (`RussianQuickCaptureBatchParser`, `createTasksBatch`,
+/// `dispatchCaptureResult`).
+class QuickCaptureInput extends ConsumerStatefulWidget {
+  final CaptureContext initialContext;
+  final String? hintText;
+  final String? submitLabel;
   final AppButtonVariant submitVariant;
   final TextEditingController? controller;
   final FocusNode? focusNode;
   final bool autofocus;
+  final bool enabled;
+  final String? disabledReason;
   final LocalDate? defaultScheduledDate;
   final String? defaultAreaId;
   final String? defaultProjectId;
@@ -92,12 +426,15 @@ class QuickCaptureInput extends ConsumerStatefulWidget {
 
   const QuickCaptureInput({
     super.key,
-    required this.hintText,
-    this.submitLabel = 'Добавить',
+    this.initialContext = const CaptureContext(),
+    this.hintText,
+    this.submitLabel,
     this.submitVariant = AppButtonVariant.primary,
     this.controller,
     this.focusNode,
     this.autofocus = false,
+    this.enabled = true,
+    this.disabledReason,
     this.defaultScheduledDate,
     this.defaultAreaId,
     this.defaultProjectId,
@@ -112,12 +449,18 @@ class QuickCaptureInput extends ConsumerStatefulWidget {
 class _QuickCaptureInputState extends ConsumerState<QuickCaptureInput> {
   TextEditingController? _ownedController;
   FocusNode? _ownedFocusNode;
-  final Set<int> _ignoredStarts = <int>{};
+  final ScrollController _previewScroll = ScrollController();
+
   String _lastText = '';
-  bool _focused = false;
   bool _submitting = false;
-  bool _showSyntaxHint = false;
-  String? _errorText;
+  String? _submitError;
+  String? _partialMessage;
+  LocalDate _refDate = LocalDate.today();
+
+  CaptureTokenMatch? _activeTokenMatch;
+  List<CaptureSuggestion> _suggestions = const <CaptureSuggestion>[];
+  int? _highlightedSuggestionIndex;
+  int? _dismissedTokenStart;
 
   TextEditingController get _controller =>
       widget.controller ?? (_ownedController ??= TextEditingController());
@@ -125,446 +468,982 @@ class _QuickCaptureInputState extends ConsumerState<QuickCaptureInput> {
   FocusNode get _effectiveFocusNode =>
       widget.focusNode ?? (_ownedFocusNode ??= FocusNode());
 
+  bool get _isBatchMode =>
+      _controller.text.contains('\n') || _controller.text.contains('\r');
+
   @override
   void initState() {
     super.initState();
-    _controller.addListener(_onTextChanged);
-    _effectiveFocusNode.addListener(_onFocusChanged);
-    _focused = _effectiveFocusNode.hasFocus;
+    _lastText = _controller.text;
+    _controller.addListener(_onValueChanged);
   }
 
   @override
   void didUpdateWidget(covariant QuickCaptureInput oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.focusNode != widget.focusNode) {
-      (oldWidget.focusNode ?? _ownedFocusNode)?.removeListener(_onFocusChanged);
-      _effectiveFocusNode.addListener(_onFocusChanged);
-      _focused = _effectiveFocusNode.hasFocus;
+    if (oldWidget.controller != widget.controller) {
+      (oldWidget.controller ?? _ownedController)?.removeListener(
+        _onValueChanged,
+      );
+      _lastText = _controller.text;
+      _controller.addListener(_onValueChanged);
     }
   }
 
   @override
   void dispose() {
-    _controller.removeListener(_onTextChanged);
-    _effectiveFocusNode.removeListener(_onFocusChanged);
+    _controller.removeListener(_onValueChanged);
     _ownedController?.dispose();
     _ownedFocusNode?.dispose();
+    _previewScroll.dispose();
     super.dispose();
   }
 
-  void _onFocusChanged() {
-    if (mounted) {
-      setState(() => _focused = _effectiveFocusNode.hasFocus);
+  CaptureContext _effectiveContext(
+    List<Project> projects,
+    List<Area> areas,
+    List<Section> sections,
+  ) {
+    var ctx = widget.initialContext;
+    if (widget.defaultScheduledDate != null && ctx.scheduledDate == null) {
+      ctx = ctx.copyWith(scheduledDate: widget.defaultScheduledDate);
     }
+    if (widget.defaultAreaId != null && ctx.areaId == null) {
+      ctx = ctx.copyWith(areaId: widget.defaultAreaId);
+    }
+    if (widget.defaultProjectId != null && ctx.projectId == null) {
+      ctx = ctx.copyWith(projectId: widget.defaultProjectId);
+    }
+    if (ctx.status == null && widget.defaultStatus != TaskStatus.todo) {
+      ctx = ctx.copyWith(status: widget.defaultStatus.value);
+    }
+    if (ctx.projectId != null && ctx.projectName == null) {
+      final p = projects.where((e) => e.id == ctx.projectId).firstOrNull;
+      if (p != null) {
+        ctx = ctx.copyWith(
+          projectName: p.name,
+          areaId: ctx.areaId ?? p.areaId,
+        );
+      }
+    }
+    if (ctx.sectionId != null && ctx.sectionName == null) {
+      final s = sections.where((e) => e.id == ctx.sectionId).firstOrNull;
+      if (s != null) ctx = ctx.copyWith(sectionName: s.name);
+    }
+    if (ctx.areaId != null && ctx.areaName == null) {
+      final a = areas.where((e) => e.id == ctx.areaId).firstOrNull;
+      if (a != null) ctx = ctx.copyWith(areaName: a.name);
+    }
+    return ctx;
   }
 
-  void _onTextChanged() {
-    final text = _controller.text;
-    if (_errorText != null) {
-      setState(() => _errorText = null);
+  void _onValueChanged() {
+    final value = _controller.value;
+    final textChanged = value.text != _lastText;
+    if (textChanged) {
+      _lastText = value.text;
+      _dismissedTokenStart = null;
+      _submitError = null;
+      if (value.text.trim().isEmpty) {
+        _partialMessage = null;
+      }
     }
-    if (text != _lastText) {
-      _lastText = text;
-      _ignoredStarts.removeWhere((s) => s >= text.length);
-      if (mounted) setState(() {});
-    }
+    _recomputeSuggestions(value);
+    if (mounted) setState(() {});
   }
 
-  Future<void> _openDetailedEditor() async {
-    final createdId = await showTaskEditorDialog(
-      context,
-      initialScheduledDate: widget.defaultScheduledDate,
-      initialAreaId: widget.defaultAreaId,
-      initialProjectId: widget.defaultProjectId,
-      initialStatus: widget.defaultStatus,
-    );
-    if (createdId != null) {
-      widget.onCreated?.call();
-    }
-  }
-
-  Future<void> _submit(List<Project> projects) async {
-    if (_submitting) return;
-    final text = _controller.text;
-    if (text.trim().isEmpty) {
+  void _recomputeSuggestions(TextEditingValue value) {
+    final sel = value.selection;
+    if (!widget.enabled ||
+        !sel.isValid ||
+        !sel.isCollapsed ||
+        (value.composing.isValid && !value.composing.isCollapsed)) {
+      _activeTokenMatch = null;
+      _suggestions = const <CaptureSuggestion>[];
+      _highlightedSuggestionIndex = null;
       return;
     }
 
-    final parsed = RussianQuickCaptureParser.parse(
-      text,
-      knownProjectNames: projects.map((p) => p.name).toList(),
-      ignoredTokenStarts: _ignoredStarts,
+    final match = RussianQuickCaptureBatchParser.matchCursorToken(
+      value.text,
+      sel.baseOffset,
     );
-    final effectiveParsed = parsed.cleanTitle.isEmpty
-        ? QuickCaptureParseResult(
-            cleanTitle: text.trim(),
-            scheduledDate: null,
-            scheduledTime: null,
-            deadline: null,
-            isImportant: false,
-            isUrgent: false,
-            tags: const <String>[],
-            projectName: null,
-            tokens: const <ParsedTokenSpan>[],
-          )
-        : parsed;
+    if (match == null) {
+      _activeTokenMatch = null;
+      _suggestions = const <CaptureSuggestion>[];
+      _highlightedSuggestionIndex = null;
+      _dismissedTokenStart = null;
+      return;
+    }
+    if (_dismissedTokenStart == match.start) {
+      _activeTokenMatch = match;
+      _suggestions = const <CaptureSuggestion>[];
+      _highlightedSuggestionIndex = null;
+      return;
+    }
 
-    setState(() {
-      _submitting = true;
-      _errorText = null;
-    });
-    try {
-      await createTaskFromQuickCapture(
-        repo: ref.read(taskRepositoryProvider),
-        parsed: effectiveParsed,
-        projects: projects,
-        defaultScheduledDate: widget.defaultScheduledDate,
-        defaultAreaId: widget.defaultAreaId,
-        defaultProjectId: widget.defaultProjectId,
-        defaultStatus: widget.defaultStatus,
-      );
-      if (!mounted) return;
-      _controller.clear();
-      _ignoredStarts.clear();
-      widget.onCreated?.call();
-    } catch (_) {
-      if (!mounted) return;
-      setState(
-        () => _errorText = 'Не удалось сохранить задачу. Проверьте текст и повторите.',
-      );
-    } finally {
-      if (mounted) {
-        setState(() => _submitting = false);
-      }
+    final projects =
+        ref.read(projectsProvider).asData?.value ?? const <Project>[];
+    final tags = ref.read(tagsProvider).asData?.value ?? const <Tag>[];
+    final projectRefs = projects
+        .map(
+          (p) => CaptureProjectRef(
+            id: p.id,
+            name: p.name,
+            areaId: p.areaId,
+            colorToken: p.colorToken,
+            canCreate: ref.read(projectAccessEvaluatorProvider(p.id)).canCreate,
+          ),
+        )
+        .toList(growable: false);
+    final tagRefs = tags
+        .map(
+          (t) => CaptureTagRef(id: t.id, name: t.name, colorToken: t.colorToken),
+        )
+        .toList(growable: false);
+
+    final next = RussianQuickCaptureBatchParser.buildSuggestions(
+      match: match,
+      projects: projectRefs,
+      tags: tagRefs,
+    );
+    _activeTokenMatch = match;
+    _suggestions = next;
+    if (next.isEmpty) {
+      _highlightedSuggestionIndex = null;
+    } else if (_highlightedSuggestionIndex != null &&
+        _highlightedSuggestionIndex! >= next.length) {
+      _highlightedSuggestionIndex = next.length - 1;
     }
   }
 
-  List<(String label, String replacement)> _computeSuggestions(
-    String text,
-    List<Project> projects,
-    List<Tag> tags,
-  ) {
-    final projectMatch = RegExp(r'(?:^|\s)@([^\s]*)$').firstMatch(text);
-    if (projectMatch != null) {
-      final prefix = projectMatch.group(1)!.toLowerCase();
-      return projects
-          .where((p) => p.name.toLowerCase().contains(prefix))
-          .take(5)
-          .map((p) {
-            final formatted = p.name.contains(' ') ? '@"${p.name}" ' : '@${p.name} ';
-            return ('@${p.name}', formatted);
-          })
-          .toList();
-    }
-    final tagMatch = RegExp(r'(?:^|\s)#([^\s]*)$').firstMatch(text);
-    if (tagMatch != null) {
-      final prefix = tagMatch.group(1)!.toLowerCase();
-      return tags
-          .where((t) => t.name.toLowerCase().contains(prefix))
-          .take(5)
-          .map((t) => ('#${t.name}', '#${t.name} '))
-          .toList();
-    }
-    return const <(String, String)>[];
-  }
-
-  void _applySuggestion(String replacement) {
-    final text = _controller.text;
-    final match = RegExp(r'[@#][^\s]*$').firstMatch(text);
+  void _applySuggestion(CaptureSuggestion suggestion) {
+    final match = _activeTokenMatch;
     if (match == null) return;
-    final nextText =
-        text.substring(0, match.start) + replacement;
+    final applied = RussianQuickCaptureBatchParser.applySuggestion(
+      text: _controller.text,
+      match: match,
+      suggestion: suggestion,
+    );
+    _highlightedSuggestionIndex = null;
+    _dismissedTokenStart = null;
     _controller.value = TextEditingValue(
-      text: nextText,
-      selection: TextSelection.collapsed(offset: nextText.length),
+      text: applied.text,
+      selection: TextSelection.collapsed(offset: applied.cursorOffset),
     );
     _effectiveFocusNode.requestFocus();
+  }
+
+  void _insertLineBreakAtCaret() {
+    final value = _controller.value;
+    final text = value.text;
+    final sel = value.selection;
+    final start = sel.isValid ? sel.start.clamp(0, text.length) : text.length;
+    final end = sel.isValid ? sel.end.clamp(start, text.length) : text.length;
+    final nextText = '${text.substring(0, start)}\n${text.substring(end)}';
+    _controller.value = TextEditingValue(
+      text: nextText,
+      selection: TextSelection.collapsed(offset: start + 1),
+    );
+    _effectiveFocusNode.requestFocus();
+  }
+
+  void _toggleBatchMode() {
+    if (!widget.enabled || _submitting) return;
+    if (_isBatchMode) {
+      final collapsed = collapseBatchTextToSingleLine(_controller.text);
+      _controller.value = TextEditingValue(
+        text: collapsed,
+        selection: TextSelection.collapsed(offset: collapsed.length),
+      );
+      _effectiveFocusNode.requestFocus();
+      return;
+    }
+    final current = _controller.text;
+    _controller.value = current.isEmpty
+        ? const TextEditingValue(
+            text: '\n\n',
+            selection: TextSelection.collapsed(offset: 0),
+          )
+        : TextEditingValue(
+            text: '$current\n\n',
+            selection: TextSelection.collapsed(offset: current.length),
+          );
+    _effectiveFocusNode.requestFocus();
+  }
+
+  KeyEventResult _onEditorKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    final key = event.logicalKey;
+
+    if (key == LogicalKeyboardKey.escape &&
+        _suggestions.isNotEmpty &&
+        _activeTokenMatch != null) {
+      setState(() {
+        _dismissedTokenStart = _activeTokenMatch!.start;
+        _suggestions = const <CaptureSuggestion>[];
+        _highlightedSuggestionIndex = null;
+      });
+      return KeyEventResult.handled;
+    }
+
+    if (_suggestions.isNotEmpty) {
+      if (key == LogicalKeyboardKey.arrowDown) {
+        setState(() {
+          _highlightedSuggestionIndex = _highlightedSuggestionIndex == null
+              ? 0
+              : (_highlightedSuggestionIndex! + 1) % _suggestions.length;
+        });
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.arrowUp) {
+        setState(() {
+          _highlightedSuggestionIndex = _highlightedSuggestionIndex == null
+              ? _suggestions.length - 1
+              : (_highlightedSuggestionIndex! - 1 + _suggestions.length) %
+                    _suggestions.length;
+        });
+        return KeyEventResult.handled;
+      }
+      final hardware = HardwareKeyboard.instance;
+      final hasMod =
+          hardware.isControlPressed ||
+          hardware.isMetaPressed ||
+          hardware.isShiftPressed;
+      if (!hasMod &&
+          _highlightedSuggestionIndex != null &&
+          (key == LogicalKeyboardKey.enter ||
+              key == LogicalKeyboardKey.numpadEnter ||
+              key == LogicalKeyboardKey.tab)) {
+        _applySuggestion(_suggestions[_highlightedSuggestionIndex!]);
+        return KeyEventResult.handled;
+      }
+    }
+
+    return KeyEventResult.ignored;
+  }
+
+  void _selectSourceLine(CaptureLineItem line) {
+    final norm = CaptureBatchPlan.normalizeLineBreaks(_controller.text);
+    final toOrig = norm.toOriginalOffsets;
+    final start = line.startOffset.clamp(0, toOrig.length - 1);
+    final end = line.endOffset.clamp(start, toOrig.length - 1);
+    _controller.selection = TextSelection(
+      baseOffset: toOrig[start],
+      extentOffset: toOrig[end],
+    );
+    _effectiveFocusNode.requestFocus();
+  }
+
+  int _currentCursorLineNumber() {
+    final sel = _controller.selection;
+    if (!sel.isValid) return 1;
+    final offset = sel.baseOffset.clamp(0, _controller.text.length);
+    var line = 1;
+    for (var i = 0; i < offset; i++) {
+      final code = _controller.text.codeUnitAt(i);
+      if (code == 0x0A) {
+        line += 1;
+      } else if (code == 0x0D) {
+        line += 1;
+        if (i + 1 < offset && _controller.text.codeUnitAt(i + 1) == 0x0A) {
+          i += 1;
+        }
+      }
+    }
+    return line;
+  }
+
+  Future<void> _submit() async {
+    if (!widget.enabled || _submitting) return;
+    final composing = _controller.value.composing;
+    if (composing.isValid && !composing.isCollapsed) return;
+
+    final projects =
+        ref.read(projectsProvider).asData?.value ?? const <Project>[];
+    final areas = ref.read(areasProvider).asData?.value ?? const <Area>[];
+    final sections =
+        ref.read(allSectionsProvider).asData?.value ?? const <Section>[];
+    final tags = ref.read(tagsProvider).asData?.value ?? const <Tag>[];
+
+    final projectRefs = projects
+        .map(
+          (p) => CaptureProjectRef(
+            id: p.id,
+            name: p.name,
+            areaId: p.areaId,
+            colorToken: p.colorToken,
+            canCreate: ref.read(projectAccessEvaluatorProvider(p.id)).canCreate,
+          ),
+        )
+        .toList(growable: false);
+    final sectionRefs = sections
+        .map(
+          (s) => CaptureSectionRef(
+            id: s.id,
+            projectId: s.projectId,
+            name: s.name,
+          ),
+        )
+        .toList(growable: false);
+
+    final ctx = _effectiveContext(projects, areas, sections);
+    final plan = RussianQuickCaptureBatchParser.parseBatch(
+      _controller.text,
+      context: ctx,
+      relativeTo: LocalDate.today(),
+      projects: projectRefs,
+      sections: sectionRefs,
+    );
+    if (!plan.canSubmit) return;
+
+    final taskItems = plan.taskItems;
+    setState(() {
+      _submitting = true;
+      _submitError = null;
+      _partialMessage = null;
+    });
+
+    String? actorMemberId;
+    String? actorNickname;
+    final projectIds = taskItems.map((e) => e.projectId).toSet();
+    if (projectIds.length == 1 && projectIds.first != null) {
+      final team = ref.read(projectTeamStateProvider(projectIds.first!));
+      if (team.isMultiwork) {
+        actorMemberId = team.currentMemberId;
+        actorNickname = team.currentNickname;
+      }
+    }
+
+    final tagColors = <String, String>{
+      for (final t in tags) t.name.trim().toLowerCase(): t.colorToken,
+    };
+
+    try {
+      final repo = ref.read(taskRepositoryProvider);
+      final commitResult = await repo.createTasksBatch(
+        taskItems,
+        actorMemberId: actorMemberId,
+        actorNickname: actorNickname,
+        tagColorTokens: tagColors,
+        canCreateInProject: (pid) =>
+            ref.read(projectAccessEvaluatorProvider(pid)).canCreate,
+      );
+      if (!mounted) return;
+
+      if (commitResult.failedLineNumbers.isEmpty &&
+          commitResult.createdTaskIds.isNotEmpty) {
+        _controller.clear();
+        _suggestions = const <CaptureSuggestion>[];
+        _activeTokenMatch = null;
+        _highlightedSuggestionIndex = null;
+        setState(() => _submitting = false);
+        widget.onCreated?.call();
+        dispatchCaptureResult(
+          context,
+          ref,
+          CaptureResult(
+            createdTaskIds: commitResult.createdTaskIds,
+            deferredSync: commitResult.deferredSync,
+          ),
+        );
+        return;
+      }
+
+      if (commitResult.hasPartialFailure) {
+        final failedSet = commitResult.failedLineNumbers.toSet();
+        final remainingLines = plan.lines
+            .where((l) => failedSet.contains(l.lineNumber))
+            .map((l) => l.rawText)
+            .toList(growable: false);
+        final joined = remainingLines.join('\n');
+        _controller.value = TextEditingValue(
+          text: joined,
+          selection: TextSelection.collapsed(offset: joined.length),
+        );
+        setState(() {
+          _partialMessage = commitResult.summaryRu;
+          _submitError =
+              commitResult.errorsByLine.values.firstOrNull ??
+              'Не удалось сохранить часть задач.';
+          _submitting = false;
+        });
+        dispatchCaptureResult(
+          context,
+          ref,
+          CaptureResult(
+            createdTaskIds: commitResult.createdTaskIds,
+            deferredSync: commitResult.deferredSync,
+          ),
+        );
+        return;
+      }
+
+      setState(() {
+        _submitError =
+            commitResult.errorsByLine.values.firstOrNull ??
+            'Не удалось создать задачи. Повторите попытку.';
+        _submitting = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _submitError =
+            'Не удалось сохранить задачи. Проверьте данные и повторите.';
+        _submitting = false;
+      });
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final mq = MediaQuery.of(context);
+    final isMobile = mq.size.width < AppSpacing.desktopBreakpoint;
+    final isDesktop = !isMobile;
+
     final projects =
         ref.watch(projectsProvider).asData?.value ?? const <Project>[];
-    final tags = ref.watch(tagsProvider).asData?.value ?? const <Tag>[];
-    final text = _controller.text;
-    final parsed = text.trim().isEmpty
-        ? null
-        : RussianQuickCaptureParser.parse(
-            text,
-            knownProjectNames: projects.map((p) => p.name).toList(),
-            ignoredTokenStarts: _ignoredStarts,
-          );
-    final suggestions = _computeSuggestions(text, projects, tags);
+    final areas = ref.watch(areasProvider).asData?.value ?? const <Area>[];
+    final sections =
+        ref.watch(allSectionsProvider).asData?.value ?? const <Section>[];
+    ref.watch(tagsProvider);
 
-    final hasTopBar = _errorText != null ||
-        _showSyntaxHint ||
-        suggestions.isNotEmpty ||
-        (parsed != null && parsed.tokens.isNotEmpty);
+    final today = LocalDate.today();
+    if (today != _refDate) _refDate = today;
 
-    return AnimatedContainer(
-      duration: AppSpacing.anim(context),
-      curve: AppSpacing.animCurve,
-      decoration: BoxDecoration(
-        color: c.bgSurface1,
-        borderRadius: BorderRadius.circular(AppSpacing.radiusCard),
-        border: Border.all(
-          color: _errorText != null
-              ? c.semanticDanger
-              : (_focused ? c.accentPrimary : c.borderSubtle),
-          width: _focused || _errorText != null ? 1.5 : 1,
+    final projectRefs = projects
+        .map(
+          (p) => CaptureProjectRef(
+            id: p.id,
+            name: p.name,
+            areaId: p.areaId,
+            colorToken: p.colorToken,
+            canCreate: ref
+                .watch(projectAccessEvaluatorProvider(p.id))
+                .canCreate,
+          ),
+        )
+        .toList(growable: false);
+    final sectionRefs = sections
+        .map(
+          (s) => CaptureSectionRef(
+            id: s.id,
+            projectId: s.projectId,
+            name: s.name,
+          ),
+        )
+        .toList(growable: false);
+
+    final ctx = _effectiveContext(projects, areas, sections);
+    final plan = RussianQuickCaptureBatchParser.parseBatch(
+      _controller.text,
+      context: ctx,
+      relativeTo: _refDate,
+      projects: projectRefs,
+      sections: sectionRefs,
+    );
+
+    final taskItems = plan.taskItems;
+    final blockingHeaderIssues = plan.headers
+        .expand((h) => h.issues)
+        .where((i) => i.isBlocking)
+        .toList(growable: false);
+    final showPreview = _isBatchMode &&
+        plan.lines.length >= 2 &&
+        (taskItems.isNotEmpty || blockingHeaderIssues.isNotEmpty);
+    final maxPreviewHeight = math.max(
+      96.0,
+      math.min(220.0, mq.size.height * 0.35),
+    );
+    final activeLineNumber = _currentCursorLineNumber();
+    final singleLineIssues = !showPreview
+        ? plan.lines
+              .expand((l) => l.issues)
+              .where((i) => i.isBlocking)
+              .toList(growable: false)
+        : const <CaptureLineIssue>[];
+
+    final effectiveHint = !widget.enabled
+        ? (widget.disabledReason ?? 'Нет права создавать задачи')
+        : (widget.hintText ?? 'Название, дата, время, #тег, @проект');
+    final submitText = _submitting
+        ? 'Создаём…'
+        : (plan.totalTaskCount > 1
+              ? 'Создать ${plan.totalTaskCount}'
+              : (widget.submitLabel ?? 'Создать'));
+    final canSubmit = widget.enabled && !_submitting && plan.canSubmit;
+    final controlHeight = isMobile ? AppSpacing.touchTargetMobile : 32.0;
+
+    return Tooltip(
+      message: !widget.enabled ? (widget.disabledReason ?? '') : '',
+      child: Container(
+        decoration: BoxDecoration(
+          color: c.bgSurface1,
+          border: Border(top: BorderSide(color: c.borderSubtle, width: 1)),
         ),
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          if (hasTopBar)
-            KeyedSubtree(
-              key: const ValueKey<String>('quick_capture_top_bar'),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: <Widget>[
-                        if (_errorText != null) ...<Widget>[
-                          Row(
-                            children: <Widget>[
-                              Icon(
-                                Icons.error_outline_rounded,
-                                size: 14,
-                                color: c.semanticDanger,
-                              ),
-                              const SizedBox(width: 6),
-                              Expanded(
-                                child: Text(
-                                  _errorText!,
-                                  style: AppTypography.meta(c)
-                                      .copyWith(color: c.semanticDanger),
-                                ),
-                              ),
-                            ],
-                          ),
-                          if (_showSyntaxHint ||
-                              suggestions.isNotEmpty ||
-                              (parsed != null && parsed.tokens.isNotEmpty))
-                            const SizedBox(height: 6),
-                        ],
-                        if (_showSyntaxHint) ...<Widget>[
-                          Text(
-                            'Подсказка: завтра · 14:00 · до пт · !важно · #тег · @проект',
-                            style: AppTypography.meta(c).copyWith(
-                              fontSize: 11.5,
-                              color: c.textSecondary,
-                            ),
-                          ),
-                          if (suggestions.isNotEmpty ||
-                              (parsed != null && parsed.tokens.isNotEmpty))
-                            const SizedBox(height: 6),
-                        ],
-                        if (suggestions.isNotEmpty)
-                          SingleChildScrollView(
-                            scrollDirection: Axis.horizontal,
-                            child: Row(
-                              children: <Widget>[
-                                for (final (label, repl) in suggestions) ...<Widget>[
-                                  GestureDetector(
-                                    onTap: () => _applySuggestion(repl),
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 8,
-                                        vertical: 4,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: c.controlSurface,
-                                        borderRadius: BorderRadius.circular(6),
-                                        border: Border.all(
-                                          color: c.borderStrong,
-                                          width: 1,
-                                        ),
-                                      ),
-                                      child: Text(
-                                        label,
-                                        style: AppTypography.meta(c).copyWith(
-                                          color: c.textPrimary,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 6),
-                                ],
-                              ],
-                            ),
-                          ),
-                        if (suggestions.isNotEmpty &&
-                            parsed != null &&
-                            parsed.tokens.isNotEmpty)
-                          const SizedBox(height: 6),
-                        if (parsed != null && parsed.tokens.isNotEmpty)
-                          Wrap(
-                            spacing: 6,
-                            runSpacing: 4,
-                            children: <Widget>[
-                              for (final token in parsed.tokens)
-                                _ParsedTokenChip(
-                                  token: token,
-                                  onDismiss: () {
-                                    setState(
-                                      () => _ignoredStarts.add(token.start),
-                                    );
-                                    _effectiveFocusNode.requestFocus();
-                                  },
-                                ),
-                            ],
-                          ),
-                      ],
-                    ),
-                  ),
-                  Divider(color: c.borderSubtle, height: 1),
-                ],
-              ),
+        child: SafeArea(
+          top: false,
+          child: Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: AppSpacing.pagePadding(isDesktop),
+              vertical: 8,
             ),
-          Padding(
-            key: const ValueKey<String>('quick_capture_input_row'),
-            padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
-                Expanded(
-                  child: Center(
-                    child: Padding(
-                      padding: const EdgeInsets.only(bottom: 3.0),
-                      child: TextField(
-                        key: const ValueKey<String>('quick_capture_text_field'),
-                        controller: _controller,
-                        focusNode: _effectiveFocusNode,
-                        autofocus: widget.autofocus,
-                        maxLines: 1,
-                        textAlignVertical: TextAlignVertical.center,
-                        cursorColor: c.accentPrimary,
-                        style: AppTypography.tabular(
-                          AppTypography.bodyDesktop(c).copyWith(
-                            height: 1.25,
-                            leadingDistribution: TextLeadingDistribution.even,
-                          ),
-                        ),
-                        decoration: InputDecoration(
-                          isCollapsed: true,
-                          border: InputBorder.none,
-                          contentPadding: EdgeInsets.zero,
-                          hintText: widget.hintText,
-                          hintStyle: AppTypography.bodyDesktop(c).copyWith(
-                            height: 1.25,
-                            leadingDistribution: TextLeadingDistribution.even,
-                            color: c.textMuted,
-                          ),
-                        ),
-                        onSubmitted: (_) => _submit(projects),
+                if (showPreview) ...<Widget>[
+                  _BarPreviewSection(
+                    plan: plan,
+                    refDate: _refDate,
+                    activeLineNumber: activeLineNumber,
+                    maxHeight: maxPreviewHeight,
+                    scrollController: _previewScroll,
+                    onTapLine: _selectSourceLine,
+                  ),
+                  const SizedBox(height: 8),
+                ],
+                if (_suggestions.isNotEmpty) ...<Widget>[
+                  SizedBox(
+                    height: isMobile ? AppSpacing.touchTargetMobile : 32,
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: <Widget>[
+                          for (var i = 0; i < _suggestions.length; i++) ...[
+                            if (i > 0) const SizedBox(width: 8),
+                            _BarSuggestionChip(
+                              suggestion: _suggestions[i],
+                              highlighted: _highlightedSuggestionIndex == i,
+                              onTap: () => _applySuggestion(_suggestions[i]),
+                            ),
+                          ],
+                        ],
                       ),
                     ),
                   ),
-                ),
-                const SizedBox(width: 4),
-                IconButton(
-                  tooltip: 'Подсказка синтаксиса',
-                  visualDensity: VisualDensity.compact,
-                  style: IconButton.styleFrom(
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    minimumSize: const Size(30, 30),
-                    fixedSize: const Size(30, 30),
-                    padding: EdgeInsets.zero,
-                  ),
-                  icon: Icon(
-                    Icons.help_outline_rounded,
-                    size: 16,
-                    color: _showSyntaxHint ? c.accentPrimary : c.textMuted,
-                  ),
-                  onPressed: () =>
-                      setState(() => _showSyntaxHint = !_showSyntaxHint),
-                ),
-                IconButton(
-                  tooltip: 'Подробно',
-                  visualDensity: VisualDensity.compact,
-                  style: IconButton.styleFrom(
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    minimumSize: const Size(30, 30),
-                    fixedSize: const Size(30, 30),
-                    padding: EdgeInsets.zero,
-                  ),
-                  icon: Icon(
-                    Icons.tune_rounded,
-                    size: 16,
-                    color: c.textSecondary,
-                  ),
-                  onPressed: _submitting ? null : _openDetailedEditor,
-                ),
-                const SizedBox(width: 4),
-                AppButton(
-                  label: _submitting ? '...' : widget.submitLabel,
-                  variant: widget.submitVariant,
-                  size: AppButtonSize.sm,
-                  onPressed: _submitting ? null : () => _submit(projects),
+                  const SizedBox(height: 8),
+                ],
+                if (_partialMessage != null ||
+                    _submitError != null ||
+                    singleLineIssues.isNotEmpty) ...<Widget>[
+                  if (_partialMessage != null)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: Text(
+                        _partialMessage!,
+                        style: AppTypography.tabular(
+                          AppTypography.meta(c).copyWith(color: c.textPrimary),
+                        ),
+                      ),
+                    ),
+                  if (_submitError != null)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.error_outline_rounded,
+                            size: 14,
+                            color: c.semanticDanger,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              _submitError!,
+                              style: AppTypography.meta(
+                                c,
+                              ).copyWith(color: c.textPrimary),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  for (final issue in singleLineIssues)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.error_outline_rounded,
+                            size: 14,
+                            color: c.semanticDanger,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              issue.messageRu,
+                              style: AppTypography.meta(
+                                c,
+                              ).copyWith(color: c.textPrimary),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+                Row(
+                  crossAxisAlignment: _isBatchMode
+                      ? CrossAxisAlignment.end
+                      : CrossAxisAlignment.center,
+                  children: <Widget>[
+                    Expanded(
+                      child: QuickCaptureEditorField(
+                        controller: _controller,
+                        focusNode: _effectiveFocusNode,
+                        autofocus: widget.autofocus,
+                        enabled: widget.enabled && !_submitting,
+                        isBatchMode: _isBatchMode,
+                        hasError:
+                            _submitError != null || singleLineIssues.isNotEmpty,
+                        maxBatchLines: isMobile ? 4 : 6,
+                        hintText: effectiveHint,
+                        onSubmitSingle: _submit,
+                        onSubmitBatch: _submit,
+                        onShiftEnter: _insertLineBreakAtCaret,
+                        onKeyEvent: _onEditorKeyEvent,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    QuickCaptureBatchToggleButton(
+                      active: _isBatchMode,
+                      onPressed: widget.enabled && !_submitting
+                          ? _toggleBatchMode
+                          : null,
+                    ),
+                    const SizedBox(width: 8),
+                    SizedBox(
+                      height: controlHeight,
+                      child: AppButton(
+                        label: submitText,
+                        variant: widget.submitVariant,
+                        size: isMobile ? AppButtonSize.md : AppButtonSize.sm,
+                        onPressed: canSubmit ? _submit : null,
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
           ),
-        ],
+        ),
       ),
     );
   }
 }
 
-class _ParsedTokenChip extends StatelessWidget {
-  final ParsedTokenSpan token;
-  final VoidCallback onDismiss;
+class _BarSuggestionChip extends StatelessWidget {
+  final CaptureSuggestion suggestion;
+  final bool highlighted;
+  final VoidCallback onTap;
 
-  const _ParsedTokenChip({
-    required this.token,
-    required this.onDismiss,
+  const _BarSuggestionChip({
+    required this.suggestion,
+    required this.highlighted,
+    required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final Color color = switch (token.kind) {
-      QuickTokenKind.deadline ||
-      QuickTokenKind.urgent =>
-        c.semanticDanger,
-      QuickTokenKind.important => c.semanticImportant,
-      _ => c.textSecondary,
-    };
-    final Color chipBg = c.subtleBadgeSurface;
-    final Color chipBorder = c.borderSubtle;
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-      decoration: BoxDecoration(
-        color: chipBg,
-        borderRadius: BorderRadius.circular(5),
-        border: Border.all(color: chipBorder, width: 1),
+    final isMobile =
+        MediaQuery.sizeOf(context).width < AppSpacing.desktopBreakpoint;
+    return Material(
+      color: highlighted ? c.selectedSurface : c.controlSurface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
+        side: BorderSide(
+          color: highlighted ? c.accentPrimary : c.borderSubtle,
+          width: highlighted ? 1.5 : 1,
+        ),
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          Text(
-            token.displayLabel,
-            style: AppTypography.meta(c).copyWith(
-              fontSize: 11,
-              color: color,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
+        child: Container(
+          height: isMobile ? AppSpacing.touchTargetMobile : 32,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          alignment: Alignment.center,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (suggestion.colorToken != null) ...[
+                Container(
+                  width: 8,
+                  height: 8,
+                  decoration: BoxDecoration(
+                    color: c.dotColor(suggestion.colorToken),
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                const SizedBox(width: 6),
+              ],
+              Text(
+                suggestion.label,
+                style: AppTypography.meta(c).copyWith(color: c.textPrimary),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _BarPreviewSection extends StatelessWidget {
+  final CaptureBatchPlan plan;
+  final LocalDate refDate;
+  final int activeLineNumber;
+  final double maxHeight;
+  final ScrollController scrollController;
+  final ValueChanged<CaptureLineItem> onTapLine;
+
+  const _BarPreviewSection({
+    required this.plan,
+    required this.refDate,
+    required this.activeLineNumber,
+    required this.maxHeight,
+    required this.scrollController,
+    required this.onTapLine,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final taskItems = plan.taskItems;
+    final blockingHeaderIssues = plan.headers
+        .expand((h) => h.issues)
+        .where((i) => i.isBlocking)
+        .toList(growable: false);
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Text(
+              'Предпросмотр · ${taskItems.length}',
+              style: AppTypography.tabular(AppTypography.sectionTitle(c)),
+            ),
+          ],
+        ),
+        for (final issue in blockingHeaderIssues)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.error_outline_rounded,
+                  size: 13,
+                  color: c.semanticDanger,
+                ),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: Text(
+                    issue.messageRu,
+                    style: AppTypography.meta(c).copyWith(color: c.textPrimary),
+                  ),
+                ),
+              ],
             ),
           ),
-          const SizedBox(width: 4),
-          GestureDetector(
-            onTap: onDismiss,
-            child: Icon(Icons.close_rounded, size: 11, color: color),
+        if (taskItems.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: maxHeight),
+            child: Scrollbar(
+              controller: scrollController,
+              child: ListView.builder(
+                controller: scrollController,
+                shrinkWrap: true,
+                itemCount: taskItems.length,
+                itemBuilder: (ctx, index) {
+                  final item = taskItems[index];
+                  final tokens = <({String label, bool inherited})>[
+                  if (item.isEvent)
+                    (
+                      label: 'Событие',
+                      inherited:
+                          item.inheritedFields.contains('isEvent') &&
+                          !item.localFields.contains('isEvent'),
+                    ),
+                  if (item.scheduledDate != null)
+                    (
+                      label:
+                          'План ${item.scheduledDate!.formatRelativeRussian(relativeTo: refDate)}',
+                      inherited:
+                          item.inheritedFields.contains('scheduledDate') &&
+                          !item.localFields.contains('scheduledDate'),
+                    ),
+                  if (item.deadline != null)
+                    (
+                      label:
+                          'До ${item.deadline!.formatRelativeRussian(relativeTo: refDate)}',
+                      inherited:
+                          item.inheritedFields.contains('deadline') &&
+                          !item.localFields.contains('deadline'),
+                    ),
+                  if (item.scheduledTime != null)
+                    (
+                      label: item.scheduledTime!,
+                      inherited:
+                          item.inheritedFields.contains('scheduledTime') &&
+                          !item.localFields.contains('scheduledTime'),
+                    ),
+                  if (item.projectName != null)
+                    (
+                      label: item.sectionName != null
+                          ? '@${item.projectName} · ${item.sectionName}'
+                          : '@${item.projectName}',
+                      inherited:
+                          item.inheritedFields.contains('project') &&
+                          !item.localFields.contains('project'),
+                    ),
+                  if (item.isImportant)
+                    (
+                      label: 'Важно',
+                      inherited:
+                          item.inheritedFields.contains('isImportant') &&
+                          !item.localFields.contains('isImportant'),
+                    ),
+                  if (item.isUrgent)
+                    (
+                      label: 'Срочно',
+                      inherited:
+                          item.inheritedFields.contains('isUrgent') &&
+                          !item.localFields.contains('isUrgent'),
+                    ),
+                  for (final tag in item.tags)
+                    (
+                      label: '#$tag',
+                      inherited:
+                          !(item.parseResult?.tags.any(
+                                (t) => t.toLowerCase() == tag.toLowerCase(),
+                              ) ??
+                              false),
+                    ),
+                ];
+
+                return InkWell(
+                  onTap: () => onTapLine(item),
+                  borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: item.lineNumber == activeLineNumber
+                          ? c.selectedSurface
+                          : Colors.transparent,
+                      borderRadius: BorderRadius.circular(
+                        AppSpacing.radiusControl,
+                      ),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        SizedBox(
+                          width: 24,
+                          child: Padding(
+                            padding: const EdgeInsets.only(top: 1),
+                            child: Text(
+                              '${index + 1}',
+                              style: AppTypography.tabular(
+                                AppTypography.meta(
+                                  c,
+                                ).copyWith(color: c.textMuted),
+                              ),
+                            ),
+                          ),
+                        ),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                item.title,
+                                style: AppTypography.tabular(
+                                  AppTypography.bodyDesktop(c),
+                                ),
+                              ),
+                              if (tokens.isNotEmpty)
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 2,
+                                  children: [
+                                    for (final tok in tokens)
+                                      Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          if (tok.inherited) ...[
+                                            Icon(
+                                              Icons
+                                                  .subdirectory_arrow_right_rounded,
+                                              size: 12,
+                                              color: c.textSecondary,
+                                            ),
+                                            const SizedBox(width: 2),
+                                          ],
+                                          Text(
+                                            tok.label,
+                                            style: AppTypography.tabular(
+                                              AppTypography.meta(c).copyWith(
+                                                color: tok.inherited
+                                                    ? c.textSecondary
+                                                    : c.textPrimary,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                  ],
+                                ),
+                              for (final issue in item.issues)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 2),
+                                  child: Row(
+                                    children: [
+                                      Icon(
+                                        issue.isBlocking
+                                            ? Icons.error_outline_rounded
+                                            : Icons.info_outline_rounded,
+                                        size: 13,
+                                        color: issue.isBlocking
+                                            ? c.semanticDanger
+                                            : c.semanticWarning,
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Expanded(
+                                        child: Text(
+                                          issue.messageRu,
+                                          style: AppTypography.meta(
+                                            c,
+                                          ).copyWith(color: c.textPrimary),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
           ),
+        ),
         ],
-      ),
+        const SizedBox(height: 6),
+        Divider(color: c.borderSubtle, height: 1),
+      ],
     );
   }
 }

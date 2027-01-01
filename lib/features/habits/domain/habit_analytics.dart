@@ -46,6 +46,12 @@ class HeatmapCellData {
   final int totalDueCount;
   final bool isRelapse;
   final double? quantValue;
+  final double? actual;
+  final double? target;
+  final String? unit;
+  final bool isPartial;
+  final bool isUnavailable;
+  final bool isFuture;
 
   const HeatmapCellData({
     required this.date,
@@ -55,7 +61,39 @@ class HeatmapCellData {
     required this.totalDueCount,
     this.isRelapse = false,
     this.quantValue,
+    this.actual,
+    this.target,
+    this.unit,
+    this.isPartial = false,
+    this.isUnavailable = false,
+    this.isFuture = false,
   });
+}
+
+/// Cell payload for a single Monday–Sunday week in [WeeklyHabitHeatmap].
+class WeeklyHeatmapCell {
+  final LocalDate start; // Monday
+  final LocalDate end; // Sunday
+  final int done;
+  final int target;
+  final int level; // 0..4
+  final bool isCurrent;
+  final bool isUnavailable;
+
+  const WeeklyHeatmapCell({
+    required this.start,
+    required this.end,
+    required this.done,
+    required this.target,
+    required this.level,
+    this.isCurrent = false,
+    this.isUnavailable = false,
+  });
+
+  int get percent => HabitAnalyticsEngine.displayProgressPercent(
+        actual: done.toDouble(),
+        target: target.toDouble(),
+      );
 }
 
 /// Complete analytics summary for one habit.
@@ -297,7 +335,7 @@ abstract final class HabitAnalyticsEngine {
     );
   }
 
-  /// Quantizes a `[0.0, 1.0]` completion ratio into the 5 GitHub heatmap levels (`0..4`).
+  /// Quantizes a `[0.0, 1.0]` aggregate completion ratio into the 5 GitHub heatmap levels (`0..4`).
   static int quantizeLevel(double ratio) {
     if (ratio <= 0.0) return 0;
     if (ratio <= 0.25) return 1;
@@ -306,22 +344,171 @@ abstract final class HabitAnalyticsEngine {
     return 4;
   }
 
+  /// Individual completion level (`0..4`) for a known positive [target].
+  ///
+  /// Never promotes partial progress (76–99%) to level 4; level 4 is reserved
+  /// strictly for `actual >= target`.
+  static int quantizeIndividualLevel(double actual, double target) {
+    if (target <= 0 || actual <= 0) return 0;
+    if (actual >= target) return 4;
+    final r = (actual / target).clamp(0.0, 1.0);
+    return (4 * r).round().clamp(1, 3);
+  }
+
+  /// Display percent for individual progress: `0` for zero, `1..99` for partial,
+  /// `100` for full (`actual >= target`).
+  static int displayProgressPercent({
+    required double actual,
+    required double target,
+  }) {
+    if (target <= 0 || actual <= 0) return 0;
+    if (actual >= target) return 100;
+    return ((actual / target) * 100).round().clamp(1, 99);
+  }
+
+  /// Formats a numeric value using Russian decimal comma, trimming trailing zeros.
+  static String formatRussianNumber(double value) {
+    if (value == value.roundToDouble()) {
+      return value.toInt().toString();
+    }
+    var s = value.toStringAsFixed(2);
+    while (s.contains('.') && (s.endsWith('0') || s.endsWith('.'))) {
+      s = s.substring(0, s.length - 1);
+    }
+    return s.replaceAll('.', ',');
+  }
+
+  /// Formats Russian declension for weekly positive goal subtitle.
+  static String formatTimesPerWeekLabel(int target) {
+    final n = target.clamp(1, 6);
+    final word = (n >= 2 && n <= 4) ? 'раза' : 'раз';
+    return '$n $word в неделю';
+  }
+
+  /// Single shared formatter for individual and global heatmap readouts, tooltips,
+  /// mobile readout bars, and semantics.
+  static String describeHeatmapCell(
+    HeatmapCellData cell, {
+    required bool isIndividual,
+    String? fallbackUnit,
+    LocalDate? referenceToday,
+  }) {
+    final dateStr = cell.date.formatDayMonthRussian();
+    final isFuture =
+        cell.isFuture || (referenceToday != null && cell.date > referenceToday);
+    if (isFuture) {
+      return '$dateStr · Будущий день';
+    }
+    if (cell.isRelapse) {
+      return '$dateStr · Срыв';
+    }
+    if (cell.isUnavailable) {
+      return '$dateStr · Нет данных';
+    }
+    if (isIndividual) {
+      final rawActual = cell.actual ?? cell.quantValue;
+      final rawTarget = cell.target;
+      final unitStr = (cell.unit ?? fallbackUnit)?.trim();
+      final unitSuffix =
+          unitStr != null && unitStr.isNotEmpty ? ' $unitStr' : '';
+
+      if (rawActual != null && rawTarget != null && rawTarget > 0) {
+        final pct = displayProgressPercent(
+          actual: rawActual,
+          target: rawTarget,
+        );
+        final aStr = formatRussianNumber(rawActual);
+        final tStr = formatRussianNumber(rawTarget);
+        if (rawActual <= 0 && cell.completedCount == 0 && !cell.isPartial) {
+          return '$dateStr · Нет отметки';
+        }
+        return '$dateStr · $aStr/$tStr$unitSuffix ($pct%)';
+      }
+      if (rawActual != null && rawActual > 0 && (rawTarget == null || rawTarget <= 0)) {
+        final aStr = formatRussianNumber(rawActual);
+        if (cell.completedCount > 0) {
+          return '$dateStr · $aStr$unitSuffix · Выполнено';
+        }
+        return '$dateStr · $aStr$unitSuffix · цель не задана';
+      }
+      if (cell.completedCount > 0) return '$dateStr · Выполнено';
+      return '$dateStr · Нет отметки';
+    }
+    if (cell.totalDueCount == 0) return '$dateStr · Нет привычек';
+    final pct = (cell.ratio * 100).round().clamp(0, 100);
+    return '$dateStr · ${cell.completedCount}/${cell.totalDueCount} ($pct%)';
+  }
+
+  /// Formats a weekly date range (`12–18 мая`, `28 апр – 4 мая`, or with years).
+  static String formatWeekRangeRussian(LocalDate start, LocalDate end) {
+    const shortMonths = <String>[
+      'янв',
+      'фев',
+      'мар',
+      'апр',
+      'мая',
+      'июн',
+      'июл',
+      'авг',
+      'сен',
+      'окт',
+      'ноя',
+      'дек',
+    ];
+    if (start.year != end.year) {
+      return '${start.day} ${shortMonths[start.month - 1]} ${start.year} – '
+          '${end.day} ${shortMonths[end.month - 1]} ${end.year}';
+    }
+    if (start.month != end.month) {
+      return '${start.day} ${shortMonths[start.month - 1]} – '
+          '${end.day} ${shortMonths[end.month - 1]}';
+    }
+    return '${start.day}–${end.day} ${shortMonths[end.month - 1]}';
+  }
+
+  /// Single shared formatter for [WeeklyHeatmapCell] tooltip, readout, and semantics.
+  static String describeWeeklyCell(
+    WeeklyHeatmapCell cell, {
+    bool includeCurrentSuffix = false,
+  }) {
+    final range = formatWeekRangeRussian(cell.start, cell.end);
+    final base = cell.isUnavailable
+        ? '$range · Нет данных'
+        : '$range · ${cell.done}/${cell.target} (${cell.percent}%)';
+    if (includeCurrentSuffix && cell.isCurrent) {
+      return '$base · Текущая неделя';
+    }
+    return base;
+  }
+
   /// Generates a column-major Monday-aligned grid (`weeks * 7` days ending in [today]'s week).
+  ///
+  /// Pass [referenceToday] when [today] is a requested calendar grid end (e.g.
+  /// `month.endOfMonth.endOfWeek`) so real future days remain marked as future.
   static List<HeatmapCellData> buildHabitHeatmap({
     required Habit habit,
     required Map<LocalDate, HabitLog> logsByDate,
     required LocalDate today,
     required int weeks,
+    LocalDate? referenceToday,
   }) {
+    final actualToday = referenceToday ?? today;
     final endWeekStart = today.startOfWeek;
     final startDate = endWeekStart.addWeeks(-(weeks - 1));
     final type = HabitType.fromValue(habit.habitType);
+    final schedule = HabitScheduleType.fromValue(habit.scheduleType);
+    final anchor = HabitEngine.medicationStartDate(habit) ??
+        LocalDate.tryParse(habit.anchorDate);
+    final medEnd = HabitEngine.medicationEndDate(habit);
+    final unitTrimmed = habit.unit?.trim();
+    final unit =
+        unitTrimmed != null && unitTrimmed.isNotEmpty ? unitTrimmed : null;
     final cells = <HeatmapCellData>[];
 
     final totalDays = weeks * 7;
     for (var i = 0; i < totalDays; i++) {
       final d = startDate.addDays(i);
-      if (d > today) {
+      if (d > actualToday) {
         cells.add(
           HeatmapCellData(
             date: d,
@@ -329,47 +516,209 @@ abstract final class HabitAnalyticsEngine {
             ratio: 0.0,
             completedCount: 0,
             totalDueCount: 0,
+            unit: unit,
+            isUnavailable: true,
+            isFuture: true,
           ),
         );
         continue;
       }
 
-      final log = logsByDate[d];
+      final rawLog = logsByDate[d];
+      final log = (rawLog != null && rawLog.deletedAt == null) ? rawLog : null;
       final completed = HabitEngine.isDayCompleted(habit, log);
       final relapse = HabitEngine.isDayRelapse(habit, log);
+      final isDue = HabitEngine.isDueOn(
+        habit: habit,
+        date: d,
+        logsByDate: logsByDate,
+      );
+      final isPreStart = anchor != null && d < anchor;
+      final isPostCourse = medEnd != null && d > medEnd;
+      final isUnscheduledOffDay =
+          (schedule == HabitScheduleType.specificWeekdays ||
+                  schedule == HabitScheduleType.everyNDays) &&
+              type != HabitType.anti &&
+              !isDue;
 
-      double ratio = 0.0;
+      if (relapse) {
+        cells.add(
+          HeatmapCellData(
+            date: d,
+            level: 0,
+            ratio: 0.0,
+            completedCount: 0,
+            totalDueCount: isDue ? 1 : 0,
+            isRelapse: true,
+            unit: unit,
+          ),
+        );
+        continue;
+      }
+
+      final hasAnyActivity = completed ||
+          (log != null &&
+              ((type == HabitType.quantitative && log.value > 0) ||
+                  (type == HabitType.medication &&
+                      HabitEngine.medicationDosesDoneCount(habit, log) > 0)));
+
+      if ((isPreStart || isPostCourse || isUnscheduledOffDay) && !hasAnyActivity) {
+        cells.add(
+          HeatmapCellData(
+            date: d,
+            level: 0,
+            ratio: 0.0,
+            completedCount: 0,
+            totalDueCount: 0,
+            unit: unit,
+            isUnavailable: true,
+          ),
+        );
+        continue;
+      }
+
+      var ratio = 0.0;
+      var level = 0;
       double? quantVal;
-      if (completed) {
-        ratio = 1.0;
-        if (type == HabitType.quantitative) {
-          quantVal = log?.value ?? habit.targetValue;
+      double? actual;
+      double? target;
+      var isPartial = false;
+
+      if (type == HabitType.medication) {
+        final doseCount = HabitEngine.medicationDoseCount(habit);
+        if (doseCount > 1) {
+          final doneDoses = HabitEngine.medicationDosesDoneCount(habit, log);
+          actual = doneDoses.toDouble();
+          target = doseCount.toDouble();
+          ratio = doneDoses <= 0
+              ? 0.0
+              : (doneDoses / doseCount).clamp(0.0, 1.0);
+          level = quantizeIndividualLevel(actual, target);
+          isPartial = doneDoses > 0 && doneDoses < doseCount;
+        } else {
+          ratio = completed ? 1.0 : 0.0;
+          level = completed ? 4 : 0;
         }
-      } else if (!relapse &&
-          type == HabitType.quantitative &&
-          log != null &&
-          log.deletedAt == null &&
-          log.value > 0 &&
-          (habit.targetValue ?? 0) > 0) {
-        quantVal = log.value;
-        ratio = (log.value / habit.targetValue!).clamp(0.05, 0.99);
+      } else if (type == HabitType.quantitative) {
+        final targetVal = (habit.targetValue != null && habit.targetValue! > 0)
+            ? habit.targetValue
+            : null;
+        final rawVal = (log != null && log.value > 0) ? log.value : null;
+
+        if (targetVal != null) {
+          target = targetVal;
+          if (rawVal != null) {
+            actual = rawVal;
+            quantVal = rawVal;
+            if (completed || rawVal >= targetVal) {
+              ratio = 1.0;
+              level = 4;
+              isPartial = false;
+            } else {
+              ratio = (rawVal / targetVal).clamp(0.0, 1.0);
+              level = quantizeIndividualLevel(rawVal, targetVal);
+              isPartial = rawVal > 0 && rawVal < targetVal;
+            }
+          } else if (completed) {
+            actual = targetVal;
+            quantVal = targetVal;
+            ratio = 1.0;
+            level = 4;
+          } else {
+            actual = 0.0;
+            ratio = 0.0;
+            level = 0;
+          }
+        } else {
+          // Missing or invalid target: never divide by zero.
+          if (rawVal != null) {
+            actual = rawVal;
+            quantVal = rawVal;
+            if (completed) {
+              ratio = 1.0;
+              level = 4;
+            } else {
+              ratio = 0.0;
+              level = 1;
+              isPartial = true;
+            }
+          } else if (completed) {
+            ratio = 1.0;
+            level = 4;
+          }
+        }
+      } else {
+        ratio = completed ? 1.0 : 0.0;
+        level = completed ? 4 : 0;
       }
 
       cells.add(
         HeatmapCellData(
           date: d,
-          level: relapse ? 0 : quantizeLevel(ratio),
+          level: level,
           ratio: ratio,
           completedCount: completed ? 1 : 0,
-          totalDueCount: HabitEngine.isDueOn(
-            habit: habit,
-            date: d,
-            logsByDate: logsByDate,
-          )
-              ? 1
-              : 0,
-          isRelapse: relapse,
+          totalDueCount: isDue ? 1 : 0,
           quantValue: quantVal,
+          actual: actual,
+          target: target,
+          unit: unit,
+          isPartial: isPartial,
+        ),
+      );
+    }
+    return cells;
+  }
+
+  /// Generates chronological weekly cells (Monday–Sunday) for positive `timesPerWeek`
+  /// habits ending with [today]'s week.
+  static List<WeeklyHeatmapCell> buildWeeklyHabitHeatmap({
+    required Habit habit,
+    required Map<LocalDate, HabitLog> logsByDate,
+    required LocalDate today,
+    required int weeks,
+  }) {
+    final currentWeekStart = today.startOfWeek;
+    final target = (habit.targetPerWeek ?? 3).clamp(1, 6);
+    final anchor = HabitEngine.medicationStartDate(habit) ??
+        LocalDate.tryParse(habit.anchorDate);
+    final medEnd = HabitEngine.medicationEndDate(habit);
+    final cells = <WeeklyHeatmapCell>[];
+
+    for (var i = weeks - 1; i >= 0; i--) {
+      final wStart = currentWeekStart.addWeeks(-i);
+      final wEnd = wStart.endOfWeek;
+      final isCurrent = wStart == currentWeekStart;
+
+      final weekBeforeAnchor = anchor != null && wEnd < anchor;
+      final weekAfterCourse = medEnd != null && wStart > medEnd;
+
+      var done = 0;
+      final limit = wEnd < today ? wEnd : today;
+      for (var d = wStart; d <= limit; d = d.addDays(1)) {
+        if (anchor != null && d < anchor) continue;
+        if (medEnd != null && d > medEnd) continue;
+        final log = logsByDate[d];
+        if (log == null || log.deletedAt != null) continue;
+        if (HabitEngine.isDayCompleted(habit, log)) {
+          done++;
+        }
+      }
+
+      final isUnavailable = (weekBeforeAnchor || weekAfterCourse) && done == 0;
+      final level = isUnavailable
+          ? 0
+          : quantizeIndividualLevel(done.toDouble(), target.toDouble());
+
+      cells.add(
+        WeeklyHeatmapCell(
+          start: wStart,
+          end: wEnd,
+          done: done,
+          target: target,
+          level: level,
+          isCurrent: isCurrent,
+          isUnavailable: isUnavailable,
         ),
       );
     }
@@ -381,7 +730,9 @@ abstract final class HabitAnalyticsEngine {
     required Map<String, Map<LocalDate, HabitLog>> logsByHabit,
     required LocalDate today,
     required int weeks,
+    LocalDate? referenceToday,
   }) {
+    final actualToday = referenceToday ?? today;
     final endWeekStart = today.startOfWeek;
     final startDate = endWeekStart.addWeeks(-(weeks - 1));
     final totalDays = weeks * 7;
@@ -389,7 +740,7 @@ abstract final class HabitAnalyticsEngine {
 
     for (var i = 0; i < totalDays; i++) {
       final d = startDate.addDays(i);
-      if (d > today || habits.isEmpty) {
+      if (d > actualToday) {
         cells.add(
           HeatmapCellData(
             date: d,
@@ -397,6 +748,21 @@ abstract final class HabitAnalyticsEngine {
             ratio: 0.0,
             completedCount: 0,
             totalDueCount: 0,
+            isUnavailable: true,
+            isFuture: true,
+          ),
+        );
+        continue;
+      }
+      if (habits.isEmpty) {
+        cells.add(
+          HeatmapCellData(
+            date: d,
+            level: 0,
+            ratio: 0.0,
+            completedCount: 0,
+            totalDueCount: 0,
+            isUnavailable: true,
           ),
         );
         continue;

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
@@ -35,6 +36,7 @@ class TaskCalendarView extends ConsumerStatefulWidget {
   final bool showCompleted;
   final ValueChanged<String> onOpenTask;
   final ValueChanged<String>? onOpenTaskFullScreen;
+  final void Function(LocalDate date)? onQuickCreateForDate;
 
   const TaskCalendarView({
     super.key,
@@ -50,13 +52,15 @@ class TaskCalendarView extends ConsumerStatefulWidget {
     this.showCompleted = false,
     required this.onOpenTask,
     this.onOpenTaskFullScreen,
+    this.onQuickCreateForDate,
   });
 
   @override
   ConsumerState<TaskCalendarView> createState() => _TaskCalendarViewState();
 }
 
-class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
+class _TaskCalendarViewState extends ConsumerState<TaskCalendarView>
+    with WidgetsBindingObserver {
   late _CalendarSpan _span;
   late LocalDate _anchorDate;
   late LocalDate _selectedDate;
@@ -65,10 +69,12 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
   double _dayZoom = 1.0;
   double _swipeDragDx = 0.0;
   int _lastStepDirection = 0;
+  Timer? _boundaryRefreshTimer;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     final prefs = ref.read(uiPrefsProvider);
     _span = switch (prefs.calendarSpan) {
       'week' => _CalendarSpan.week,
@@ -78,10 +84,46 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
     _showUnscheduledPanel = prefs.calendarShowUnscheduled;
     _anchorDate = widget.today;
     _selectedDate = widget.today;
+    _scheduleBoundaryRefresh();
   }
 
-  Future<void> _openCreateTaskForDate(LocalDate date) {
-    return showTaskEditorDialog(context, initialScheduledDate: date);
+  @override
+  void dispose() {
+    _boundaryRefreshTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      setState(() {});
+      _scheduleBoundaryRefresh();
+    }
+  }
+
+  void _scheduleBoundaryRefresh() {
+    _boundaryRefreshTimer?.cancel();
+    final now = DateTime.now();
+    // Refresh at next minute boundary so intraday overdue and now-line stay accurate.
+    final secondsToNextMinute = 60 - now.second;
+    _boundaryRefreshTimer = Timer(
+      Duration(seconds: secondsToNextMinute.clamp(1, 60)),
+      () {
+        if (!mounted) return;
+        setState(() {});
+        _scheduleBoundaryRefresh();
+      },
+    );
+  }
+
+  Future<void> _openCreateTaskForDate(LocalDate date) async {
+    final quickCreate = widget.onQuickCreateForDate;
+    if (quickCreate != null) {
+      quickCreate(date);
+      return;
+    }
+    await showTaskEditorDialog(context, initialScheduledDate: date);
   }
 
   void _stepPeriod(int delta) {
@@ -168,7 +210,10 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
         child: Transform.translate(
           offset: Offset((_swipeDragDx * 0.25).clamp(-36.0, 36.0), 0),
           child: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 210),
+            duration: AppSpacing.anim(
+              context,
+              const Duration(milliseconds: 210),
+            ),
             switchInCurve: AppSpacing.animCurve,
             switchOutCurve: Curves.easeInCubic,
             layoutBuilder: (currentChild, previousChildren) {
@@ -352,9 +397,11 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
                 ),
               ),
               if (_span == _CalendarSpan.day) ...<Widget>[
-                AppButton(
-                  label: '+ Задача',
-                  size: AppButtonSize.sm,
+                AppIconButton(
+                  icon: Icons.add_rounded,
+                  tooltip: 'Новая задача на ${_anchorDate.formatDayMonthRussian()}',
+                  size: widget.isDesktop ? 28.0 : AppSpacing.touchTargetMobile,
+                  iconSize: widget.isDesktop ? 16.0 : 20.0,
                   onPressed: () => _openCreateTaskForDate(_anchorDate),
                 ),
                 _DayZoomControls(
@@ -489,23 +536,27 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
     );
   }
 
-  /// Day-by-day clean full-width timeline (no zoom, no filters, no left task list,
-  /// no "Весь день" label, titles always displayed in full with auto-height).
+  /// Day-by-day clean full-width timeline with urgency separated from bar geometry,
+  /// spanning-range deadline boundary logic, keyboard focus, and tabular ticks.
   Widget _buildDayTimelineView({
     required AppColors c,
     required List<Task> activeTasks,
   }) {
     final day = _anchorDate;
+    final now = DateTime.now();
     final items = <_DayTimelineItem>[];
 
     for (final t in activeTasks) {
       final sched = LocalDate.tryParse(t.scheduledDate);
       final dead = LocalDate.tryParse(t.deadline);
+      final isClosed = !t.isEvent && TaskStatus.fromValue(t.status).isClosed;
+      final isSpanningRange =
+          !t.isEvent && sched != null && dead != null && sched < dead;
 
       bool matchesDay = false;
       if (sched == day || dead == day) {
         matchesDay = true;
-      } else if (sched != null && dead != null && sched < dead) {
+      } else if (isSpanningRange) {
         matchesDay = sched <= day && day <= dead;
       } else if (sched == null && dead != null && widget.today <= dead) {
         matchesDay = widget.today <= day && day <= dead;
@@ -519,6 +570,66 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
         isDeadlineStyle = true;
       }
 
+      // Compute urgency against ACTUAL local today (widget.today) + now,
+      // independent of which day is currently displayed on the timeline.
+      var isUrgentBar = false;
+      String? urgencyReason;
+      if (!t.isEvent && !isClosed) {
+        final effectiveUrgent = TaskUrgencyHelper.isEffectiveUrgent(
+          t,
+          widget.today,
+          thresholdDays: widget.autoUrgentDays,
+        );
+        if (isSpanningRange) {
+          // Spanning task exception: plan is the start of the bar, deadline is due boundary.
+          // Do not reuse start-day time as an end time.
+          if (dead < widget.today) {
+            isUrgentBar = true;
+            urgencyReason = 'Просрочено';
+          } else if (dead == widget.today && effectiveUrgent) {
+            isUrgentBar = true;
+            urgencyReason = 'Срок сегодня';
+          } else if (effectiveUrgent) {
+            isUrgentBar = true;
+            final daysLeft = dead.differenceInDays(widget.today);
+            urgencyReason =
+                (daysLeft > 0 &&
+                        daysLeft <= widget.autoUrgentDays &&
+                        !t.suppressAutoUrgent)
+                    ? _formatDaysUntilDeadline(daysLeft)
+                    : 'Срочно';
+          }
+        } else {
+          // Single-date work: use canonical intraday-aware predicate.
+          final overdue = TaskViewPredicates.isOverdue(
+            t,
+            widget.today,
+            now: now,
+          );
+          if (overdue) {
+            isUrgentBar = true;
+            urgencyReason = 'Просрочено';
+          } else if (effectiveUrgent) {
+            isUrgentBar = true;
+            if (dead != null) {
+              final daysLeft = dead.differenceInDays(widget.today);
+              if (daysLeft == 0) {
+                urgencyReason = 'Срок сегодня';
+              } else if (daysLeft > 0 &&
+                  daysLeft <= widget.autoUrgentDays &&
+                  !t.suppressAutoUrgent) {
+                urgencyReason = _formatDaysUntilDeadline(daysLeft);
+              } else {
+                urgencyReason = 'Срочно';
+              }
+            } else {
+              urgencyReason = 'Срочно';
+            }
+          }
+        }
+      }
+
+      // Never reuse start-day time on the deadline day of a spanning range.
       final startMinutes = (sched == day || t.isEvent)
           ? _parseTimeMinutes(t.scheduledTime)
           : null;
@@ -529,6 +640,12 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
           startMinutes: startMinutes,
           isDeadlineStyle: isDeadlineStyle,
           hasDeadlineToday: dead == day && !t.isEvent,
+          isUrgentBar: isUrgentBar,
+          urgencyReason: urgencyReason,
+          isClosed: isClosed,
+          isSpanningRange: isSpanningRange,
+          scheduledDate: sched,
+          deadlineDate: dead,
         ),
       );
     }
@@ -548,7 +665,6 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
       return a.task.sortOrder.compareTo(b.task.sortOrder);
     });
 
-    final now = DateTime.now();
     final isToday = day == widget.today;
     final nowFraction = isToday
         ? ((now.hour * 60 + now.minute) / 1440.0).clamp(0.0, 1.0)
@@ -556,20 +672,29 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
     final nowLabel = isToday
         ? '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}'
         : null;
+    final nowBadgeFg = c.semanticDanger.computeLuminance() > 0.25
+        ? c.bgCanvas
+        : c.bgSurface2;
 
     final canSwipeDay = _span != _CalendarSpan.day || _dayZoom <= 1.01;
     final dayContent = LayoutBuilder(
       builder: (context, constraints) {
+        final textScaler = MediaQuery.textScalerOf(context);
         final hPad = AppSpacing.pagePadding(widget.isDesktop);
         final availWidth = math.max(200.0, constraints.maxWidth - hPad * 2);
         final canvasWidth = availWidth * _dayZoom;
         final hourStep = _dayZoom >= 2.0 ? 1 : (widget.isDesktop ? 2 : 4);
         final innerHeight = math.max(120.0, constraints.maxHeight - 24);
-        final titleStyle = AppTypography.bodyDesktop(c).copyWith(
-          fontSize: 13,
-          fontWeight: FontWeight.w500,
-          color: c.textPrimary,
+        final tickStyle = AppTypography.tabular(
+          AppTypography.meta(c).copyWith(fontSize: 10.5, color: c.textMuted),
         );
+        final titleStyle = (widget.isDesktop
+                ? AppTypography.bodyDesktop(c)
+                : AppTypography.bodyMobile(c))
+            .copyWith(
+              fontWeight: FontWeight.w500,
+              color: c.textPrimary,
+            );
         final timeStyle = AppTypography.tabular(
           AppTypography.meta(c).copyWith(
             fontSize: 12,
@@ -577,6 +702,23 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
             color: c.textPrimary,
           ),
         );
+
+        // Compute non-colliding hour labels
+        final visibleTicks = <({int hour, double x})>[];
+        var lastTickRight = -100.0;
+        for (var h = 0; h < 24; h += hourStep) {
+          final label = '${h.toString().padLeft(2, '0')}:00';
+          final x = (h / 24.0) * canvasWidth;
+          final tp = TextPainter(
+            text: TextSpan(text: label, style: tickStyle),
+            textDirection: TextDirection.ltr,
+            textScaler: textScaler,
+          )..layout();
+          if (x >= lastTickRight + 8.0) {
+            visibleTicks.add((hour: h, x: x));
+            lastTickRight = x + tp.width;
+          }
+        }
 
         final scrollableTimeline = HorizontalWheelScrollView(
           physics: _dayZoom > 1.01
@@ -595,16 +737,13 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
                   child: Stack(
                     clipBehavior: Clip.none,
                     children: <Widget>[
-                      for (var h = 0; h < 24; h += hourStep)
+                      for (final tick in visibleTicks)
                         Positioned(
-                          left: (h / 24.0) * canvasWidth,
+                          left: tick.x,
                           top: 2,
                           child: Text(
-                            h.toString().padLeft(2, '0'),
-                            style: AppTypography.tabular(
-                              AppTypography.meta(c)
-                                  .copyWith(fontSize: 10.5, color: c.textMuted),
-                            ),
+                            '${tick.hour.toString().padLeft(2, '0')}:00',
+                            style: tickStyle,
                           ),
                         ),
                       if (nowFraction != null && nowLabel != null)
@@ -628,7 +767,7 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
                               style: AppTypography.tabular(
                                 AppTypography.meta(c).copyWith(
                                   fontSize: 10,
-                                  color: const Color(0xFFFFFFFF),
+                                  color: nowBadgeFg,
                                   fontWeight: FontWeight.w600,
                                 ),
                               ),
@@ -734,33 +873,44 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
                               fixedWidth = task.isEvent ? null : canvasWidth;
                             }
 
-                            final Color tint = item.isDeadlineStyle
-                                ? c.semanticDanger
-                                : c.accentPrimary;
                             final timeText = isTimed
                                 ? task.scheduledTime
                                 : null;
+                            final intervalSuffix = item.isSpanningRange &&
+                                    item.deadlineDate != null
+                                ? 'до ${item.deadlineDate!.formatDayMonthRussian()}'
+                                : null;
+                            final reasonText = item.isClosed
+                                ? (TaskStatus.fromValue(task.status) ==
+                                        TaskStatus.cancelled
+                                    ? 'Отменено'
+                                    : 'Выполнено')
+                                : item.urgencyReason;
+                            final metaLine = <String>[
+                              ?reasonText,
+                              if (intervalSuffix != null &&
+                                  reasonText != 'Срок сегодня' &&
+                                  reasonText != 'Просрочено')
+                                intervalSuffix,
+                            ].join(' · ');
 
-                            // Check if time + title fit cleanly on one line; if not,
-                            // render time on line 1 and wrap the title below.
+                            // Measure icon + time + title (+ meta) using text scaler.
                             var stackTitleBelow = false;
                             if (timeText != null && fixedWidth != null) {
                               final textBudget = math.max(
                                 40.0,
-                                fixedWidth -
-                                    20 -
-                                    20 -
-                                    (item.hasDeadlineToday &&
-                                            !item.isDeadlineStyle
-                                        ? 19
-                                        : 0),
+                                fixedWidth - 24 - 22,
                               );
+                              final inlineSample = metaLine.isNotEmpty
+                                  ? '$timeText  ${task.title}  · $metaLine'
+                                  : '$timeText  ${task.title}';
                               final painter = TextPainter(
                                 text: TextSpan(
-                                  text: '$timeText  ${task.title}',
+                                  text: inlineSample,
                                   style: titleStyle,
                                 ),
                                 textDirection: Directionality.of(ctx),
+                                textScaler: textScaler,
                                 maxLines: 1,
                               )..layout();
                               if (painter.width > textBudget) {
@@ -768,117 +918,18 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
                               }
                             }
 
-                            final barDecoration = BoxDecoration(
-                              color: tint.withValues(alpha: 0.14),
-                              borderRadius: BorderRadius.circular(7),
-                              border: Border.all(
-                                color: tint.withValues(alpha: 0.55),
-                                width: 1,
-                              ),
-                            );
-
-                            final leadingIcon = Icon(
-                              item.isDeadlineStyle
-                                  ? Icons.flag_rounded
-                                  : (task.isEvent
-                                        ? Icons.event_rounded
-                                        : Icons.radio_button_unchecked_rounded),
-                              size: 13,
-                              color: tint,
-                            );
-
-                            final Widget innerContent;
-                            if (stackTitleBelow && timeText != null) {
-                              innerContent = Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisSize: MainAxisSize.min,
-                                children: <Widget>[
-                                  Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: <Widget>[
-                                      leadingIcon,
-                                      const SizedBox(width: 6),
-                                      Expanded(
-                                        child: Text(
-                                          timeText,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: timeStyle,
-                                        ),
-                                      ),
-                                      if (item.hasDeadlineToday &&
-                                          !item.isDeadlineStyle) ...<Widget>[
-                                        const SizedBox(width: 4),
-                                        Icon(
-                                          Icons.flag_rounded,
-                                          size: 13,
-                                          color: c.semanticDanger,
-                                        ),
-                                      ],
-                                    ],
-                                  ),
-                                  const SizedBox(height: 3),
-                                  Text(
-                                    task.title,
-                                    softWrap: true,
-                                    style: titleStyle,
-                                  ),
-                                ],
-                              );
-                            } else {
-                              innerContent = Row(
-                                mainAxisSize: task.isEvent
-                                    ? MainAxisSize.min
-                                    : MainAxisSize.max,
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: <Widget>[
-                                  Padding(
-                                    padding: const EdgeInsets.only(top: 2),
-                                    child: leadingIcon,
-                                  ),
-                                  const SizedBox(width: 7),
-                                  Flexible(
-                                    fit: task.isEvent
-                                        ? FlexFit.loose
-                                        : FlexFit.tight,
-                                    child: Text(
-                                      timeText != null
-                                          ? '$timeText  ${task.title}'
-                                          : task.title,
-                                      softWrap: true,
-                                      style: titleStyle,
-                                    ),
-                                  ),
-                                  if (item.hasDeadlineToday &&
-                                      !item.isDeadlineStyle) ...<Widget>[
-                                    const SizedBox(width: 6),
-                                    Padding(
-                                      padding: const EdgeInsets.only(top: 2),
-                                      child: Icon(
-                                        Icons.flag_rounded,
-                                        size: 13,
-                                        color: c.semanticDanger,
-                                      ),
-                                    ),
-                                  ],
-                                ],
-                              );
-                            }
-
-                            final barCard = InstantDoubleTapDetector(
-                              behavior: HitTestBehavior.opaque,
+                            final barCard = _DayTimelineBar(
+                              item: item,
+                              isDesktop: widget.isDesktop,
+                              timeText: timeText,
+                              metaLine: metaLine,
+                              stackTitleBelow: stackTitleBelow,
+                              titleStyle: titleStyle,
+                              timeStyle: timeStyle,
                               onTap: () => widget.onOpenTask(task.id),
                               onDoubleTap: widget.onOpenTaskFullScreen != null
                                   ? () => widget.onOpenTaskFullScreen!(task.id)
                                   : null,
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 8,
-                                ),
-                                decoration: barDecoration,
-                                child: innerContent,
-                              ),
                             );
 
                             return Align(
@@ -923,6 +974,17 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView> {
       expand: true,
       child: dayContent,
     );
+  }
+
+  static String _formatDaysUntilDeadline(int days) {
+    final mod100 = days % 100;
+    final mod10 = days % 10;
+    final word = (mod100 >= 11 && mod100 <= 14)
+        ? 'дней'
+        : (mod10 == 1
+            ? 'день'
+            : (mod10 >= 2 && mod10 <= 4 ? 'дня' : 'дней'));
+    return 'Срок через $days $word';
   }
 
   /// Week mode on both PC and Mobile: horizontal 7-day strip with task dots
@@ -1382,13 +1444,295 @@ class _DayTimelineItem {
   final int? startMinutes;
   final bool isDeadlineStyle;
   final bool hasDeadlineToday;
+  final bool isUrgentBar;
+  final String? urgencyReason;
+  final bool isClosed;
+  final bool isSpanningRange;
+  final LocalDate? scheduledDate;
+  final LocalDate? deadlineDate;
 
   const _DayTimelineItem({
     required this.task,
     required this.startMinutes,
     required this.isDeadlineStyle,
     required this.hasDeadlineToday,
+    required this.isUrgentBar,
+    this.urgencyReason,
+    this.isClosed = false,
+    this.isSpanningRange = false,
+    this.scheduledDate,
+    this.deadlineDate,
   });
+}
+
+class _DayTimelineBar extends StatefulWidget {
+  final _DayTimelineItem item;
+  final bool isDesktop;
+  final String? timeText;
+  final String metaLine;
+  final bool stackTitleBelow;
+  final TextStyle titleStyle;
+  final TextStyle timeStyle;
+  final VoidCallback onTap;
+  final VoidCallback? onDoubleTap;
+
+  const _DayTimelineBar({
+    required this.item,
+    required this.isDesktop,
+    required this.timeText,
+    required this.metaLine,
+    required this.stackTitleBelow,
+    required this.titleStyle,
+    required this.timeStyle,
+    required this.onTap,
+    this.onDoubleTap,
+  });
+
+  @override
+  State<_DayTimelineBar> createState() => _DayTimelineBarState();
+}
+
+class _DayTimelineBarState extends State<_DayTimelineBar> {
+  bool _hovered = false;
+  bool _focused = false;
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final item = widget.item;
+    final task = item.task;
+    final isEvent = task.isEvent;
+    final isClosed = item.isClosed;
+    final isUrgent = item.isUrgentBar && !isClosed && !isEvent;
+
+    final Color baseFill;
+    final Color baseBorder;
+    final Color hoverBorder;
+    final IconData iconData;
+    final Color iconColor;
+    final Color textColor;
+
+    if (isClosed) {
+      baseFill = c.bgSurface2;
+      baseBorder = c.borderSubtle;
+      hoverBorder = c.borderStrong;
+      iconData = TaskStatus.fromValue(task.status) == TaskStatus.cancelled
+          ? Icons.cancel_rounded
+          : Icons.check_circle_rounded;
+      iconColor = c.textSecondary;
+      textColor = c.textSecondary;
+    } else if (isEvent) {
+      baseFill = c.accentPrimary.withValues(alpha: 0.12);
+      baseBorder = c.accentPrimary.withValues(alpha: 0.45);
+      hoverBorder = c.accentPrimary;
+      iconData = Icons.event_rounded;
+      iconColor = c.accentPrimary;
+      textColor = c.textPrimary;
+    } else if (isUrgent) {
+      baseFill = c.semanticDanger.withValues(alpha: 0.14);
+      baseBorder = c.semanticDanger.withValues(alpha: 0.55);
+      hoverBorder = c.semanticDanger;
+      iconData = Icons.flag_rounded;
+      iconColor = c.semanticDanger;
+      // Contrast guard: keep primary ink on tinted danger wash.
+      textColor = c.textPrimary;
+    } else {
+      baseFill = c.accentPrimary.withValues(alpha: 0.12);
+      baseBorder = c.accentPrimary.withValues(alpha: 0.45);
+      hoverBorder = c.accentPrimary;
+      iconData = Icons.radio_button_unchecked_rounded;
+      iconColor = c.accentPrimary;
+      textColor = c.textPrimary;
+    }
+
+    final fill = _pressed
+        ? Color.alphaBlend(c.pressedFill.withValues(alpha: 0.45), baseFill)
+        : baseFill;
+    final borderColor = _hovered ? hoverBorder : baseBorder;
+    final effectiveTitleStyle = widget.titleStyle.copyWith(color: textColor);
+    final effectiveTimeStyle = widget.timeStyle.copyWith(color: textColor);
+    final metaStyle = AppTypography.tabular(
+      AppTypography.meta(c).copyWith(
+        fontSize: 11.5,
+        color: isClosed ? c.textMuted : c.textSecondary,
+      ),
+    );
+
+    final leadingIcon = Icon(iconData, size: 14, color: iconColor);
+
+    final Widget innerContent;
+    if (widget.stackTitleBelow && widget.timeText != null) {
+      innerContent = Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              leadingIcon,
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  widget.timeText!,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: effectiveTimeStyle,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 3),
+          Text(
+            task.title,
+            softWrap: true,
+            style: effectiveTitleStyle,
+          ),
+          if (widget.metaLine.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 2),
+            Text(
+              widget.metaLine,
+              softWrap: true,
+              style: metaStyle,
+            ),
+          ],
+        ],
+      );
+    } else {
+      innerContent = Row(
+        mainAxisSize: isEvent ? MainAxisSize.min : MainAxisSize.max,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: leadingIcon,
+          ),
+          const SizedBox(width: 7),
+          Flexible(
+            fit: isEvent ? FlexFit.loose : FlexFit.tight,
+            child: Text.rich(
+              TextSpan(
+                children: <InlineSpan>[
+                  if (widget.timeText != null) ...<InlineSpan>[
+                    TextSpan(
+                      text: '${widget.timeText}  ',
+                      style: effectiveTimeStyle,
+                    ),
+                  ],
+                  TextSpan(
+                    text: task.title,
+                    style: effectiveTitleStyle,
+                  ),
+                  if (widget.metaLine.isNotEmpty)
+                    TextSpan(
+                      text: ' · ${widget.metaLine}',
+                      style: metaStyle,
+                    ),
+                ],
+              ),
+              softWrap: true,
+            ),
+          ),
+        ],
+      );
+    }
+
+    final tooltipParts = <String>[
+      task.title,
+      if (widget.timeText != null) 'Время: ${widget.timeText}',
+      if (item.isSpanningRange &&
+          item.scheduledDate != null &&
+          item.deadlineDate != null)
+        'Период: ${item.scheduledDate!.formatDayMonthRussian()} – ${item.deadlineDate!.formatDayMonthRussian()}'
+      else if (item.deadlineDate != null && !isEvent)
+        'Срок: ${item.deadlineDate!.formatDayMonthRussian()}',
+      if (item.urgencyReason != null && !isClosed) item.urgencyReason!,
+      if (isClosed)
+        (TaskStatus.fromValue(task.status) == TaskStatus.cancelled
+            ? 'Отменено'
+            : 'Выполнено'),
+      if (isEvent) 'Событие',
+    ];
+    final tooltipText = tooltipParts.join('\n');
+    final semanticsLabel = tooltipParts.join(', ');
+
+    final minHeight = widget.isDesktop
+        ? AppSpacing.controlHeightMd
+        : AppSpacing.touchTargetMobile;
+
+    return Semantics(
+      button: true,
+      label: semanticsLabel,
+      child: Tooltip(
+        message: tooltipText,
+        waitDuration: const Duration(milliseconds: 300),
+        child: FocusableActionDetector(
+          mouseCursor: SystemMouseCursors.click,
+          onShowHoverHighlight: (v) {
+            if (_hovered != v) setState(() => _hovered = v);
+          },
+          onShowFocusHighlight: (v) {
+            if (_focused != v) setState(() => _focused = v);
+          },
+          shortcuts: const <ShortcutActivator, Intent>{
+            SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
+            SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
+          },
+          actions: <Type, Action<Intent>>{
+            ActivateIntent: CallbackAction<ActivateIntent>(
+              onInvoke: (_) {
+                widget.onTap();
+                return null;
+              },
+            ),
+          },
+          child: Listener(
+            onPointerDown: (_) {
+              if (!_pressed) setState(() => _pressed = true);
+            },
+            onPointerUp: (_) {
+              if (_pressed) setState(() => _pressed = false);
+            },
+            onPointerCancel: (_) {
+              if (_pressed) setState(() => _pressed = false);
+            },
+            child: InstantDoubleTapDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: widget.onTap,
+              onDoubleTap: widget.onDoubleTap,
+              child: AnimatedContainer(
+                duration: AppSpacing.anim(context),
+                curve: AppSpacing.animCurve,
+                constraints: BoxConstraints(minHeight: minHeight),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
+                alignment: Alignment.centerLeft,
+                decoration: BoxDecoration(
+                  color: fill,
+                  borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
+                  border: Border.all(color: borderColor, width: 1),
+                ),
+                foregroundDecoration: _focused
+                    ? BoxDecoration(
+                        borderRadius: BorderRadius.circular(
+                          AppSpacing.radiusControl,
+                        ),
+                        border: Border.all(
+                          color: isUrgent ? c.textPrimary : c.accentPrimary,
+                          width: isUrgent ? 2.0 : 1.5,
+                        ),
+                      )
+                    : null,
+                child: innerContent,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _WeekStripDayTile extends StatelessWidget {

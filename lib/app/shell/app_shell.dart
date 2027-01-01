@@ -9,7 +9,6 @@ import '../../core/date/local_date.dart';
 import '../../core/widgets/app_button.dart';
 import '../../features/goals/presentation/goals_providers.dart';
 import '../../features/habits/presentation/habits_providers.dart';
-import '../../features/health/presentation/health_providers.dart';
 import '../../features/tasks/presentation/tasks_providers.dart';
 import '../../features/tasks/presentation/widgets/task_detail_panel.dart';
 import '../../platform/updates/update_providers.dart';
@@ -29,6 +28,8 @@ import 'window_title_bar.dart';
 /// can open Quick Capture or navigate from outside widget trees.
 class AppShellActions {
   VoidCallback? openQuickCapture;
+  void Function({CaptureContext? initialContext, String? initialText})?
+      openQuickCaptureWithContext;
   VoidCallback? openCommandPalette;
   ValueChanged<int>? selectBranch;
   VoidCallback? returnToLastMainBranch;
@@ -71,9 +72,17 @@ class _AppShellState extends ConsumerState<AppShell> {
     _sidebarCollapsed = ref.read(initialUiPrefsProvider).sidebarCollapsed;
     _actions = ref.read(appShellActionsProvider);
     _actions.openQuickCapture = _openQuickCapture;
+    _actions.openQuickCaptureWithContext = _openQuickCaptureWithContext;
     _actions.openCommandPalette = _openCommandPalette;
     _actions.selectBranch = _selectBranch;
     _actions.returnToLastMainBranch = () => _selectBranch(_lastMainBranch);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        ref
+            .read(appShellActiveBranchProvider.notifier)
+            .setIndex(widget.navigationShell.currentIndex);
+      }
+    });
   }
 
   @override
@@ -82,6 +91,7 @@ class _AppShellState extends ConsumerState<AppShell> {
     _shortcutFocusNode.dispose();
     if (_actions.openQuickCapture == _openQuickCapture) {
       _actions.openQuickCapture = null;
+      _actions.openQuickCaptureWithContext = null;
       _actions.openCommandPalette = null;
       _actions.selectBranch = null;
       _actions.returnToLastMainBranch = null;
@@ -93,7 +103,14 @@ class _AppShellState extends ConsumerState<AppShell> {
     if (ref.read(fullWindowTaskIdProvider) != null) {
       ref.read(fullWindowTaskIdProvider.notifier).select(null);
     }
+    ref.read(appShellActiveBranchProvider.notifier).setIndex(index);
     final isReselect = index == widget.navigationShell.currentIndex;
+    if (index != DesktopSidebar.tasksBranchIndex) {
+      final sel = ref.read(taskSelectionControllerProvider);
+      if (sel.isActive && !sel.isFrozen) {
+        ref.read(taskSelectionControllerProvider.notifier).clear();
+      }
+    }
     if (index != DesktopSidebar.settingsBranchIndex &&
         index != DesktopSidebar.archiveBranchIndex) {
       _lastMainBranch = index;
@@ -105,8 +122,6 @@ class _AppShellState extends ConsumerState<AppShell> {
         ref.read(selectedWeekStartProvider.notifier).goToCurrentWeek();
       } else if (index == 4) {
         ref.read(selectedReviewAnchorProvider.notifier).resetToToday();
-      } else if (index == 5) {
-        ref.read(selectedHealthDateProvider.notifier).resetToToday();
       }
     }
     ref.read(uiPrefsProvider.notifier).setLastBranchIndex(index);
@@ -118,33 +133,60 @@ class _AppShellState extends ConsumerState<AppShell> {
     showCommandPalette(context, onSelectBranch: _selectBranch);
   }
 
-  void _openQuickCapture() {
-    if (!mounted) return;
+  CaptureContext _defaultCaptureContext() {
     final currentBranch = widget.navigationShell.currentIndex;
-    LocalDate? defaultDate = currentBranch == 0 ? LocalDate.today() : null;
-    String? defaultAreaId;
-    String? defaultProjectId;
+    if (currentBranch == 0) {
+      return CaptureContext(
+        scheduledDate: LocalDate.today(),
+        source: 'today',
+      );
+    }
     if (currentBranch == DesktopSidebar.tasksBranchIndex) {
       final scope = ref.read(taskListScopeProvider);
       switch (scope.kind) {
         case TaskScopeKind.area:
-          defaultAreaId = scope.targetId;
+          return CaptureContext(
+            areaId: scope.targetId,
+            source: 'tasks_area_${scope.targetId}',
+          );
         case TaskScopeKind.project:
-          defaultProjectId = scope.targetId;
+          return CaptureContext(
+            projectId: scope.targetId,
+            source: 'tasks_project_${scope.targetId}',
+          );
         case TaskScopeKind.upcoming:
-          defaultDate = LocalDate.today();
+          return CaptureContext(
+            scheduledDate: LocalDate.today(),
+            source: 'tasks_upcoming',
+          );
         case TaskScopeKind.inbox:
+          return const CaptureContext(source: 'tasks_inbox');
         case TaskScopeKind.all:
-          break;
+          return const CaptureContext(source: 'tasks_all');
       }
     }
-    showQuickCaptureDialog(
+    return CaptureContext(source: 'shell_$currentBranch');
+  }
+
+  void _openQuickCaptureWithContext({
+    CaptureContext? initialContext,
+    String? initialText,
+  }) {
+    if (!mounted) return;
+    final selection = ref.read(taskSelectionControllerProvider);
+    if (selection.isActive && !selection.isFrozen) {
+      ref.read(taskSelectionControllerProvider.notifier).clear();
+    }
+    final ctx = initialContext ?? _defaultCaptureContext();
+    openUnifiedQuickCapture(
       context,
-      defaultScheduledDate: defaultDate,
-      defaultAreaId: defaultAreaId,
-      defaultProjectId: defaultProjectId,
+      ref,
+      initialContext: ctx,
+      initialText: initialText,
     );
   }
+
+  void _openQuickCapture() => _openQuickCaptureWithContext();
 
   bool _isTextInputFocused() {
     final primary = FocusManager.instance.primaryFocus;
@@ -178,7 +220,7 @@ class _AppShellState extends ConsumerState<AppShell> {
       return KeyEventResult.ignored;
     }
 
-    // Two-key navigation chords: g -> t / z / h / s / g / e
+    // Two-key navigation chords: g -> t / z / h / s / g / a
     if (_gChordPending) {
       _gChordPending = false;
       _gChordTimer?.cancel();
@@ -200,10 +242,6 @@ class _AppShellState extends ConsumerState<AppShell> {
       }
       if (event.logicalKey == LogicalKeyboardKey.keyG) {
         _selectBranch(4);
-        return KeyEventResult.handled;
-      }
-      if (event.logicalKey == LogicalKeyboardKey.keyE) {
-        _selectBranch(5);
         return KeyEventResult.handled;
       }
       if (event.logicalKey == LogicalKeyboardKey.keyA) {
@@ -329,9 +367,13 @@ class _AppShellState extends ConsumerState<AppShell> {
       final isSubPage = currentIndex == DesktopSidebar.settingsBranchIndex ||
           currentIndex == DesktopSidebar.archiveBranchIndex;
       final viewMode = ref.watch(taskViewModeProvider);
+      final dynamicsActive = ref.watch(isDynamicsActiveProvider);
       final showQuickCaptureFab = !isSubPage &&
+          !_mobileDrawerOpen &&
+          fullWindowTaskId == null &&
+          !dynamicsActive &&
           currentIndex == DesktopSidebar.tasksBranchIndex &&
-          viewMode == TaskViewMode.table;
+          viewMode == TaskViewMode.calendar;
       final isHorizontalTaskBoard =
           currentIndex == DesktopSidebar.tasksBranchIndex &&
               (viewMode == TaskViewMode.kanban ||
@@ -414,28 +456,19 @@ class _AppShellState extends ConsumerState<AppShell> {
                         _openQuickCapture();
                       },
                       child: Container(
-                        width: 54,
-                        height: 54,
+                        width: 56,
+                        height: 56,
                         decoration: BoxDecoration(
                           color: c.bgSurface2,
-                          borderRadius: BorderRadius.circular(16),
+                          borderRadius: BorderRadius.circular(14),
                           border: Border.all(
                             color: c.accentPrimary.withValues(alpha: 0.65),
                             width: 1,
                           ),
-                          boxShadow: <BoxShadow>[
-                            BoxShadow(
-                              color: Colors.black.withValues(
-                                alpha: c.isLight ? 0.12 : 0.45,
-                              ),
-                              blurRadius: 12,
-                              offset: const Offset(0, 4),
-                            ),
-                          ],
                         ),
                         child: Icon(
                           Icons.add_rounded,
-                          size: 25,
+                          size: 24,
                           color: c.accentPrimary,
                         ),
                       ),

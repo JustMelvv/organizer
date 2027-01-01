@@ -17,6 +17,7 @@ import '../habits_providers.dart';
 import '../widgets/habit_editor_sheet.dart';
 import 'habit_heatmap_widget.dart';
 import 'habit_trend_chart.dart';
+import 'weekly_habit_heatmap.dart';
 
 /// Opens [HabitDetailPanel] inside a bottom sheet on narrow viewports (< 840px).
 Future<void> showHabitDetailBottomSheet(
@@ -252,28 +253,49 @@ class _HabitDetailPanelState extends ConsumerState<HabitDetailPanel> {
                   ],
                 ),
                 const SizedBox(height: 14),
-                HabitHeatmapWidget(
-                  title: 'Тепловая карта',
-                  initialMonths: 6,
-                  isIndividual: true,
-                  quantUnit: habit.unit,
-                  cellsBuilder: (weeks) => HabitAnalyticsEngine.buildHabitHeatmap(
-                    habit: habit,
-                    logsByDate: logs,
-                    today: today,
-                    weeks: weeks,
-                  ),
-                  monthCellsBuilder: (month) {
-                    final weeks =
-                        month.endOfMonth.endOfWeek.differenceInDays(month.startOfWeek) ~/ 7 + 1;
-                    return HabitAnalyticsEngine.buildHabitHeatmap(
+                if (schedule == HabitScheduleType.timesPerWeek &&
+                    type != HabitType.anti)
+                  WeeklyHabitHeatmap(
+                    title: 'Тепловая карта',
+                    targetPerWeek: (habit.targetPerWeek ?? 3).clamp(1, 6),
+                    initialMonths: 6,
+                    cellsBuilder: (weeks) =>
+                        HabitAnalyticsEngine.buildWeeklyHabitHeatmap(
                       habit: habit,
                       logsByDate: logs,
-                      today: month.endOfMonth.endOfWeek,
+                      today: today,
                       weeks: weeks,
-                    );
-                  },
-                ),
+                    ),
+                  )
+                else
+                  HabitHeatmapWidget(
+                    title: 'Тепловая карта',
+                    initialMonths: 6,
+                    isIndividual: true,
+                    quantUnit: habit.unit,
+                    referenceToday: today,
+                    cellsBuilder: (weeks) =>
+                        HabitAnalyticsEngine.buildHabitHeatmap(
+                      habit: habit,
+                      logsByDate: logs,
+                      today: today,
+                      referenceToday: today,
+                      weeks: weeks,
+                    ),
+                    monthCellsBuilder: (month) {
+                      final weeks = month.endOfMonth.endOfWeek
+                              .differenceInDays(month.startOfWeek) ~/
+                          7 +
+                          1;
+                      return HabitAnalyticsEngine.buildHabitHeatmap(
+                        habit: habit,
+                        logsByDate: logs,
+                        today: month.endOfMonth.endOfWeek,
+                        referenceToday: today,
+                        weeks: weeks,
+                      );
+                    },
+                  ),
                 const SizedBox(height: 14),
                 InkWell(
                   borderRadius: BorderRadius.circular(AppSpacing.radiusControl),

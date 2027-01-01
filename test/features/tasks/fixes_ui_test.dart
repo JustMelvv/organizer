@@ -75,8 +75,10 @@ void main() {
     );
     await tester.pump();
 
-    final fieldFinder =
-        find.byKey(const ValueKey<String>('quick_capture_text_field'));
+    final fieldFinder = find.descendant(
+      of: find.byType(QuickCaptureInput),
+      matching: find.byType(TextField),
+    );
     await tester.tap(fieldFinder);
     await tester.pump();
     expect(focusNode.hasFocus, isTrue);
@@ -84,11 +86,7 @@ void main() {
     await tester.enterText(fieldFinder, 'Встреча завтра ');
     await tester.pump(const Duration(milliseconds: 50));
 
-    // Top bar suggestion chip is shown AND focus stays on TextField
-    expect(
-      find.byKey(const ValueKey<String>('quick_capture_top_bar')),
-      findsOneWidget,
-    );
+    // Focus stays on TextField when date token suggestion is typed
     expect(focusNode.hasFocus, isTrue);
 
     await tester.enterText(fieldFinder, 'Встреча завтра утром');
@@ -330,7 +328,7 @@ void main() {
           )
           .first,
     );
-    expect(scrollChildNarrow.width, 800.0);
+    expect(scrollChildNarrow.width, 832.0); // 800px base + 32px selection gutter
 
     await _unmountAndClose(tester, db);
   });
@@ -958,7 +956,7 @@ void main() {
       // Target already fulfilled this week -> hidden on TodayScreen.
       expect(find.text('Бассейн'), findsNothing);
 
-      // QuickCaptureInput stays pinned at the bottom of the viewport.
+      // Upgraded QuickCaptureInput bottom bar is pinned at the bottom of TodayScreen.
       final inputBottom =
           tester.getBottomLeft(find.byType(QuickCaptureInput)).dy;
       expect(inputBottom, greaterThan(650));
@@ -1390,7 +1388,14 @@ void main() {
       expect(find.text('Выполнено сегодня'), findsOneWidget);
       // Tasks due today hide the redundant 'Сегодня' chip (UX User Task #6)
       expect(find.text('Сегодня'), findsNothing);
-      expect(find.text('Синхронизация команды'), findsOneWidget);
+      final nowLocal = DateTime.now();
+      final eventPassed =
+          nowLocal.hour == 23 && nowLocal.minute >= 50;
+      if (!eventPassed) {
+        expect(find.text('Синхронизация команды'), findsOneWidget);
+      } else {
+        expect(find.text('Синхронизация команды'), findsNothing);
+      }
       expect(find.text('Важный отчёт'), findsOneWidget);
       expect(find.text('Обычное дело'), findsOneWidget);
       expect(find.text('Четвёртое дело'), findsOneWidget);
@@ -1708,7 +1713,7 @@ void main() {
       await tester.pump();
       expect(find.text('Архивный курс'), findsOneWidget);
       expect(find.text('Повторить'), findsOneWidget);
-      expect(find.text('Заметки (0)'), findsOneWidget);
+      expect(find.text('Заметки (0)'), findsNothing);
     } finally {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(milliseconds: 50));

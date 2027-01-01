@@ -204,7 +204,7 @@ abstract final class RussianQuickCaptureParser {
 
   static final RegExp _fromRe = RegExp(
     r'(?:^|(?<=\s))с\s+(?:'
-    r'(сегодня|завтра|послезавтра)'
+    r'(сегодня|завтра|после\s+завтра|послезавтра)'
     r'|(пн|вт|ср|чт|пт|сб|вс|понедельника?|вторника?|среды?|среду|четверга?|пятницы?|пятницу|субботы?|субботу|воскресенья?)'
     r'|через\s+(\d+)\s+(день|дня|дней|дн\.?|неделю|недели|недель|нед\.?)'
     r'|(\d{1,2})\.(\d{1,2})(?:\.(\d{2,4}))?'
@@ -229,7 +229,7 @@ abstract final class RussianQuickCaptureParser {
 
   static final RegExp _deadlineRe = RegExp(
     r'(?:^|(?<=\s))до\s+(?:'
-    r'(сегодня|завтра|послезавтра)'
+    r'(сегодня|завтра|после\s+завтра|послезавтра)'
     r'|(пн|вт|ср|чт|пт|сб|вс|понедельника?|вторника?|среды?|среду|четверга?|пятницы?|пятницу|субботы?|субботу|воскресенья?)'
     r'|через\s+(\d+)\s+(день|дня|дней|дн\.?|неделю|недели|недель|нед\.?)'
     r'|(\d{1,2})\.(\d{1,2})(?:\.(\d{2,4}))?'
@@ -248,7 +248,7 @@ abstract final class RussianQuickCaptureParser {
 
   static final RegExp _planRe = RegExp(
     r'(?:^|(?<=\s))(?:план|запланировать)\s+(?:'
-    r'(сегодня|завтра|послезавтра)'
+    r'(сегодня|завтра|после\s+завтра|послезавтра)'
     r'|(пн|вт|ср|чт|пт|сб|вс|понедельник|вторник|среду|среда|четверг|пятницу|пятница|субботу|суббота|воскресенье)'
     r'|через\s+(\d+)\s+(день|дня|дней|дн\.?|неделю|недели|недель|нед\.?)'
     r'|(\d{1,2})\.(\d{1,2})(?:\.(\d{2,4}))?'
@@ -299,19 +299,21 @@ abstract final class RussianQuickCaptureParser {
   );
 
   static final RegExp _timeRe = RegExp(
-    r'(?:^|(?<=\s))(?:в\s+)?([01]?\d|2[0-3]):([0-5]\d)(?=\s|$|[.,;])',
+    r'(?:^|(?<=\s))(?:(в|на|до|к)\s+)?([01]?\d|2[0-3]):([0-5]\d)(?=\s|$|[.,;:])',
     caseSensitive: false,
     unicode: true,
   );
 
   static final RegExp _bareHourRe = RegExp(
-    r'(?:^|(?<=\s))(?:в|на)\s+([01]?\d|2[0-3])(?:\s*ч(?:ас(?:а|ов)?)?)?(?=\s|$|[.,!?;:])',
+    r'(?:^|(?<=\s))(в|на|до|к)\s+([01]?\d|2[0-3])(?:\s*ч(?:ас(?:а|ов)?)?)?(?!:\d)(?=\s|$|[.,!?;:])',
     caseSensitive: false,
     unicode: true,
   );
 
+  static final RegExp _onlyPunctuationRe = RegExp(r'^[\s:;,\-–—.]+$');
+
   static final RegExp _relWordDateRe = RegExp(
-    r'(?:^|(?<=\s))(сегодня|завтра|послезавтра)(?=\s|$|[.,!?;:])',
+    r'(?:^|(?<=\s))(сегодня|завтра|после\s+завтра|послезавтра)(?=\s|$|[.,!?;:])',
     caseSensitive: false,
     unicode: true,
   );
@@ -767,34 +769,38 @@ abstract final class RussianQuickCaptureParser {
 
     standaloneDates.sort((a, b) => a.start.compareTo(b.start));
 
-    // 6. Time (HH:mm or "в HH:mm", then bare "в H" / "в HH")
+    // 6. Time (HH:mm or "в/на/до/к HH:mm", then bare "в/на/до/к H" / "HH")
     for (final m in _timeRe.allMatches(input)) {
       if (dateOverlaps(m.start, m.end)) continue;
-      final h = int.parse(m.group(1)!).toString().padLeft(2, '0');
-      final min = m.group(2)!;
+      final prep = m.group(1)?.toLowerCase();
+      final h = int.parse(m.group(2)!).toString().padLeft(2, '0');
+      final min = m.group(3)!;
       final formatted = '$h:$min';
+      final label = (prep == 'до' || prep == 'к') ? '$prep $formatted' : formatted;
       tryAddSpan(
         ParsedTokenSpan(
           start: m.start,
           end: m.end,
           rawText: m.group(0)!,
           kind: QuickTokenKind.scheduledTime,
-          displayLabel: formatted,
+          displayLabel: label,
           value: formatted,
         ),
       );
     }
     for (final m in _bareHourRe.allMatches(input)) {
       if (dateOverlaps(m.start, m.end)) continue;
-      final h = int.parse(m.group(1)!).toString().padLeft(2, '0');
+      final prep = m.group(1)!.toLowerCase();
+      final h = int.parse(m.group(2)!).toString().padLeft(2, '0');
       final formatted = '$h:00';
+      final label = (prep == 'до' || prep == 'к') ? '$prep $formatted' : formatted;
       tryAddSpan(
         ParsedTokenSpan(
           start: m.start,
           end: m.end,
           rawText: m.group(0)!,
           kind: QuickTokenKind.scheduledTime,
-          displayLabel: formatted,
+          displayLabel: label,
           value: formatted,
         ),
       );
@@ -873,8 +879,11 @@ abstract final class RussianQuickCaptureParser {
     if (cursor < input.length) {
       titleBuf.write(input.substring(cursor));
     }
-    final cleanTitle =
+    var cleanTitle =
         titleBuf.toString().replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (spans.isNotEmpty && _onlyPunctuationRe.hasMatch(cleanTitle)) {
+      cleanTitle = '';
+    }
 
     LocalDate? scheduledDate;
     String? scheduledTime;
@@ -929,10 +938,11 @@ abstract final class RussianQuickCaptureParser {
   }
 
   static LocalDate? _parseRelativeKeyword(String word, LocalDate base) {
-    return switch (word.toLowerCase()) {
+    final normalized = word.toLowerCase().replaceAll(RegExp(r'\s+'), ' ').trim();
+    return switch (normalized) {
       'сегодня' => base,
       'завтра' => base.addDays(1),
-      'послезавтра' => base.addDays(2),
+      'послезавтра' || 'после завтра' => base.addDays(2),
       _ => null,
     };
   }

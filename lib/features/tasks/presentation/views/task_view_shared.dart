@@ -275,9 +275,11 @@ class _CompactTaskCardState extends State<CompactTaskCard> {
                       overflow: TextOverflow.ellipsis,
                       style: AppTypography.bodyDesktop(c).copyWith(
                         fontSize: 13.5,
-                        color: !widget.task.isEvent && isClosed
-                            ? c.textMuted
-                            : c.textPrimary,
+                        color: widget.selected
+                            ? c.textPrimary
+                            : (!widget.task.isEvent && isClosed
+                                ? c.textMuted
+                                : c.textPrimary),
                         decoration: !widget.task.isEvent && isClosed
                             ? TextDecoration.lineThrough
                             : null,
@@ -333,17 +335,21 @@ class _CompactTaskCardState extends State<CompactTaskCard> {
                       Text(
                         scheduled.formatRelativeRussian(
                             relativeTo: widget.today),
-                        style: AppTypography.meta(c).copyWith(
-                          fontSize: 11,
-                          color: c.textSecondary,
+                        style: AppTypography.tabular(
+                          AppTypography.meta(c).copyWith(
+                            fontSize: 11,
+                            color: c.textSecondary,
+                          ),
                         ),
                       ),
                     if (widget.task.scheduledTime != null)
                       Text(
                         widget.task.scheduledTime!,
-                        style: AppTypography.meta(c).copyWith(
-                          fontSize: 11,
-                          color: c.accentPrimary,
+                        style: AppTypography.tabular(
+                          AppTypography.meta(c).copyWith(
+                            fontSize: 11,
+                            color: c.accentPrimary,
+                          ),
                         ),
                       ),
                     if (deadline != null)
@@ -364,13 +370,15 @@ class _CompactTaskCardState extends State<CompactTaskCard> {
                             deadline.formatRelativeRussian(
                               relativeTo: widget.today,
                             ),
-                            style: AppTypography.meta(c).copyWith(
-                              fontSize: 11,
-                              color: TaskUrgencyHelper.isDeadlineNear(
-                                      widget.task, widget.today,
-                                      thresholdDays: widget.autoUrgentDays)
-                                  ? c.semanticDanger
-                                  : c.textSecondary,
+                            style: AppTypography.tabular(
+                              AppTypography.meta(c).copyWith(
+                                fontSize: 11,
+                                color: TaskUrgencyHelper.isDeadlineNear(
+                                        widget.task, widget.today,
+                                        thresholdDays: widget.autoUrgentDays)
+                                    ? c.semanticDanger
+                                    : c.textSecondary,
+                              ),
                             ),
                           ),
                         ],
@@ -378,9 +386,11 @@ class _CompactTaskCardState extends State<CompactTaskCard> {
                     if (widget.subtaskTotal > 0)
                       Text(
                         '${widget.subtaskDone}/${widget.subtaskTotal}',
-                        style: AppTypography.meta(c).copyWith(
-                          fontSize: 11,
-                          color: c.textMuted,
+                        style: AppTypography.tabular(
+                          AppTypography.meta(c).copyWith(
+                            fontSize: 11,
+                            color: c.textMuted,
+                          ),
                         ),
                       ),
                     for (final tag in widget.tags.take(2))

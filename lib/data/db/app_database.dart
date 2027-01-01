@@ -5,6 +5,7 @@ import 'tables/core_tables.dart';
 import 'tables/goals_tables.dart';
 import 'tables/habits_tables.dart';
 import 'tables/health_tables.dart';
+import 'tables/multiwork_tables.dart';
 import 'tables/sync_tables.dart';
 import 'tables/tasks_tables.dart';
 
@@ -31,6 +32,10 @@ part 'app_database.g.dart';
     SyncCursors,
     AppliedEvents,
     FieldClocks,
+    ProjectMembers,
+    ProjectWebDavConfigs,
+    ActivityLogs,
+    LocalPrefs,
   ],
 )
 class AppDatabase extends _$AppDatabase {
@@ -38,7 +43,7 @@ class AppDatabase extends _$AppDatabase {
       : super(executor ?? _openDefaultConnection());
 
   @override
-  int get schemaVersion => 10;
+  int get schemaVersion => 12;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -174,6 +179,63 @@ class AppDatabase extends _$AppDatabase {
               'sync_cursors',
               "DELETE FROM sync_cursors WHERE file_path NOT LIKE 'webdav_push:%';",
             );
+          }
+          if (from < 11) {
+            Future<void> createTableIfMissing(
+              String tableName,
+              TableInfo table,
+            ) async {
+              final exists = await customSelect(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
+                variables: <Variable<Object>>[Variable.withString(tableName)],
+              ).getSingleOrNull();
+              if (exists == null) {
+                await m.createTable(table);
+              }
+            }
+
+            await addColumnIfMissing('projects', projects, projects.isMultiwork);
+            await addColumnIfMissing(
+              'projects',
+              projects,
+              projects.ownerMemberId,
+            );
+            await addColumnIfMissing(
+              'projects',
+              projects,
+              projects.currentMemberId,
+            );
+            await addColumnIfMissing(
+              'projects',
+              projects,
+              projects.currentMemberNickname,
+            );
+            await addColumnIfMissing(
+              'tasks',
+              tasks,
+              tasks.assigneeMemberId,
+            );
+            await addColumnIfMissing(
+              'tasks',
+              tasks,
+              tasks.creatorMemberId,
+            );
+            await addColumnIfMissing(
+              'tasks',
+              tasks,
+              tasks.completedByMemberId,
+            );
+
+            await createTableIfMissing('project_members', projectMembers);
+            await createTableIfMissing(
+              'project_web_dav_configs',
+              projectWebDavConfigs,
+            );
+            await createTableIfMissing('activity_logs', activityLogs);
+            await createTableIfMissing('local_prefs', localPrefs);
+          }
+          if (from < 12) {
+            await addColumnIfMissing('projects', projects, projects.filterJson);
           }
         },
         beforeOpen: (details) async {

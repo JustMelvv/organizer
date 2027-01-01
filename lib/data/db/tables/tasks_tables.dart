@@ -12,6 +12,12 @@ class Projects extends Table {
   BoolColumn get useStatusSections =>
       boolean().withDefault(const Constant(false))();
   TextColumn get visibleStatusesJson => text().nullable()();
+  TextColumn get filterJson => text().nullable()();
+  BoolColumn get isMultiwork =>
+      boolean().withDefault(const Constant(false))();
+  TextColumn get ownerMemberId => text().nullable()();
+  TextColumn get currentMemberId => text().nullable()();
+  TextColumn get currentMemberNickname => text().nullable()();
   TextColumn get sortOrder => text()();
   IntColumn get createdAt => integer()();
   IntColumn get updatedAt => integer()();
@@ -63,6 +69,9 @@ class Tasks extends Table {
   TextColumn get recurrenceJson => text().nullable()();
   TextColumn get reminderOffsetsJson => text().nullable()();
   TextColumn get linkedHabitId => text().nullable()();
+  TextColumn get assigneeMemberId => text().nullable()();
+  TextColumn get creatorMemberId => text().nullable()();
+  TextColumn get completedByMemberId => text().nullable()();
   TextColumn get sortOrder => text()();
   IntColumn get completedAt => integer().nullable()();
   IntColumn get createdAt => integer()();

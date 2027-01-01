@@ -51,6 +51,7 @@ enum TaskSortBy {
 class TaskFilterConfig {
   final Set<TaskStatus> statuses;
   final Set<String> areaIds;
+  final bool includeUnassignedArea;
   final Set<String> projectIds;
   final Set<String> tagIds;
   final bool? isImportant;
@@ -66,6 +67,7 @@ class TaskFilterConfig {
   const TaskFilterConfig({
     this.statuses = const <TaskStatus>{},
     this.areaIds = const <String>{},
+    this.includeUnassignedArea = false,
     this.projectIds = const <String>{},
     this.tagIds = const <String>{},
     this.isImportant,
@@ -82,6 +84,7 @@ class TaskFilterConfig {
   bool get hasActiveFilters =>
       statuses.isNotEmpty ||
       areaIds.isNotEmpty ||
+      includeUnassignedArea ||
       projectIds.isNotEmpty ||
       tagIds.isNotEmpty ||
       isImportant != null ||
@@ -94,6 +97,7 @@ class TaskFilterConfig {
   TaskFilterConfig copyWith({
     Set<TaskStatus>? statuses,
     Set<String>? areaIds,
+    bool? includeUnassignedArea,
     Set<String>? projectIds,
     Set<String>? tagIds,
     bool? isImportant,
@@ -113,6 +117,8 @@ class TaskFilterConfig {
     return TaskFilterConfig(
       statuses: statuses ?? this.statuses,
       areaIds: areaIds ?? this.areaIds,
+      includeUnassignedArea:
+          includeUnassignedArea ?? this.includeUnassignedArea,
       projectIds: projectIds ?? this.projectIds,
       tagIds: tagIds ?? this.tagIds,
       isImportant: clearIsImportant ? null : (isImportant ?? this.isImportant),
@@ -132,6 +138,7 @@ class TaskFilterConfig {
   Map<String, Object?> toJson() => <String, Object?>{
         'statuses': <String>[for (final s in statuses) s.value],
         'areaIds': areaIds.toList()..sort(),
+        'includeUnassignedArea': includeUnassignedArea,
         'projectIds': projectIds.toList()..sort(),
         'tagIds': tagIds.toList()..sort(),
         'isImportant': isImportant,
@@ -172,6 +179,8 @@ class TaskFilterConfig {
       return TaskFilterConfig(
         statuses: statuses,
         areaIds: readStringSet('areaIds'),
+        includeUnassignedArea:
+            (decoded['includeUnassignedArea'] as bool?) ?? false,
         projectIds: readStringSet('projectIds'),
         tagIds: readStringSet('tagIds'),
         isImportant: decoded['isImportant'] as bool?,
@@ -208,8 +217,10 @@ class TaskFilterConfig {
         return false;
       }
 
-      if (areaIds.isNotEmpty &&
-          (t.areaId == null || !areaIds.contains(t.areaId))) {
+      final areaPass = (areaIds.isEmpty && !includeUnassignedArea) ||
+          (t.areaId == null && includeUnassignedArea) ||
+          (t.areaId != null && areaIds.contains(t.areaId));
+      if (!areaPass) {
         return false;
       }
 

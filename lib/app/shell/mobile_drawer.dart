@@ -263,6 +263,15 @@ class MobileDrawer extends ConsumerWidget {
                                     context.go('/tasks');
                                   }
                                 },
+                                onJoinedProject: (id) {
+                                  ref
+                                      .read(taskListScopeProvider.notifier)
+                                      .setScope(TaskListScope.project(id));
+                                  if (context.mounted) {
+                                    Scaffold.maybeOf(context)?.closeDrawer();
+                                    context.go('/tasks');
+                                  }
+                                },
                               );
                             },
                           ),
@@ -379,6 +388,7 @@ class MobileDrawer extends ConsumerWidget {
                                     _DrawerNavRow(
                                       label: proj.name,
                                       colorToken: proj.colorToken,
+                                      isMultiwork: proj.isMultiwork,
                                       indent: 22,
                                       reserveExpandSpace: true,
                                       onTap: () {
@@ -461,6 +471,7 @@ class MobileDrawer extends ConsumerWidget {
                             return _DrawerNavRow(
                               label: proj.name,
                               colorToken: proj.colorToken,
+                              isMultiwork: proj.isMultiwork,
                               reserveExpandSpace: true,
                               onTap: () {
                                 ref
@@ -617,6 +628,7 @@ class MobileDrawer extends ConsumerWidget {
 class _DrawerNavRow extends StatelessWidget {
   final String label;
   final String? colorToken;
+  final bool isMultiwork;
   final double indent;
   final bool reserveExpandSpace;
   final bool hasChildren;
@@ -629,6 +641,7 @@ class _DrawerNavRow extends StatelessWidget {
     required this.label,
     required this.onTap,
     this.colorToken,
+    this.isMultiwork = false,
     this.indent = 6,
     this.reserveExpandSpace = false,
     this.hasChildren = false,
@@ -640,7 +653,9 @@ class _DrawerNavRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    return GestureDetector(
+    final accessibleLabel =
+        isMultiwork ? '$label, командный проект' : label;
+    final row = GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
       child: Padding(
@@ -667,11 +682,27 @@ class _DrawerNavRow extends StatelessWidget {
             ColorDot(token: colorToken, size: 7),
             const SizedBox(width: 10),
             Expanded(
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: AppTypography.bodyMobile(c).copyWith(fontSize: 14),
+              child: Row(
+                children: <Widget>[
+                  Flexible(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTypography.bodyMobile(c).copyWith(fontSize: 14),
+                    ),
+                  ),
+                  if (isMultiwork) ...<Widget>[
+                    const SizedBox(width: 4),
+                    ExcludeSemantics(
+                      child: Icon(
+                        Icons.group_outlined,
+                        size: 13,
+                        color: c.textMuted,
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ),
             if (onEdit != null)
@@ -688,6 +719,16 @@ class _DrawerNavRow extends StatelessWidget {
               ),
           ],
         ),
+      ),
+    );
+    if (!isMultiwork) {
+      return row;
+    }
+    return Semantics(
+      label: accessibleLabel,
+      child: Tooltip(
+        message: accessibleLabel,
+        child: row,
       ),
     );
   }

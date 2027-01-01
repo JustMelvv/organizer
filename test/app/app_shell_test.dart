@@ -43,7 +43,7 @@ Future<void> _unmountAndClose(WidgetTester tester, AppDatabase db) async {
 void main() {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
 
-  testWidgets('Desktop shell (>= 840px) renders Pure Black canvas and navigates all 5 modules + Settings',
+  testWidgets('Desktop shell (>= 840px) renders Pure Black canvas and navigates all 4 modules + Settings',
       (tester) async {
     final db = AppDatabase(NativeDatabase.memory());
 
@@ -68,7 +68,7 @@ void main() {
     expect(find.descendant(of: find.byType(DesktopSidebar), matching: find.text('Задачи')), findsOneWidget);
     expect(find.text('Привычки'), findsOneWidget);
     expect(find.text('Цели'), findsOneWidget);
-    expect(find.text('Здоровье'), findsOneWidget);
+    expect(find.text('Здоровье'), findsNothing);
     expect(find.text('Локальный режим'), findsOneWidget);
     expect(find.byTooltip('Синхронизировать'), findsOneWidget);
     expect(find.text('Настройки'), findsOneWidget);
@@ -88,12 +88,6 @@ void main() {
     await _pumpFrames(tester);
     expect(find.text('Цели и ревью'), findsOneWidget);
     expect(find.text('Нет целей'), findsOneWidget);
-
-    // Switch to Health & State
-    await tester.tap(find.descendant(of: find.byType(DesktopSidebar), matching: find.text('Здоровье')));
-    await _pumpFrames(tester);
-    expect(find.text('Здоровье и состояние'), findsOneWidget);
-    expect(find.text('Качество сна (1–5)'), findsOneWidget);
 
     // Switch to Settings and change accent preset
     await tester.tap(find.text('Настройки'));
@@ -115,7 +109,7 @@ void main() {
     await _unmountAndClose(tester, db);
   });
 
-  testWidgets('Mobile shell (< 840px) renders bottom nav with 5 modules and drawer',
+  testWidgets('Mobile shell (< 840px) renders bottom nav with 4 modules and drawer',
       (tester) async {
     final db = AppDatabase(NativeDatabase.memory());
 
@@ -134,7 +128,7 @@ void main() {
     expect(find.descendant(of: find.byType(MobileBottomNav), matching: find.text('Задачи')), findsOneWidget);
     expect(find.text('Привычки'), findsOneWidget);
     expect(find.text('Цели'), findsOneWidget);
-    expect(find.text('Здоровье'), findsOneWidget);
+    expect(find.text('Здоровье'), findsNothing);
 
     await tester.tap(find.descendant(of: find.byType(MobileBottomNav), matching: find.text('Задачи')));
     await _pumpFrames(tester);
@@ -147,10 +141,6 @@ void main() {
     await tester.tap(find.text('Цели'));
     await _pumpFrames(tester);
     expect(find.text('Цели и ревью'), findsOneWidget);
-
-    await tester.tap(find.descendant(of: find.byType(MobileBottomNav), matching: find.text('Здоровье')));
-    await _pumpFrames(tester);
-    expect(find.text('Здоровье и состояние'), findsOneWidget);
 
     // Open drawer and navigate to Settings
     await tester.tap(find.byIcon(Icons.menu_rounded));
@@ -538,6 +528,8 @@ void main() {
       200,
       scrollable: find.byType(Scrollable).last,
     );
+    await tester.ensureVisible(find.text('85%').last);
+    await _pumpFrames(tester);
     await tester.tap(find.text('85%').last);
     await _pumpFrames(tester);
 

@@ -117,7 +117,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       builder: (ctx) => _ResetConfirmDialog(
         title: 'Сбросить все данные?',
         message:
-            'Будут удалены все задачи, события, проекты, сферы, привычки, цели и дневник здоровья. Настройка акцента сохранится.',
+            'Будут удалены все задачи, события, проекты, сферы, привычки, цели, обзоры и сохранённые архивные записи. Настройка акцента сохранится.',
         confirmLabel: 'Продолжить',
       ),
     );
@@ -1884,7 +1884,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                 ),
                                 const SizedBox(height: 4),
                                 Text(
-                                  'Удалит задачи, события, проекты, сферы, привычки, цели и дневник здоровья.',
+                                  'Удалит задачи, события, проекты, сферы, привычки, цели, обзоры и сохранённые архивные записи.',
                                   style: AppTypography.meta(c),
                                 ),
                                 const SizedBox(height: 12),

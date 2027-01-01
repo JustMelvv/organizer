@@ -8,7 +8,7 @@ import '../../../../core/widgets/widgets.dart';
 import '../../../../data/db/app_database.dart';
 import '../../domain/task_models.dart';
 
-/// Compact Pure Black / Graphite task row for Today and Tasks Lists.
+/// Compact Pure Black / Graphite task row for Today and Tasks Lists (§4).
 class TaskRow extends StatefulWidget {
   final Task task;
   final Project? project;
@@ -27,6 +27,14 @@ class TaskRow extends StatefulWidget {
   final VoidCallback onTap;
   final VoidCallback? onDoubleTap;
   final VoidCallback? onDelete;
+
+  /// Optional accessible/keyboard section reordering actions in `Ещё` (§4).
+  final VoidCallback? onMoveToSection;
+  final VoidCallback? onMoveUp;
+  final VoidCallback? onMoveDown;
+
+  /// Kept for backward compatibility; multi-selection is Table-only.
+  final bool showSelectionGutter;
 
   const TaskRow({
     super.key,
@@ -47,14 +55,64 @@ class TaskRow extends StatefulWidget {
     this.hideProjectId,
     this.hideAreaId,
     this.onDelete,
+    this.onMoveToSection,
+    this.onMoveUp,
+    this.onMoveDown,
+    this.showSelectionGutter = false,
   });
 
   @override
   State<TaskRow> createState() => _TaskRowState();
 }
 
-class _TaskRowState extends State<TaskRow> {
+class _TaskRowState extends State<TaskRow> with SingleTickerProviderStateMixin {
   bool _hovered = false;
+  late final AnimationController _hoverCtrl;
+  late final CurvedAnimation _hoverCurve;
+
+  @override
+  void initState() {
+    super.initState();
+    _hoverCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 65),
+      reverseDuration: const Duration(milliseconds: 160),
+    );
+    _hoverCurve = CurvedAnimation(
+      parent: _hoverCtrl,
+      curve: Curves.easeOut,
+      reverseCurve: Curves.easeOutCubic,
+    );
+  }
+
+  @override
+  void dispose() {
+    _hoverCurve.dispose();
+    _hoverCtrl.dispose();
+    super.dispose();
+  }
+
+  void _setHovered(bool next) {
+    if (_hovered == next) return;
+    _hovered = next;
+    final reduced =
+        mounted && MediaQuery.disableAnimationsOf(context);
+    if (next) {
+      _hoverCtrl.duration =
+          reduced ? Duration.zero : const Duration(milliseconds: 65);
+      _hoverCtrl.forward();
+    } else {
+      _hoverCtrl.reverseDuration =
+          reduced ? Duration.zero : const Duration(milliseconds: 160);
+      _hoverCtrl.reverse();
+    }
+  }
+
+  bool get _hasOverflowMenu =>
+      widget.onMoveToSection != null ||
+      widget.onMoveUp != null ||
+      widget.onMoveDown != null ||
+      widget.onDelete != null;
 
   @override
   Widget build(BuildContext context) {
@@ -92,182 +150,327 @@ class _TaskRowState extends State<TaskRow> {
       contextLabel = null;
     }
 
-    final bg = widget.selected
-        ? (c.isLight ? c.activeFill : c.bgSurface2)
-        : (_hovered ? c.bgSurface1 : c.bgCanvas);
-    final border = widget.selected
-        ? c.borderStrong
-        : (_hovered ? c.borderSubtle : c.borderSubtle.withValues(alpha: 0));
+    final hoverBase = c.hoverFill.withValues(alpha: 0.0);
+    final hoverTarget = c.hoverFill.withValues(alpha: c.isLight ? 0.65 : 0.55);
+    final noBorder = c.borderSubtle.withValues(alpha: 0.0);
+    final rowRadius = BorderRadius.circular(AppSpacing.radiusControl);
 
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: InstantDoubleTapDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        onDoubleTap: widget.onDoubleTap,
-        child: AnimatedContainer(
-          duration: AppSpacing.anim(context),
-          curve: AppSpacing.animCurve,
-          margin: const EdgeInsets.only(bottom: 2),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-          decoration: BoxDecoration(
-            color: bg,
-            borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
-            border: Border.all(color: border, width: 1),
-          ),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              if (widget.task.isEvent)
-                Padding(
-                  padding: const EdgeInsets.only(top: 1),
-                  child: Icon(
-                    Icons.event_rounded,
-                    size: 18,
-                    color: c.textSecondary,
-                  ),
-                )
-              else
-                Padding(
-                  padding: const EdgeInsets.only(top: 1),
-                  child: AppCheckbox(
-                    value: isClosed,
-                    onChanged: (_) => widget.onToggleComplete(),
+    final titleColor =
+        !widget.task.isEvent && isClosed ? c.textMuted : c.textPrimary;
+
+    final overflowMenuWidget = _hasOverflowMenu
+        ? SizedBox(
+            width: 28,
+            height: 22,
+            child: Padding(
+              padding: const EdgeInsets.only(left: 4),
+              child: AnimatedBuilder(
+                animation: _hoverCurve,
+                child: _buildOverflowMenu(c),
+                builder: (_, child) => IgnorePointer(
+                  ignoring: !_hovered && _hoverCurve.value < 0.01,
+                  child: Opacity(
+                    opacity: _hoverCurve.value,
+                    child: child,
                   ),
                 ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+              ),
+            ),
+          )
+        : null;
+
+    final rowContent = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          if (widget.task.isEvent)
+            Padding(
+              padding: const EdgeInsets.only(top: 1),
+              child: Icon(
+                Icons.event_rounded,
+                size: 18,
+                color: c.textSecondary,
+              ),
+            )
+          else
+            Padding(
+              padding: const EdgeInsets.only(top: 1),
+              child: AppCheckbox(
+                value: isClosed,
+                onChanged: (_) => widget.onToggleComplete(),
+              ),
+            ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Row(
                   children: <Widget>[
-                    Row(
-                      children: <Widget>[
-                        Expanded(
-                          child: Text(
-                            widget.task.title,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: AppTypography.bodyDesktop(c).copyWith(
-                              color: !widget.task.isEvent && isClosed
-                                  ? c.textMuted
-                                  : c.textPrimary,
-                              decoration: !widget.task.isEvent && isClosed
-                                  ? TextDecoration.lineThrough
-                                  : null,
-                            ),
-                          ),
+                    Expanded(
+                      child: Text(
+                        widget.task.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTypography.bodyDesktop(c).copyWith(
+                          color: titleColor,
+                          decoration: !widget.task.isEvent && isClosed
+                              ? TextDecoration.lineThrough
+                              : null,
                         ),
-                        if (widget.task.isImportant) ...<Widget>[
-                          const SizedBox(width: 6),
-                          Icon(
-                            Icons.flag_rounded,
-                            size: 14,
-                            color: c.semanticImportant,
-                          ),
-                        ],
-                        if (widget.showUrgency && effectiveUrgent) ...<Widget>[
-                          const SizedBox(width: 5),
-                          Icon(
-                            Icons.bolt_rounded,
-                            size: 15,
-                            color: c.semanticDanger,
-                          ),
-                        ],
-                      ],
+                      ),
                     ),
-                    if (_hasMetadata(
-                      contextLabel: contextLabel,
-                      scheduled: visibleScheduled,
-                      deadline: deadline,
-                      hasRecurrence: hasRecurrence,
-                    )) ...<Widget>[
-                      const SizedBox(height: 5),
-                      Wrap(
-                        spacing: 10,
-                        runSpacing: 4,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: <Widget>[
-                          if (contextLabel != null)
-                            Text(contextLabel, style: AppTypography.meta(c)),
-                          if (visibleScheduled != null)
-                            _DateChip(
-                              icon: Icons.event_outlined,
-                              label: visibleScheduled.formatRelativeRussian(
-                                relativeTo: widget.today,
-                              ),
-                              color: c.textSecondary,
-                            ),
-                          if (widget.task.scheduledTime != null)
-                            _DateChip(
-                              icon: Icons.access_time_rounded,
-                              label: widget.task.scheduledTime!,
-                              color: c.textSecondary,
-                            ),
-                          if (deadline != null)
-                            _DateChip(
-                              icon: Icons.flag_rounded,
-                              label: deadline.formatRelativeRussian(
-                                relativeTo: widget.today,
-                              ),
-                              color: TaskUrgencyHelper.isDeadlineNear(
-                                widget.task,
-                                widget.today,
-                                thresholdDays: widget.autoUrgentDays,
-                              )
-                                  ? c.semanticDanger
-                                  : c.textSecondary,
-                            ),
-                          if (isOverdueNow)
-                            _DateChip(
-                              icon: Icons.warning_amber_rounded,
-                              label: 'Просрочено',
-                              color: c.textMuted,
-                            ),
-                          if (widget.subtaskTotal > 0)
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: <Widget>[
-                                Icon(
-                                  Icons.checklist_rounded,
-                                  size: 13,
-                                  color: c.textMuted,
-                                ),
-                                const SizedBox(width: 4),
-                                Text(
-                                  '${widget.subtaskDone}/${widget.subtaskTotal}',
-                                  style: AppTypography.meta(c),
-                                ),
-                              ],
-                            ),
-                          if (hasRecurrence)
-                            Icon(
-                              Icons.repeat_rounded,
-                              size: 13,
-                              color: c.textMuted,
-                            ),
-                          if (widget.task.linkedHabitId != null)
-                            Icon(
-                              Icons.loop_rounded,
-                              size: 13,
-                              color: c.textMuted,
-                            ),
-                          for (final tag in widget.tags.take(3))
-                            Text(
-                              '#${tag.name}',
-                              style: AppTypography.meta(
-                                c,
-                              ).copyWith(color: c.dotTextColor(tag.colorToken)),
-                            ),
-                        ],
+                    if (widget.task.isImportant) ...<Widget>[
+                      const SizedBox(width: 6),
+                      Icon(
+                        Icons.flag_rounded,
+                        size: 14,
+                        color: c.semanticImportant,
+                      ),
+                    ],
+                    if (widget.showUrgency && effectiveUrgent) ...<Widget>[
+                      const SizedBox(width: 5),
+                      Icon(
+                        Icons.bolt_rounded,
+                        size: 15,
+                        color: c.semanticDanger,
                       ),
                     ],
                   ],
                 ),
-              ),
-            ],
+                if (_hasMetadata(
+                  contextLabel: contextLabel,
+                  scheduled: visibleScheduled,
+                  deadline: deadline,
+                  hasRecurrence: hasRecurrence,
+                )) ...<Widget>[
+                  const SizedBox(height: 5),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: <Widget>[
+                      if (contextLabel != null)
+                        Text(contextLabel, style: AppTypography.meta(c)),
+                      if (visibleScheduled != null)
+                        _DateChip(
+                          icon: Icons.event_outlined,
+                          label: visibleScheduled.formatRelativeRussian(
+                            relativeTo: widget.today,
+                          ),
+                          color: c.textSecondary,
+                        ),
+                      if (widget.task.scheduledTime != null)
+                        _DateChip(
+                          icon: Icons.access_time_rounded,
+                          label: widget.task.scheduledTime!,
+                          color: c.textSecondary,
+                        ),
+                      if (deadline != null)
+                        _DateChip(
+                          icon: Icons.flag_rounded,
+                          label: deadline.formatRelativeRussian(
+                            relativeTo: widget.today,
+                          ),
+                          color: TaskUrgencyHelper.isDeadlineNear(
+                            widget.task,
+                            widget.today,
+                            thresholdDays: widget.autoUrgentDays,
+                          )
+                              ? c.semanticDanger
+                              : c.textSecondary,
+                        ),
+                      if (isOverdueNow)
+                        _DateChip(
+                          icon: Icons.warning_amber_rounded,
+                          label: 'Просрочено',
+                          color: c.textMuted,
+                        ),
+                      if (widget.subtaskTotal > 0)
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            Icon(
+                              Icons.checklist_rounded,
+                              size: 13,
+                              color: c.textMuted,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              '${widget.subtaskDone}/${widget.subtaskTotal}',
+                              style: AppTypography.meta(c),
+                            ),
+                          ],
+                        ),
+                      if (hasRecurrence)
+                        Icon(
+                          Icons.repeat_rounded,
+                          size: 13,
+                          color: c.textMuted,
+                        ),
+                      if (widget.task.linkedHabitId != null)
+                        Icon(
+                          Icons.loop_rounded,
+                          size: 13,
+                          color: c.textMuted,
+                        ),
+                      for (final tag in widget.tags.take(3))
+                        Text(
+                          '#${tag.name}',
+                          style: AppTypography.meta(c).copyWith(
+                            color: c.dotTextColor(tag.colorToken),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
           ),
+          ?overflowMenuWidget,
+        ],
+      ),
+    );
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 2),
+      child: RepaintBoundary(
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          onEnter: (_) => _setHovered(true),
+          onExit: (_) => _setHovered(false),
+          child: InstantDoubleTapDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: widget.onTap,
+            onDoubleTap: widget.onDoubleTap,
+            child: AnimatedBuilder(
+              animation: _hoverCurve,
+              child: rowContent,
+              builder: (_, child) {
+                final bg = widget.selected
+                    ? c.selectedSurface
+                    : Color.lerp(hoverBase, hoverTarget, _hoverCurve.value)!;
+                final borderColor =
+                    widget.selected ? c.borderStrong : noBorder;
+                return DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: bg,
+                    borderRadius: rowRadius,
+                    border: Border.all(color: borderColor, width: 1),
+                  ),
+                  child: child,
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildOverflowMenu(AppColors c) {
+    return AppPopupMenuButton<String>(
+      color: c.cardSurface,
+      tooltip: 'Ещё',
+      padding: EdgeInsets.zero,
+      onSelected: (action) {
+        switch (action) {
+          case 'move_section':
+            widget.onMoveToSection?.call();
+          case 'move_up':
+            widget.onMoveUp?.call();
+          case 'move_down':
+            widget.onMoveDown?.call();
+          case 'delete':
+            widget.onDelete?.call();
+        }
+      },
+      itemBuilder: (_) => <PopupMenuEntry<String>>[
+        if (widget.onMoveToSection != null)
+          PopupMenuItem<String>(
+            value: 'move_section',
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Icon(
+                  Icons.drive_file_move_outlined,
+                  size: 16,
+                  color: c.textSecondary,
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  'Переместить в секцию…',
+                  style: AppTypography.bodyDesktop(c),
+                ),
+              ],
+            ),
+          ),
+        if (widget.onMoveUp != null)
+          PopupMenuItem<String>(
+            value: 'move_up',
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Icon(
+                  Icons.arrow_upward_rounded,
+                  size: 16,
+                  color: c.textSecondary,
+                ),
+                const SizedBox(width: 8),
+                Text('Выше', style: AppTypography.bodyDesktop(c)),
+              ],
+            ),
+          ),
+        if (widget.onMoveDown != null)
+          PopupMenuItem<String>(
+            value: 'move_down',
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Icon(
+                  Icons.arrow_downward_rounded,
+                  size: 16,
+                  color: c.textSecondary,
+                ),
+                const SizedBox(width: 8),
+                Text('Ниже', style: AppTypography.bodyDesktop(c)),
+              ],
+            ),
+          ),
+        if (widget.onDelete != null) ...<PopupMenuEntry<String>>[
+          if (widget.onMoveToSection != null ||
+              widget.onMoveUp != null ||
+              widget.onMoveDown != null)
+            const PopupMenuDivider(),
+          PopupMenuItem<String>(
+            value: 'delete',
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Icon(
+                  Icons.delete_outline_rounded,
+                  size: 16,
+                  color: c.semanticDanger,
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  'Удалить',
+                  style: AppTypography.bodyDesktop(c)
+                      .copyWith(color: c.semanticDanger),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ],
+      child: SizedBox(
+        width: 24,
+        height: 22,
+        child: Icon(
+          Icons.more_horiz_rounded,
+          size: 16,
+          color: c.textSecondary,
         ),
       ),
     );

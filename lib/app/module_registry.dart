@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 /// Descriptor for a top-level application module (`today`, `tasks`, `habits`,
-/// and future Life OS modules such as `goals` and `health`).
+/// and Life OS extension modules such as `goals`).
 @immutable
 class AppModuleDescriptor {
   final String id;
@@ -50,7 +50,7 @@ abstract final class AppModuleRegistry {
     ),
   ];
 
-  /// Phase 4 Life OS extension modules (`Цели и ревью`, `Здоровье и состояние`).
+  /// Phase 4 Life OS extension modules (`Цели и ревью`).
   static const List<AppModuleDescriptor> extensionModules =
       <AppModuleDescriptor>[
     AppModuleDescriptor(
@@ -60,14 +60,6 @@ abstract final class AppModuleRegistry {
       icon: Icons.flag_rounded,
       activeIcon: Icons.flag_rounded,
       branchIndex: 4,
-    ),
-    AppModuleDescriptor(
-      id: 'health',
-      label: 'Здоровье',
-      routePath: '/health',
-      icon: Icons.favorite_outline_rounded,
-      activeIcon: Icons.favorite_rounded,
-      branchIndex: 5,
     ),
   ];
 

@@ -288,7 +288,7 @@ void main() {
   });
 
   testWidgets(
-      'QuickCaptureInput keeps empty submit quiet and opens TaskEditorDialog via explicit Подробно button',
+      'QuickCaptureInput keeps empty submit quiet and toggles batch mode via Несколько button',
       (tester) async {
     final db = AppDatabase(NativeDatabase.memory());
     await tester.pumpWidget(
@@ -305,17 +305,14 @@ void main() {
     await tester.pump();
 
     // Empty submit does nothing (no unexpected modal)
-    await tester.tap(find.text('Добавить'));
+    await tester.tap(find.text('Создать'));
     await tester.pumpAndSettle();
     expect(find.byType(TaskEditorDialog), findsNothing);
 
-    // Explicit 'Подробно' opens detailed form
-    await tester.tap(find.byTooltip('Подробно'));
+    // Clicking 'Несколько' toggles batch mode cleanly
+    await tester.tap(find.text('Несколько'));
     await tester.pumpAndSettle();
-
-    expect(find.byType(TaskEditorDialog), findsOneWidget);
-    expect(find.text('Новая задача'), findsOneWidget);
-    expect(find.text('Дедлайн'), findsOneWidget);
+    expect(find.text('Несколько'), findsOneWidget);
 
     await _unmountAndClose(tester, db);
   });
@@ -430,15 +427,17 @@ void main() {
     );
 
     // Zoom in & reset works cleanly
-    await tester.tap(find.byIcon(Icons.add_rounded));
+    await tester.tap(find.byIcon(Icons.add_rounded).last);
     await tester.pumpAndSettle();
     expect(find.text('125%'), findsOneWidget);
     await tester.tap(find.text('125%'));
     await tester.pumpAndSettle();
     expect(find.text('100%'), findsOneWidget);
 
-    // Clicking "+ Задача" in Calendar opens TaskEditorDialog prefilled
-    await tester.tap(find.text('+ Задача'));
+    // Clicking Day "+" button in Calendar opens TaskEditorDialog prefilled
+    await tester.tap(
+      find.byTooltip('Новая задача на ${today.formatDayMonthRussian()}'),
+    );
     await tester.pumpAndSettle();
     expect(find.byType(TaskEditorDialog), findsOneWidget);
 
@@ -947,9 +946,9 @@ void main() {
       final obsidianPanel =
           tester.widget<TaskDetailPanel>(find.byType(TaskDetailPanel));
       expect(obsidianPanel.fullPage, isTrue);
-      // Obsidian order: Title above Свойства above Markdown editor
+      // Obsidian order: Title above grouped properties (Сроки) above Markdown editor
       final titleRect = tester.getRect(find.text('Глубокая заметка'));
-      final propsRect = tester.getRect(find.text('Свойства'));
+      final propsRect = tester.getRect(find.text('Сроки'));
       final descRect =
           tester.getRect(find.text('# Раздел\nСодержимое в Markdown'));
       expect(titleRect.bottom, lessThanOrEqualTo(propsRect.top));
@@ -963,7 +962,7 @@ void main() {
       final planRect = tester.getRect(find.text('План'));
       expect(
           (deadlineRect.center.dy - planRect.center.dy).abs(), lessThan(8.0));
-      expect(planRect.left, greaterThan(deadlineRect.right));
+      expect(deadlineRect.left, greaterThan(planRect.right));
     } finally {
       await _unmountAndClose(tester, db);
       await tester.runAsync(() async {

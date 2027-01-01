@@ -1,16 +1,84 @@
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:drift/drift.dart';
 
 import '../../../core/date/local_date.dart';
 import '../../../core/ordering/fractional_index.dart';
+import '../../../core/parser/quick_capture_batch.dart';
 import '../../../core/utils/uuid_v7.dart';
 import '../../../data/db/app_database.dart';
 import '../../../data/sync/sync_coordinator.dart';
 import '../../../data/sync/sync_event.dart';
 import '../../habits/domain/habit_models.dart';
+import '../../multiwork/multiwork_models.dart';
+import '../domain/mixed_value_model.dart';
+import '../domain/project_filter_config.dart';
 import '../domain/task_filter_config.dart';
 import '../domain/task_models.dart';
+
+/// Result of committing a batch of Quick Capture lines (§1).
+class BatchCaptureCommitResult {
+  final List<String> createdTaskIds;
+  final List<int> failedLineNumbers;
+  final Map<int, String> errorsByLine;
+  final bool deferredSync;
+  final int totalAttempted;
+
+  const BatchCaptureCommitResult({
+    required this.createdTaskIds,
+    this.failedLineNumbers = const <int>[],
+    this.errorsByLine = const <int, String>{},
+    this.deferredSync = false,
+    required this.totalAttempted,
+  });
+
+  bool get hasPartialFailure =>
+      createdTaskIds.isNotEmpty && failedLineNumbers.isNotEmpty;
+
+  String get summaryRu {
+    if (failedLineNumbers.isEmpty) {
+      return createdTaskIds.length == 1
+          ? 'Создана задача'
+          : 'Создано задач: ${createdTaskIds.length}';
+    }
+    return 'Создано ${createdTaskIds.length} из $totalAttempted';
+  }
+}
+
+/// Describes a concurrent modification conflict detected during bulk apply (§2).
+class BulkUpdateConflict {
+  final String taskId;
+  final String taskTitle;
+  final int expectedUpdatedAt;
+  final int actualUpdatedAt;
+
+  const BulkUpdateConflict({
+    required this.taskId,
+    required this.taskTitle,
+    required this.expectedUpdatedAt,
+    required this.actualUpdatedAt,
+  });
+}
+
+/// Result of executing [TaskRepository.applyBulkUpdate].
+class BulkUpdateResult {
+  final List<String> updatedTaskIds;
+  final List<String> skippedTaskIds;
+  final List<BulkUpdateConflict> conflicts;
+  final Map<String, String> errorsByTaskId;
+
+  const BulkUpdateResult({
+    required this.updatedTaskIds,
+    this.skippedTaskIds = const <String>[],
+    this.conflicts = const <BulkUpdateConflict>[],
+    this.errorsByTaskId = const <String, String>{},
+  });
+
+  bool get hasConflicts => conflicts.isNotEmpty;
+  bool get hasErrors => errorsByTaskId.isNotEmpty;
+  bool get isSuccess => conflicts.isEmpty && errorsByTaskId.isEmpty;
+}
 
 /// Outcome of moving a task between Eisenhower Matrix quadrants.
 class MatrixMoveResult {
@@ -312,6 +380,24 @@ class TaskRepository {
     ]);
   }
 
+  /// Persists and syncs a project's filter configuration via `projects.filter_json`.
+  Future<void> setProjectFilter(
+    String projectId,
+    ProjectFilterConfig config,
+  ) {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    return sync.mutate(
+      module: SyncModule.tasks,
+      entityType: SyncEntityType.project,
+      entityId: projectId,
+      op: SyncOp.patch,
+      fields: <String, Object?>{
+        'filterJson': config.hasActiveFilters ? config.toJsonString() : null,
+        'updatedAt': now,
+      },
+    );
+  }
+
   Future<void> deleteProject(String projectId) async {
     final now = DateTime.now().millisecondsSinceEpoch;
     final projectSections = await (db.select(db.sections)
@@ -401,8 +487,15 @@ class TaskRepository {
     return id;
   }
 
-  Future<void> deleteSection(String sectionId) async {
+  Future<void> deleteSection(
+    String sectionId, {
+    String? actorMemberId,
+    String? actorNickname,
+  }) async {
     final now = DateTime.now().millisecondsSinceEpoch;
+    final section = await (db.select(db.sections)
+          ..where((s) => s.id.equals(sectionId)))
+        .getSingleOrNull();
     final sectionTasks = await (db.select(db.tasks)
           ..where((t) => t.sectionId.equals(sectionId) & t.deletedAt.isNull()))
         .get();
@@ -423,6 +516,24 @@ class TaskRepository {
           fields: <String, Object?>{'sectionId': null, 'updatedAt': now},
         ),
     ]);
+    if (sectionTasks.isNotEmpty) {
+      final logicalId = UuidV7.generate();
+      for (final t in sectionTasks) {
+        await _recordActivity(
+          scopeProjectId: t.projectId,
+          scopeAreaId: t.areaId,
+          taskId: t.id,
+          taskTitle: t.title,
+          actorMemberId: actorMemberId,
+          actorNickname: actorNickname,
+          actionType: 'updated',
+          summaryRu:
+              'перенёс из удалённой секции «${section?.name ?? ''}» в «Без секции»',
+          occurredAt: now,
+          logicalChangeId: logicalId,
+        );
+      }
+    }
   }
 
   Future<void> deleteTag(String tagId) async {
@@ -517,6 +628,9 @@ class TaskRepository {
     RecurrenceRule? recurrence,
     String? reminderOffsetsJson,
     String? linkedHabitId,
+    String? assigneeMemberId,
+    String? creatorMemberId,
+    String? actorNickname,
   }) async {
     final last = await (db.select(db.tasks)
           ..where((t) => t.deletedAt.isNull())
@@ -538,13 +652,14 @@ class TaskRepository {
       effectiveAreaId = project?.areaId;
     }
 
+    final cleanTitle = title.trim();
     await sync.mutate(
       module: SyncModule.tasks,
       entityType: SyncEntityType.task,
       entityId: id,
       op: SyncOp.upsert,
       fields: <String, Object?>{
-        'title': title.trim(),
+        'title': cleanTitle,
         'descriptionMd': descriptionMd,
         'areaId': effectiveAreaId,
         'projectId': projectId,
@@ -560,6 +675,10 @@ class TaskRepository {
         'recurrenceJson': recurrence?.toJsonString(),
         'reminderOffsetsJson': reminderOffsetsJson,
         'linkedHabitId': linkedHabitId,
+        'assigneeMemberId': assigneeMemberId,
+        'creatorMemberId': creatorMemberId,
+        'completedByMemberId':
+            !isEvent && status.isClosed ? creatorMemberId : null,
         'sortOrder': sortOrder,
         'completedAt': !isEvent && status.isClosed ? now : null,
         'createdAt': now,
@@ -567,12 +686,216 @@ class TaskRepository {
         'deletedAt': null,
       },
     );
+    await _recordActivity(
+      scopeProjectId: projectId,
+      scopeAreaId: effectiveAreaId,
+      taskId: id,
+      taskTitle: cleanTitle,
+      actorMemberId: creatorMemberId,
+      actorNickname: actorNickname,
+      actionType: 'created',
+      summaryRu: isEvent ? 'создал событие' : 'создал задачу',
+      occurredAt: now,
+    );
     return id;
   }
 
-  Future<void> patchTask(String taskId, Map<String, Object?> fields) {
+  /// Creates multiple tasks from resolved Quick Capture batch lines in source order (§1).
+  ///
+  /// Handles case-insensitive tag creation/linking, partial-failure tracking,
+  /// and ActivityLog recording.
+  Future<BatchCaptureCommitResult> createTasksBatch(
+    List<CaptureLineItem> items, {
+    String? actorMemberId,
+    String? actorNickname,
+    Map<String, String>? tagColorTokens,
+    bool Function(String? projectId)? canCreateInProject,
+  }) async {
+    final candidates = items.where((i) => i.isTask).toList(growable: false);
+    if (candidates.isEmpty) {
+      return const BatchCaptureCommitResult(
+        createdTaskIds: <String>[],
+        totalAttempted: 0,
+      );
+    }
+
+    final createdIds = <String>[];
+    final failedLines = <int>[];
+    final errorsByLine = <int, String>{};
+    final logicalId = UuidV7.generate();
     final now = DateTime.now().millisecondsSinceEpoch;
-    return sync.mutate(
+
+    // Preload projects & tags to avoid N+1 lookups.
+    final projects = await (db.select(db.projects)
+          ..where((p) => p.deletedAt.isNull()))
+        .get();
+    final projectsById = <String, Project>{for (final p in projects) p.id: p};
+
+    final existingTags = await (db.select(db.tags)
+          ..where((t) => t.deletedAt.isNull()))
+        .get();
+    final tagIdByLowerName = <String, String>{
+      for (final t in existingTags) t.name.trim().toLowerCase(): t.id,
+    };
+
+    final lastTask = await (db.select(db.tasks)
+          ..where((t) => t.deletedAt.isNull())
+          ..orderBy([(t) => OrderingTerm.desc(t.sortOrder)])
+          ..limit(1))
+        .getSingleOrNull();
+    var cursorOrder = lastTask == null
+        ? FractionalIndex.initial()
+        : FractionalIndex.after(lastTask.sortOrder);
+
+    final deferredSync = sync.webDavConfig != null && sync.webDavConfig!.isValid;
+
+    for (var idx = 0; idx < candidates.length; idx++) {
+      final item = candidates[idx];
+      if (item.hasBlockingError) {
+        failedLines.add(item.lineNumber);
+        errorsByLine[item.lineNumber] =
+            item.issues.firstWhere((e) => e.isBlocking).messageRu;
+        continue;
+      }
+      if (item.title.trim().isEmpty) {
+        failedLines.add(item.lineNumber);
+        errorsByLine[item.lineNumber] = 'Пустое название задачи';
+        continue;
+      }
+      if (canCreateInProject != null && !canCreateInProject(item.projectId)) {
+        failedLines.add(item.lineNumber);
+        errorsByLine[item.lineNumber] = 'Нет права «Создаёт» в этом проекте';
+        continue;
+      }
+
+      try {
+        final taskId = UuidV7.generate();
+        final sortOrder = idx == 0 ? cursorOrder : FractionalIndex.after(cursorOrder);
+        cursorOrder = sortOrder;
+
+        final effectiveAreaId = item.areaId ??
+            (item.projectId != null ? projectsById[item.projectId!]?.areaId : null);
+        final status = TaskStatus.fromValue(item.status);
+        final cleanTitle = item.title.trim();
+
+        final specs = <MutationSpec>[
+          MutationSpec(
+            module: SyncModule.tasks,
+            entityType: SyncEntityType.task,
+            entityId: taskId,
+            op: SyncOp.upsert,
+            fields: <String, Object?>{
+              'title': cleanTitle,
+              'descriptionMd': null,
+              'areaId': effectiveAreaId,
+              'projectId': item.projectId,
+              'sectionId': item.sectionId,
+              'status': status.value,
+              'isImportant': item.isImportant,
+              'isUrgent': item.isUrgent,
+              'suppressAutoUrgent': false,
+              'isEvent': item.isEvent,
+              'scheduledDate': item.scheduledDate?.toIsoString(),
+              'scheduledTime': item.scheduledTime,
+              'deadline': item.deadline?.toIsoString(),
+              'recurrenceJson': null,
+              'reminderOffsetsJson': null,
+              'linkedHabitId': null,
+              'assigneeMemberId': null,
+              'creatorMemberId': actorMemberId,
+              'completedByMemberId':
+                  !item.isEvent && status.isClosed ? actorMemberId : null,
+              'sortOrder': sortOrder,
+              'completedAt': !item.isEvent && status.isClosed ? now : null,
+              'createdAt': now + idx,
+              'updatedAt': now + idx,
+              'deletedAt': null,
+            },
+          ),
+        ];
+
+        // Ensure tags case-insensitively and attach taskTag links.
+        for (final rawTag in item.tags) {
+          final cleanTag = rawTag.trim();
+          if (cleanTag.isEmpty) continue;
+          final lower = cleanTag.toLowerCase();
+          var tagId = tagIdByLowerName[lower];
+          if (tagId == null) {
+            tagId = UuidV7.generate();
+            tagIdByLowerName[lower] = tagId;
+            specs.add(
+              MutationSpec(
+                module: SyncModule.core,
+                entityType: SyncEntityType.tag,
+                entityId: tagId,
+                op: SyncOp.upsert,
+                fields: <String, Object?>{
+                  'name': cleanTag,
+                  'colorToken': tagColorTokens?[lower] ?? 'slate',
+                  'createdAt': now + idx,
+                  'deletedAt': null,
+                },
+              ),
+            );
+          }
+          specs.add(
+            MutationSpec(
+              module: SyncModule.tasks,
+              entityType: SyncEntityType.taskTag,
+              entityId: '$taskId:$tagId',
+              op: SyncOp.upsert,
+              fields: <String, Object?>{
+                'taskId': taskId,
+                'tagId': tagId,
+                'deletedAt': null,
+              },
+            ),
+          );
+        }
+
+        await sync.mutateBatch(specs);
+        await _recordActivity(
+          scopeProjectId: item.projectId,
+          scopeAreaId: effectiveAreaId,
+          taskId: taskId,
+          taskTitle: cleanTitle,
+          actorMemberId: actorMemberId,
+          actorNickname: actorNickname,
+          actionType: 'created',
+          summaryRu: item.isEvent ? 'создал событие' : 'создал задачу',
+          occurredAt: now + idx,
+          logicalChangeId: logicalId,
+        );
+        createdIds.add(taskId);
+      } catch (e) {
+        failedLines.add(item.lineNumber);
+        errorsByLine[item.lineNumber] = 'Не удалось сохранить: $e';
+      }
+    }
+
+    return BatchCaptureCommitResult(
+      createdTaskIds: createdIds,
+      failedLineNumbers: failedLines,
+      errorsByLine: errorsByLine,
+      deferredSync: deferredSync,
+      totalAttempted: candidates.length,
+    );
+  }
+
+  Future<void> patchTask(
+    String taskId,
+    Map<String, Object?> fields, {
+    String? actorMemberId,
+    String? actorNickname,
+    String? summaryOverrideRu,
+    bool skipActivityLog = false,
+  }) async {
+    final existing = skipActivityLog
+        ? null
+        : await (db.select(db.tasks)..where((t) => t.id.equals(taskId)))
+            .getSingleOrNull();
+    final now = DateTime.now().millisecondsSinceEpoch;
+    await sync.mutate(
       module: SyncModule.tasks,
       entityType: SyncEntityType.task,
       entityId: taskId,
@@ -582,11 +905,300 @@ class TaskRepository {
         'updatedAt': now,
       },
     );
+    if (!skipActivityLog && existing != null) {
+      final summary = summaryOverrideRu ?? await _summarizePatch(existing, fields);
+      if (summary != null) {
+        final actionType = _classifyPatchAction(existing, fields);
+        final nextProjectId = fields.containsKey('projectId')
+            ? fields['projectId'] as String?
+            : existing.projectId;
+        final nextAreaId = fields.containsKey('areaId')
+            ? fields['areaId'] as String?
+            : existing.areaId;
+        await _recordActivity(
+          scopeProjectId: nextProjectId,
+          scopeAreaId: nextAreaId,
+          taskId: existing.id,
+          taskTitle: (fields['title'] as String?) ?? existing.title,
+          actorMemberId: actorMemberId,
+          actorNickname: actorNickname,
+          actionType: actionType,
+          summaryRu: summary,
+          diffJson: _safeEncodeDiff(fields),
+          occurredAt: now,
+        );
+      }
+    }
   }
 
-  Future<void> deleteTask(String taskId) {
+  /// Applies a staged [TaskBulkFieldDraft] to a frozen set of tasks with
+  /// revision checks, permission hooks, completion transitions, and ActivityLogs (§2).
+  Future<BulkUpdateResult> applyBulkUpdate({
+    required List<Task> tasks,
+    required TaskBulkFieldDraft draft,
+    Map<String, int>? expectedUpdatedAtByTaskId,
+    MultiworkAccessEvaluator Function(String? projectId)? accessForProject,
+    String? actorMemberId,
+    String? actorNickname,
+    LocalDate? today,
+  }) async {
+    if (tasks.isEmpty || !draft.hasChanges) {
+      return const BulkUpdateResult(updatedTaskIds: <String>[]);
+    }
+
+    final conflicts = <BulkUpdateConflict>[];
+    final errors = <String, String>{};
+    final updated = <String>[];
+    final skipped = <String>[];
     final now = DateTime.now().millisecondsSinceEpoch;
-    return sync.mutate(
+    final logicalId = UuidV7.generate();
+    final completionDay = today ?? LocalDate.today();
+
+    final ids = tasks.map((t) => t.id).toList(growable: false);
+    final freshRows =
+        await (db.select(db.tasks)..where((t) => t.id.isIn(ids))).get();
+    final freshById = <String, Task>{for (final t in freshRows) t.id: t};
+
+    // Detect concurrent modification conflicts before committing any task.
+    if (expectedUpdatedAtByTaskId != null) {
+      for (final task in tasks) {
+        final fresh = freshById[task.id];
+        final expected = expectedUpdatedAtByTaskId[task.id];
+        if (fresh == null || fresh.deletedAt != null) {
+          errors[task.id] = 'Задача была удалена';
+          continue;
+        }
+        if (expected != null && fresh.updatedAt != expected) {
+          conflicts.add(
+            BulkUpdateConflict(
+              taskId: task.id,
+              taskTitle: fresh.title,
+              expectedUpdatedAt: expected,
+              actualUpdatedAt: fresh.updatedAt,
+            ),
+          );
+        }
+      }
+      if (conflicts.isNotEmpty) {
+        return BulkUpdateResult(
+          updatedTaskIds: const <String>[],
+          conflicts: conflicts,
+          errorsByTaskId: errors,
+        );
+      }
+    }
+
+    final projects = await (db.select(db.projects)
+          ..where((p) => p.deletedAt.isNull()))
+        .get();
+    final projectsById = <String, Project>{for (final p in projects) p.id: p};
+
+    for (final original in tasks) {
+      final task = freshById[original.id];
+      if (task == null || task.deletedAt != null) {
+        skipped.add(original.id);
+        continue;
+      }
+
+      final access = accessForProject?.call(task.projectId) ??
+          const MultiworkAccessEvaluator.solo();
+      if (!access.canEdit &&
+          !(draft.assigneeMemberId.isDirty &&
+              draft.touchedFieldKeys.length == 1 &&
+              access.canAssign)) {
+        errors[task.id] = 'Нет права «Редактирует»';
+        continue;
+      }
+      if (draft.assigneeMemberId.isDirty && !access.canAssign) {
+        errors[task.id] = 'Нет права «Назначает исполнителя»';
+        continue;
+      }
+
+      try {
+        // Handle completion status transition through domain helper for
+        // recurring archive + next cycle + linked habit trigger.
+        if (draft.status.isSet &&
+            draft.status.value == TaskStatus.done &&
+            !TaskStatus.fromValue(task.status).isClosed &&
+            !task.isEvent) {
+          await toggleTaskCompletion(
+            task,
+            today: completionDay,
+            actorMemberId: actorMemberId,
+            actorNickname: actorNickname,
+            logicalChangeId: logicalId,
+          );
+        }
+
+        final patch = <String, Object?>{};
+        if (draft.status.isSet &&
+            !(draft.status.value == TaskStatus.done &&
+                !TaskStatus.fromValue(task.status).isClosed &&
+                !task.isEvent)) {
+          final nextStatus = draft.status.value!;
+          patch['status'] = nextStatus.value;
+          if (nextStatus.isClosed) {
+            patch['completedAt'] = now;
+            patch['completedByMemberId'] = actorMemberId;
+          } else {
+            patch['completedAt'] = null;
+            patch['completedByMemberId'] = null;
+          }
+        }
+        if (draft.scheduledDate.isSet) {
+          patch['scheduledDate'] = draft.scheduledDate.value!.toIsoString();
+        } else if (draft.scheduledDate.isClear) {
+          patch['scheduledDate'] = null;
+        }
+        if (draft.scheduledTime.isSet) {
+          patch['scheduledTime'] = draft.scheduledTime.value;
+        } else if (draft.scheduledTime.isClear) {
+          patch['scheduledTime'] = null;
+        }
+        if (draft.deadline.isSet) {
+          patch['deadline'] = draft.deadline.value!.toIsoString();
+          patch['suppressAutoUrgent'] = false;
+        } else if (draft.deadline.isClear) {
+          patch['deadline'] = null;
+        }
+        if (draft.projectId.isSet) {
+          final nextProjId = draft.projectId.value!;
+          patch['projectId'] = nextProjId;
+          final proj = projectsById[nextProjId];
+          if (proj != null && !draft.areaId.isDirty) {
+            patch['areaId'] = proj.areaId;
+          }
+        } else if (draft.projectId.isClear) {
+          patch['projectId'] = null;
+          if (!draft.sectionId.isDirty) {
+            patch['sectionId'] = null;
+          }
+        }
+        if (draft.sectionId.isSet) {
+          patch['sectionId'] = draft.sectionId.value;
+        } else if (draft.sectionId.isClear) {
+          patch['sectionId'] = null;
+        }
+        if (draft.areaId.isSet) {
+          patch['areaId'] = draft.areaId.value;
+        } else if (draft.areaId.isClear) {
+          patch['areaId'] = null;
+        }
+        if (draft.assigneeMemberId.isSet) {
+          patch['assigneeMemberId'] = draft.assigneeMemberId.value;
+        } else if (draft.assigneeMemberId.isClear) {
+          patch['assigneeMemberId'] = null;
+        }
+        if (draft.linkedHabitId.isSet) {
+          patch['linkedHabitId'] = draft.linkedHabitId.value;
+        } else if (draft.linkedHabitId.isClear) {
+          patch['linkedHabitId'] = null;
+        }
+        if (draft.isImportant.isSet) {
+          patch['isImportant'] = draft.isImportant.value;
+        }
+        if (draft.isUrgent.isSet) {
+          patch['isUrgent'] = draft.isUrgent.value;
+        }
+        if (draft.suppressAutoUrgent.isSet) {
+          patch['suppressAutoUrgent'] = draft.suppressAutoUrgent.value;
+        }
+        if (draft.recurrenceJson.isSet) {
+          patch['recurrenceJson'] = draft.recurrenceJson.value;
+        } else if (draft.recurrenceJson.isClear) {
+          patch['recurrenceJson'] = null;
+        }
+        if (draft.reminderOffsets.isSet) {
+          final offsets = draft.reminderOffsets.value;
+          patch['reminderOffsetsJson'] = offsets == null
+              ? null
+              : TaskReminderHelper.encodeOffsets(offsets);
+        } else if (draft.reminderOffsets.isClear) {
+          patch['reminderOffsetsJson'] = null;
+        }
+
+        final specs = <MutationSpec>[];
+        if (patch.isNotEmpty) {
+          specs.add(
+            MutationSpec(
+              module: SyncModule.tasks,
+              entityType: SyncEntityType.task,
+              entityId: task.id,
+              op: SyncOp.patch,
+              fields: <String, Object?>{
+                ...patch,
+                'updatedAt': now,
+              },
+            ),
+          );
+        }
+
+        for (final entry in draft.tagDeltas.entries) {
+          specs.add(
+            MutationSpec(
+              module: SyncModule.tasks,
+              entityType: SyncEntityType.taskTag,
+              entityId: '${task.id}:${entry.key}',
+              op: entry.value ? SyncOp.upsert : SyncOp.delete,
+              fields: <String, Object?>{
+                'taskId': task.id,
+                'tagId': entry.key,
+                'deletedAt': entry.value ? null : now,
+              },
+            ),
+          );
+        }
+
+        if (specs.isNotEmpty) {
+          await sync.mutateBatch(specs);
+          final summary = await _summarizePatch(task, patch) ??
+              (draft.tagDeltas.isNotEmpty ? 'изменил теги' : 'изменил задачу');
+          final nextProjectId = patch.containsKey('projectId')
+              ? patch['projectId'] as String?
+              : task.projectId;
+          final nextAreaId = patch.containsKey('areaId')
+              ? patch['areaId'] as String?
+              : task.areaId;
+          await _recordActivity(
+            scopeProjectId: nextProjectId,
+            scopeAreaId: nextAreaId,
+            taskId: task.id,
+            taskTitle: task.title,
+            actorMemberId: actorMemberId,
+            actorNickname: actorNickname,
+            actionType: _classifyPatchAction(task, patch),
+            summaryRu: summary,
+            diffJson: _safeEncodeDiff(patch),
+            occurredAt: now,
+            logicalChangeId: logicalId,
+          );
+        }
+
+        updated.add(task.id);
+      } catch (e) {
+        errors[task.id] = 'Не удалось сохранить: $e';
+      }
+    }
+
+    return BulkUpdateResult(
+      updatedTaskIds: updated,
+      skippedTaskIds: skipped,
+      conflicts: conflicts,
+      errorsByTaskId: errors,
+    );
+  }
+
+  Future<void> deleteTask(
+    String taskId, {
+    String? actorMemberId,
+    String? actorNickname,
+    String? logicalChangeId,
+  }) async {
+    final existing = await (db.select(db.tasks)
+          ..where((t) => t.id.equals(taskId)))
+        .getSingleOrNull();
+    final now = DateTime.now().millisecondsSinceEpoch;
+    await sync.mutate(
       module: SyncModule.tasks,
       entityType: SyncEntityType.task,
       entityId: taskId,
@@ -596,11 +1208,32 @@ class TaskRepository {
         'updatedAt': now,
       },
     );
+    if (existing != null) {
+      await _recordActivity(
+        scopeProjectId: existing.projectId,
+        scopeAreaId: existing.areaId,
+        taskId: existing.id,
+        taskTitle: existing.title,
+        actorMemberId: actorMemberId,
+        actorNickname: actorNickname,
+        actionType: 'deleted',
+        summaryRu: 'удалил задачу',
+        occurredAt: now,
+        logicalChangeId: logicalChangeId,
+      );
+    }
   }
 
-  Future<void> restoreDeletedTask(String taskId) {
+  Future<void> restoreDeletedTask(
+    String taskId, {
+    String? actorMemberId,
+    String? actorNickname,
+  }) async {
+    final existing = await (db.select(db.tasks)
+          ..where((t) => t.id.equals(taskId)))
+        .getSingleOrNull();
     final now = DateTime.now().millisecondsSinceEpoch;
-    return sync.mutate(
+    await sync.mutate(
       module: SyncModule.tasks,
       entityType: SyncEntityType.task,
       entityId: taskId,
@@ -610,6 +1243,19 @@ class TaskRepository {
         'updatedAt': now,
       },
     );
+    if (existing != null) {
+      await _recordActivity(
+        scopeProjectId: existing.projectId,
+        scopeAreaId: existing.areaId,
+        taskId: existing.id,
+        taskTitle: existing.title,
+        actorMemberId: actorMemberId,
+        actorNickname: actorNickname,
+        actionType: 'updated',
+        summaryRu: 'восстановил задачу',
+        occurredAt: now,
+      );
+    }
   }
 
   /// Toggles task completion, handling recurring tasks by archiving the
@@ -617,6 +1263,9 @@ class TaskRepository {
   Future<void> toggleTaskCompletion(
     Task task, {
     LocalDate? today,
+    String? actorMemberId,
+    String? actorNickname,
+    String? logicalChangeId,
   }) async {
     if (task.isEvent) return;
     final currentStatus = TaskStatus.fromValue(task.status);
@@ -624,10 +1273,17 @@ class TaskRepository {
     final completionDay = today ?? LocalDate.today();
 
     if (currentStatus.isClosed) {
-      await patchTask(task.id, <String, Object?>{
-        'status': TaskStatus.todo.value,
-        'completedAt': null,
-      });
+      await patchTask(
+        task.id,
+        <String, Object?>{
+          'status': TaskStatus.todo.value,
+          'completedAt': null,
+          'completedByMemberId': null,
+        },
+        actorMemberId: actorMemberId,
+        actorNickname: actorNickname,
+        summaryOverrideRu: 'вернул в работу',
+      );
       return;
     }
 
@@ -642,6 +1298,7 @@ class TaskRepository {
           fields: <String, Object?>{
             'status': TaskStatus.done.value,
             'completedAt': now,
+            'completedByMemberId': actorMemberId,
             'updatedAt': now,
           },
         ),
@@ -652,6 +1309,18 @@ class TaskRepository {
         ),
       ];
       await sync.mutateBatch(specs);
+      await _recordActivity(
+        scopeProjectId: task.projectId,
+        scopeAreaId: task.areaId,
+        taskId: task.id,
+        taskTitle: task.title,
+        actorMemberId: actorMemberId,
+        actorNickname: actorNickname,
+        actionType: 'completed',
+        summaryRu: 'выполнил задачу',
+        occurredAt: now,
+        logicalChangeId: logicalChangeId,
+      );
       return;
     }
 
@@ -690,6 +1359,9 @@ class TaskRepository {
           'deadline': task.deadline,
           'recurrenceJson': null,
           'linkedHabitId': task.linkedHabitId,
+          'assigneeMemberId': task.assigneeMemberId,
+          'creatorMemberId': task.creatorMemberId,
+          'completedByMemberId': actorMemberId,
           'sortOrder': task.sortOrder,
           'completedAt': now,
           'createdAt': now,
@@ -709,6 +1381,7 @@ class TaskRepository {
           'deadline': next.nextDeadline?.toIsoString(),
           'suppressAutoUrgent': false,
           'completedAt': null,
+          'completedByMemberId': null,
           'updatedAt': now,
         },
       ),
@@ -730,6 +1403,18 @@ class TaskRepository {
     ];
 
     await sync.mutateBatch(specs);
+    await _recordActivity(
+      scopeProjectId: task.projectId,
+      scopeAreaId: task.areaId,
+      taskId: task.id,
+      taskTitle: task.title,
+      actorMemberId: actorMemberId,
+      actorNickname: actorNickname,
+      actionType: 'completed',
+      summaryRu: 'выполнил повторяющуюся задачу',
+      occurredAt: now,
+      logicalChangeId: logicalChangeId,
+    );
   }
 
   Future<List<MutationSpec>> _linkedHabitSpecs(
@@ -897,16 +1582,205 @@ class TaskRepository {
 
   // --- Reordering & Eisenhower Matrix ---
 
-  /// Updates a task's fractional [newSortOrder] along with optional [extraFields].
+  /// Updates a task's fractional [newSortOrder] along with optional [sectionId]
+  /// and [extraFields], logging section moves to [ActivityLogs].
   Future<void> reorderTask({
     required String taskId,
     required String newSortOrder,
+    String? sectionId,
+    bool updateSectionId = false,
     Map<String, Object?> extraFields = const <String, Object?>{},
-  }) {
-    return patchTask(taskId, <String, Object?>{
+    String? actorMemberId,
+    String? actorNickname,
+  }) async {
+    final fields = <String, Object?>{
       ...extraFields,
+      if (updateSectionId) 'sectionId': sectionId,
       'sortOrder': newSortOrder,
-    });
+    };
+    final sectionChanged =
+        updateSectionId || extraFields.containsKey('sectionId');
+    await patchTask(
+      taskId,
+      fields,
+      actorMemberId: actorMemberId,
+      actorNickname: actorNickname,
+      skipActivityLog: !sectionChanged && extraFields.isEmpty,
+    );
+  }
+
+  /// Formats tasks as clean Markdown for Bulk Copy `.md` (§2).
+  static String formatTasksAsMarkdown(
+    List<Task> tasks, {
+    Map<String, Project>? projectsById,
+    Map<String, List<Tag>>? tagsByTaskId,
+    LocalDate? relativeTo,
+    bool Function(Task task)? canIncludeMetadata,
+  }) {
+    final ref = relativeTo ?? LocalDate.today();
+    final buffer = StringBuffer();
+    for (var i = 0; i < tasks.length; i++) {
+      final t = tasks[i];
+      final status = TaskStatus.fromValue(t.status);
+      final checkbox = status == TaskStatus.done ? '[x]' : '[ ]';
+      final escapedTitle = _escapeMarkdownTitle(t.title);
+      final parts = <String>['- $checkbox $escapedTitle'];
+
+      if (status == TaskStatus.cancelled) {
+        parts.add('Отменено');
+      }
+
+      final allowMeta = canIncludeMetadata == null || canIncludeMetadata(t);
+      if (allowMeta) {
+        final sched = LocalDate.tryParse(t.scheduledDate);
+        if (sched != null) {
+          parts.add('План: ${sched.formatDayMonthRussian()}');
+        }
+        final dead = LocalDate.tryParse(t.deadline);
+        if (dead != null) {
+          final prefix = dead < ref ? 'Просрочено: ' : 'До: ';
+          parts.add('$prefix${dead.formatDayMonthRussian()}');
+        }
+        if (t.scheduledTime != null && t.scheduledTime!.trim().isNotEmpty) {
+          parts.add(t.scheduledTime!.trim());
+        }
+        final proj =
+            (t.projectId != null && projectsById != null)
+                ? projectsById[t.projectId!]
+                : null;
+        final tags =
+            tagsByTaskId != null ? (tagsByTaskId[t.id] ?? const <Tag>[]) : const <Tag>[];
+        final contextParts = <String>[
+          if (proj != null) '@${proj.name}',
+          for (final tag in tags) '#${tag.name}',
+        ];
+        if (contextParts.isNotEmpty) {
+          parts.add(contextParts.join(' '));
+        }
+      }
+
+      if (i > 0) buffer.writeln();
+      buffer.write(parts.join(' · '));
+    }
+    return buffer.toString();
+  }
+
+  static String _escapeMarkdownTitle(String raw) {
+    final folded = raw.replaceAll(RegExp(r'[\r\n]+'), ' ').trim();
+    return folded
+        .replaceAll(r'\', r'\\')
+        .replaceAll('[', r'\[')
+        .replaceAll(']', r'\]')
+        .replaceAll('*', r'\*')
+        .replaceAll('_', r'\_')
+        .replaceAll('`', r'\`');
+  }
+
+  Future<void> _recordActivity({
+    required String? scopeProjectId,
+    required String? scopeAreaId,
+    required String taskId,
+    required String taskTitle,
+    required String? actorMemberId,
+    required String? actorNickname,
+    required String actionType,
+    required String summaryRu,
+    String? diffJson,
+    required int occurredAt,
+    String? logicalChangeId,
+  }) async {
+    try {
+      await db.into(db.activityLogs).insert(
+            ActivityLogsCompanion.insert(
+              id: UuidV7.generate(),
+              scopeProjectId: Value(scopeProjectId),
+              scopeAreaId: Value(scopeAreaId),
+              taskId: taskId,
+              taskTitle: taskTitle,
+              actorMemberId: Value(actorMemberId),
+              actorNickname: Value(actorNickname),
+              actionType: actionType,
+              summaryRu: summaryRu,
+              diffJson: Value(diffJson),
+              occurredAt: occurredAt,
+              logicalChangeId: logicalChangeId ?? UuidV7.generate(),
+            ),
+          );
+    } catch (_) {
+      // Activity log write failure must never block core task mutations.
+    }
+  }
+
+  String _classifyPatchAction(Task existing, Map<String, Object?> fields) {
+    if (fields.containsKey('status')) {
+      final prev = TaskStatus.fromValue(existing.status);
+      final next = TaskStatus.fromValue(fields['status'] as String?);
+      if (next == TaskStatus.done && prev != TaskStatus.done) {
+        return 'completed';
+      }
+    }
+    return 'updated';
+  }
+
+  Future<String?> _summarizePatch(
+    Task existing,
+    Map<String, Object?> fields,
+  ) async {
+    final parts = <String>[];
+    if (fields.containsKey('deadline') && fields['deadline'] != existing.deadline) {
+      final from = LocalDate.tryParse(existing.deadline)?.formatDayMonthRussian() ?? '—';
+      final to = LocalDate.tryParse(fields['deadline'] as String?)?.formatDayMonthRussian() ?? '—';
+      parts.add('изменил дедлайн $from → $to');
+    }
+    if (fields.containsKey('scheduledDate') &&
+        fields['scheduledDate'] != existing.scheduledDate) {
+      final from =
+          LocalDate.tryParse(existing.scheduledDate)?.formatDayMonthRussian() ?? '—';
+      final to = LocalDate.tryParse(fields['scheduledDate'] as String?)
+              ?.formatDayMonthRussian() ??
+          '—';
+      parts.add('изменил план $from → $to');
+    }
+    if (fields.containsKey('sectionId') &&
+        fields['sectionId'] != existing.sectionId) {
+      final secId = fields['sectionId'] as String?;
+      if (secId == null) {
+        parts.add('перенёс в «Без секции»');
+      } else {
+        final sec = await (db.select(db.sections)..where((s) => s.id.equals(secId)))
+            .getSingleOrNull();
+        parts.add('перенёс в секцию «${sec?.name ?? secId}»');
+      }
+    }
+    if (fields.containsKey('assigneeMemberId') &&
+        fields['assigneeMemberId'] != existing.assigneeMemberId) {
+      final nextId = fields['assigneeMemberId'] as String?;
+      if (nextId == null) {
+        parts.add('снял исполнителя');
+      } else {
+        final m = await (db.select(db.projectMembers)
+              ..where((row) => row.id.equals(nextId)))
+            .getSingleOrNull();
+        parts.add('назначил @${m?.nickname ?? nextId}');
+      }
+    }
+    if (fields.containsKey('status') && fields['status'] != existing.status) {
+      final next = TaskStatus.fromValue(fields['status'] as String?);
+      parts.add('статус → «${next.label}»');
+    }
+    if (parts.isNotEmpty) return parts.join(', ');
+    if (fields.keys.every((k) => k == 'sortOrder' || k == 'updatedAt')) {
+      return null;
+    }
+    return 'обновил задачу';
+  }
+
+  String? _safeEncodeDiff(Map<String, Object?> fields) {
+    try {
+      return jsonEncode(fields);
+    } catch (_) {
+      return null;
+    }
   }
 
   /// Moves [task] to a target Eisenhower quadrant (`isImportant`, `isUrgent`),
