@@ -4,6 +4,7 @@
 #include <flutter/standard_method_codec.h>
 #include <winrt/Windows.UI.Notifications.h>
 
+#include "app_identity.h"
 #include "flutter/generated_plugin_registrant.h"
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
@@ -42,7 +43,7 @@ bool FlutterWindow::OnCreate() {
         try {
           using namespace winrt::Windows::UI::Notifications;
           const auto notifier = ToastNotificationManager::CreateToastNotifier(
-              L"dev.personal.Organizer");
+              kAppUserModelId);
           std::string status;
           switch (notifier.Setting()) {
             case NotificationSetting::Enabled: status = "enabled"; break;
