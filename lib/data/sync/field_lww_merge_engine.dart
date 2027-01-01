@@ -33,6 +33,8 @@ class FieldLwwMergeEngine {
     SyncEntityType.appSettings,
     SyncEntityType.project,
     SyncEntityType.section,
+    SyncEntityType.projectMember,
+    SyncEntityType.activityLog,
     SyncEntityType.task,
     SyncEntityType.subtask,
     SyncEntityType.taskTag,
@@ -232,6 +234,10 @@ class FieldLwwMergeEngine {
         await _applyProject(entityId, fields, epochMs);
       case SyncEntityType.section:
         await _applySection(entityId, fields, epochMs);
+      case SyncEntityType.projectMember:
+        await _applyProjectMember(entityId, fields, epochMs);
+      case SyncEntityType.activityLog:
+        await _applyActivityLog(entityId, fields, epochMs);
       case SyncEntityType.task:
         await _applyTask(entityId, fields, epochMs);
       case SyncEntityType.subtask:
@@ -439,6 +445,78 @@ class FieldLwwMergeEngine {
       await (db.update(db.sections)..where((t) => t.id.equals(id)))
           .write(companion);
     }
+  }
+
+  Future<void> _applyProjectMember(
+    String id,
+    Map<String, Object?> f,
+    int epochMs,
+  ) async {
+    final existing = await (db.select(db.projectMembers)
+          ..where((t) => t.id.equals(id)))
+        .getSingleOrNull();
+    final companion = ProjectMembersCompanion(
+      id: Value(id),
+      projectId: _str(f, 'projectId', fallback: existing == null ? '' : null),
+      nickname: _str(f, 'nickname', fallback: existing == null ? '' : null),
+      isOwner: _bool(f, 'isOwner'),
+      canViewOthers: _bool(f, 'canViewOthers'),
+      canCreate: _bool(f, 'canCreate'),
+      canEdit: _bool(f, 'canEdit'),
+      canDelete: _bool(f, 'canDelete'),
+      canAssign: _bool(f, 'canAssign'),
+      canManageSections: _bool(f, 'canManageSections'),
+      inviteVersion: _int(f, 'inviteVersion', fallback: existing == null ? 1 : null),
+      isRemoved: _bool(f, 'isRemoved'),
+      createdAt: _int(f, 'createdAt', fallback: existing == null ? epochMs : null),
+      updatedAt: _int(f, 'updatedAt', fallback: existing == null ? epochMs : null),
+    );
+    if (existing == null) {
+      await db.into(db.projectMembers).insert(companion);
+    } else {
+      await (db.update(db.projectMembers)..where((t) => t.id.equals(id)))
+          .write(companion);
+    }
+  }
+
+  Future<void> _applyActivityLog(
+    String id,
+    Map<String, Object?> f,
+    int epochMs,
+  ) async {
+    // Activity log entries are immutable — insert only if absent.
+    final taskId = f['taskId'] is String ? f['taskId'] as String : '';
+    if (taskId.isEmpty) return;
+    final companion = ActivityLogsCompanion.insert(
+      id: id,
+      scopeProjectId: Value(
+        f['scopeProjectId'] is String ? f['scopeProjectId'] as String : null,
+      ),
+      scopeAreaId: Value(
+        f['scopeAreaId'] is String ? f['scopeAreaId'] as String : null,
+      ),
+      taskId: taskId,
+      taskTitle: f['taskTitle'] is String ? f['taskTitle'] as String : '',
+      actorMemberId: Value(
+        f['actorMemberId'] is String ? f['actorMemberId'] as String : null,
+      ),
+      actorNickname: Value(
+        f['actorNickname'] is String ? f['actorNickname'] as String : null,
+      ),
+      actionType:
+          f['actionType'] is String ? f['actionType'] as String : 'updated',
+      summaryRu: f['summaryRu'] is String ? f['summaryRu'] as String : '',
+      diffJson: Value(f['diffJson'] is String ? f['diffJson'] as String : null),
+      occurredAt:
+          f['occurredAt'] is num ? (f['occurredAt'] as num).toInt() : epochMs,
+      logicalChangeId: f['logicalChangeId'] is String &&
+              (f['logicalChangeId'] as String).isNotEmpty
+          ? f['logicalChangeId'] as String
+          : id,
+    );
+    await db
+        .into(db.activityLogs)
+        .insert(companion, mode: InsertMode.insertOrIgnore);
   }
 
   Future<void> _applyTask(

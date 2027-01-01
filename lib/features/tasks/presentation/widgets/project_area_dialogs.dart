@@ -11,6 +11,7 @@ import '../../../../app/theme/app_spacing.dart';
 import '../../../../app/theme/app_typography.dart';
 import '../../../../core/widgets/widgets.dart';
 import '../../../../data/db/app_database.dart';
+import '../../../../data/sync/sync_status.dart';
 import '../../../../data/sync/webdav_client.dart';
 import '../../../multiwork/multiwork_models.dart';
 import '../../../multiwork/multiwork_providers.dart';
@@ -1643,6 +1644,10 @@ class _ProjectSettingsDialogState extends ConsumerState<ProjectSettingsDialog> {
   String _lastTestMessage = 'Не проверено';
   int _webDavTestGeneration = 0;
 
+  bool _syncingProject = false;
+  bool? _lastSyncOk;
+  String? _lastSyncMessage;
+
   // Members draft
   List<_DraftMember> _draftMembers = <_DraftMember>[];
   bool _membersInitialized = false;
@@ -1882,6 +1887,77 @@ class _ProjectSettingsDialogState extends ConsumerState<ProjectSettingsDialog> {
         _testingWebDav = false;
         _lastTestOk = false;
         _lastTestMessage = 'Сервер не отвечает';
+      });
+    }
+  }
+
+  Future<void> _testMemberWebDavConnection(
+    ProjectWebDavConfigModel? config,
+  ) async {
+    if (config == null || !config.isComplete) {
+      setState(() {
+        _lastTestOk = false;
+        _lastTestMessage = 'Настройки WebDAV не найдены';
+      });
+      return;
+    }
+    final gen = ++_webDavTestGeneration;
+    setState(() {
+      _testingWebDav = true;
+      _lastTestOk = null;
+      _lastTestMessage = 'Проверяем…';
+    });
+    try {
+      final res = await ref
+          .read(projectWebDavServiceProvider)
+          .testConnection(config, ensureFolder: false);
+      if (!mounted || gen != _webDavTestGeneration) return;
+      setState(() {
+        _testingWebDav = false;
+        _lastTestOk = res.ok;
+        _lastTestMessage = res.messageRu;
+      });
+    } catch (_) {
+      if (!mounted || gen != _webDavTestGeneration) return;
+      setState(() {
+        _testingWebDav = false;
+        _lastTestOk = false;
+        _lastTestMessage = 'Сервер не отвечает';
+      });
+    }
+  }
+
+  Future<void> _syncProjectNow() async {
+    if (_syncingProject) return;
+    setState(() {
+      _syncingProject = true;
+      _lastSyncOk = null;
+      _lastSyncMessage = 'Синхронизация…';
+    });
+    try {
+      final snap = await ref
+          .read(projectSyncCoordinatorProvider)
+          .syncProject(widget.project.id);
+      if (!mounted) return;
+      setState(() {
+        _syncingProject = false;
+        if (snap.state == SyncConnectionState.synced) {
+          _lastSyncOk = true;
+          _lastSyncMessage = 'Синхронизировано';
+        } else if (snap.state == SyncConnectionState.error) {
+          _lastSyncOk = false;
+          _lastSyncMessage = snap.errorMessage ?? 'Ошибка синхронизации';
+        } else {
+          _lastSyncOk = null;
+          _lastSyncMessage = snap.label;
+        }
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _syncingProject = false;
+        _lastSyncOk = false;
+        _lastSyncMessage = 'Ошибка синхронизации';
       });
     }
   }
@@ -2184,6 +2260,12 @@ class _ProjectSettingsDialogState extends ConsumerState<ProjectSettingsDialog> {
               );
             }
           }
+
+          unawaited(
+            ref
+                .read(projectSyncCoordinatorProvider)
+                .syncProject(widget.project.id),
+          );
         } else if (widget.project.isMultiwork) {
           await repo.disableMultiwork(widget.project.id);
         }
@@ -2821,6 +2903,50 @@ class _ProjectSettingsDialogState extends ConsumerState<ProjectSettingsDialog> {
         Divider(color: c.borderSubtle, height: 1),
         const SizedBox(height: AppSpacing.md),
         _PreviewMetaRow(label: 'WebDAV', value: host),
+        const SizedBox(height: 6),
+        _PreviewMetaRow(
+          label: 'Папка проекта',
+          value: ProjectWebDavConfigModel.displayFolderForProject(
+            widget.project.id,
+          ),
+        ),
+        const SizedBox(height: AppSpacing.md),
+        Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: AppSpacing.sm,
+          runSpacing: AppSpacing.sm,
+          children: <Widget>[
+            AppButton(
+              label: _testingWebDav ? 'Проверяем…' : 'Проверить соединение',
+              variant: AppButtonVariant.secondary,
+              onPressed: (_testingWebDav || _syncingProject)
+                  ? null
+                  : () => _testMemberWebDavConnection(teamState.webDavConfig),
+            ),
+            AppButton(
+              label: _syncingProject ? 'Синхронизация…' : 'Синхронизировать',
+              variant: AppButtonVariant.secondary,
+              onPressed:
+                  (_testingWebDav || _syncingProject) ? null : _syncProjectNow,
+            ),
+          ],
+        ),
+        if (_testingWebDav || _lastTestOk != null || _lastTestMessage != 'Не проверено') ...<Widget>[
+          const SizedBox(height: AppSpacing.sm),
+          _WebDavStatusInline(
+            testing: _testingWebDav,
+            ok: _lastTestOk,
+            message: _lastTestMessage,
+          ),
+        ],
+        if (_lastSyncMessage != null) ...<Widget>[
+          const SizedBox(height: 6),
+          _WebDavStatusInline(
+            testing: _syncingProject,
+            ok: _lastSyncOk,
+            message: _lastSyncMessage!,
+          ),
+        ],
         const SizedBox(height: AppSpacing.md),
         Text('Участники', style: AppTypography.sectionTitle(c)),
         const SizedBox(height: 6),

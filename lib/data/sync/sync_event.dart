@@ -29,6 +29,8 @@ abstract final class SyncEntityType {
   static const String appSettings = 'app_settings';
   static const String project = 'project';
   static const String section = 'section';
+  static const String projectMember = 'project_member';
+  static const String activityLog = 'activity_log';
   static const String task = 'task';
   static const String subtask = 'subtask';
   static const String taskTag = 'task_tag';

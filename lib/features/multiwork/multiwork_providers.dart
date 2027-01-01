@@ -6,7 +6,46 @@ import '../../data/sync/sync_providers.dart';
 import '../tasks/presentation/tasks_providers.dart';
 import 'multiwork_models.dart';
 import 'multiwork_repository.dart';
+import 'project_sync_service.dart';
 import 'project_webdav_service.dart';
+
+export 'project_sync_service.dart'
+    show ProjectSyncCoordinator, ProjectSyncStatusSnapshot;
+
+/// Riverpod notifier holding the live aggregate Multiwork project sync status.
+class ProjectSyncStatusNotifier extends Notifier<ProjectSyncStatusSnapshot> {
+  @override
+  ProjectSyncStatusSnapshot build() => const ProjectSyncStatusSnapshot();
+
+  void update(ProjectSyncStatusSnapshot snapshot) {
+    state = snapshot;
+  }
+}
+
+final projectSyncStatusProvider =
+    NotifierProvider<ProjectSyncStatusNotifier, ProjectSyncStatusSnapshot>(
+  ProjectSyncStatusNotifier.new,
+);
+
+/// Auto-started isolated Multiwork WebDAV CRDT sync coordinator.
+final projectSyncCoordinatorProvider = Provider<ProjectSyncCoordinator>((ref) {
+  final db = ref.watch(databaseProvider);
+  final sync = ref.watch(syncCoordinatorProvider);
+  final webDavService = ref.watch(projectWebDavServiceProvider);
+  final statusNotifier = ref.read(projectSyncStatusProvider.notifier);
+
+  final coordinator = ProjectSyncCoordinator(
+    db: db,
+    sync: sync,
+    webDavService: webDavService,
+    onStatusChanged: statusNotifier.update,
+  );
+  coordinator.start();
+  ref.onDispose(() {
+    coordinator.dispose();
+  });
+  return coordinator;
+});
 
 final projectWebDavServiceProvider = Provider<ProjectWebDavService>((ref) {
   return const ProjectWebDavService();
@@ -17,6 +56,9 @@ final multiworkRepositoryProvider = Provider<MultiworkRepository>((ref) {
     db: ref.watch(databaseProvider),
     sync: ref.watch(syncCoordinatorProvider),
     webDavService: ref.watch(projectWebDavServiceProvider),
+    onProjectChanged: (_) {
+      ref.read(projectSyncCoordinatorProvider).notifyProjectDataChanged();
+    },
   );
 });
 

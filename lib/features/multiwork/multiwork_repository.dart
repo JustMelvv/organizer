@@ -34,11 +34,13 @@ class MultiworkRepository {
   final AppDatabase db;
   final SyncCoordinator sync;
   final ProjectWebDavService webDavService;
+  final void Function(String projectId)? onProjectChanged;
 
   const MultiworkRepository({
     required this.db,
     required this.sync,
     this.webDavService = const ProjectWebDavService(),
+    this.onProjectChanged,
   });
 
   // --- Reactive streams ---
@@ -273,6 +275,7 @@ class MultiworkRepository {
       updatedAt: now,
     );
     await _upsertWebDavConfig(model, now: now);
+    onProjectChanged?.call(projectId);
     return model;
   }
 
@@ -357,6 +360,7 @@ class MultiworkRepository {
     final row = await (db.select(db.projectMembers)
           ..where((m) => m.id.equals(id)))
         .getSingle();
+    onProjectChanged?.call(projectId);
     return ProjectMemberModel.fromRow(row);
   }
 
@@ -404,6 +408,7 @@ class MultiworkRepository {
         updatedAt: Value(now),
       ),
     );
+    onProjectChanged?.call(existing.projectId);
   }
 
   /// Marks a member as removed (revoking access and invites while preserving
@@ -465,6 +470,7 @@ class MultiworkRepository {
         await sync.mutateBatch(openSpecs);
       }
     }
+    onProjectChanged?.call(projectId);
   }
 
   /// Generates an authenticated encrypted invite code for a saved member.
@@ -607,6 +613,7 @@ class MultiworkRepository {
       },
     );
 
+    onProjectChanged?.call(preview.projectId);
     return JoinProjectResult(
       projectId: preview.projectId,
       messageRu: 'Проект подключён',
