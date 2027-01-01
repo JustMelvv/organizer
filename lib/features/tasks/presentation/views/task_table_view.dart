@@ -35,6 +35,9 @@ class TaskTableView extends ConsumerStatefulWidget {
   final int autoUrgentDays;
   final String? selectedTaskId;
   final String? projectScopeId;
+  final String? areaScopeId;
+  final List<Section> sections;
+  final bool preserveSectionOrder;
   final bool isDesktop;
   final ValueChanged<String> onOpenTask;
   final ValueChanged<String>? onOpenTaskFullScreen;
@@ -53,6 +56,9 @@ class TaskTableView extends ConsumerStatefulWidget {
     required this.autoUrgentDays,
     required this.selectedTaskId,
     this.projectScopeId,
+    this.areaScopeId,
+    this.sections = const <Section>[],
+    this.preserveSectionOrder = false,
     required this.isDesktop,
     required this.onOpenTask,
     this.onOpenTaskFullScreen,
@@ -270,11 +276,95 @@ class _TaskTableViewState extends ConsumerState<TaskTableView> {
     );
   }
 
-  List<(String, List<Task>)> _groupTasks(List<Task> items) {
-    if (_config.groupBy == TaskGroupBy.none) {
+  List<(String, List<Task>)> _groupTasks(
+    List<Task> items, {
+    required TaskGroupBy effectiveGroupBy,
+    required ProjectFilterConfig? scopeFilter,
+  }) {
+    if (effectiveGroupBy == TaskGroupBy.none) {
       return <(String, List<Task>)>[('', items)];
     }
-    if (_config.groupBy == TaskGroupBy.scheduledDate) {
+    if (effectiveGroupBy == TaskGroupBy.section) {
+      final isAreaScope = widget.areaScopeId != null;
+      final orderedSections = widget.preserveSectionOrder
+          ? widget.sections
+          : (List<Section>.from(widget.sections)
+            ..sort((a, b) {
+              final cmp = a.sortOrder.compareTo(b.sortOrder);
+              return cmp != 0 ? cmp : a.id.compareTo(b.id);
+            }));
+
+      final validSectionIds = orderedSections.map((s) => s.id).toSet();
+      final validProjectIds = isAreaScope
+          ? <String>{
+              for (final s in orderedSections)
+                if (AreaSectionHelper.isProjectSectionId(s.id))
+                  AreaSectionHelper.projectIdFromSectionId(s.id)!,
+            }
+          : const <String>{};
+      final validCustomSectionIds = isAreaScope
+          ? <String>{
+              for (final s in orderedSections)
+                if (!AreaSectionHelper.isProjectSectionId(s.id)) s.id,
+            }
+          : const <String>{};
+
+      String? resolveSectionId(Task t) {
+        if (isAreaScope) {
+          return AreaSectionHelper.resolveTaskSectionId(
+            t,
+            validProjectIds: validProjectIds,
+            validCustomSectionIds: validCustomSectionIds,
+          );
+        }
+        return (t.sectionId != null && validSectionIds.contains(t.sectionId))
+            ? t.sectionId
+            : null;
+      }
+
+      List<Task> sortBucket(List<Task> bucket) {
+        if (_config.sortBy == TaskSortBy.sortOrder) {
+          final copy = List<Task>.from(bucket)
+            ..sort((a, b) {
+              final cmp = TaskDateSorter.compareByNearestDate(a, b);
+              return _config.sortAscending ? cmp : -cmp;
+            });
+          return copy;
+        }
+        return bucket;
+      }
+
+      final buckets = <String?, List<Task>>{};
+      for (final t in items) {
+        final secId = resolveSectionId(t);
+        buckets.putIfAbsent(secId, () => <Task>[]).add(t);
+      }
+
+      final result = <(String, List<Task>)>[];
+      // Unsectioned tasks FIRST with empty header (never "Без секции").
+      final showUnsectioned = scopeFilter == null ||
+          !scopeFilter.hasSectionFamily ||
+          scopeFilter.includeUnassignedSection;
+      final unsecTasks = buckets[null] ?? const <Task>[];
+      if (showUnsectioned && unsecTasks.isNotEmpty) {
+        result.add(('', sortBucket(unsecTasks)));
+      }
+
+      final showEmpty = scopeFilter?.showEmptySections ?? false;
+      for (final sec in orderedSections) {
+        if (scopeFilter != null &&
+            scopeFilter.hasSectionFamily &&
+            !scopeFilter.sectionIds.contains(sec.id)) {
+          continue;
+        }
+        final secTasks = buckets[sec.id] ?? const <Task>[];
+        if (!showEmpty && secTasks.isEmpty) continue;
+        result.add((sec.name, sortBucket(secTasks)));
+      }
+
+      return result;
+    }
+    if (effectiveGroupBy == TaskGroupBy.scheduledDate) {
       final dateGroups = <LocalDate?, List<Task>>{};
       for (final t in items) {
         final effectiveDate = LocalDate.tryParse(t.scheduledDate) ??
@@ -298,8 +388,11 @@ class _TaskTableViewState extends ConsumerState<TaskTableView> {
     }
     final groups = <String, List<Task>>{};
     for (final t in items) {
-      final key = switch (_config.groupBy) {
-        TaskGroupBy.none || TaskGroupBy.scheduledDate => '',
+      final key = switch (effectiveGroupBy) {
+        TaskGroupBy.none ||
+        TaskGroupBy.section ||
+        TaskGroupBy.scheduledDate =>
+          '',
         TaskGroupBy.status => TaskStatus.fromValue(t.status).label,
         TaskGroupBy.project => t.projectId != null
             ? (widget.projectById[t.projectId]?.name ?? 'Без проекта')
@@ -315,6 +408,33 @@ class _TaskTableViewState extends ConsumerState<TaskTableView> {
     ];
   }
 
+  void _handleGroupByChanged(TaskGroupBy nextGroupBy) {
+    final projectScopeId = widget.projectScopeId;
+    final areaScopeId = widget.areaScopeId;
+    if (projectScopeId != null &&
+        (nextGroupBy == TaskGroupBy.section ||
+            nextGroupBy == TaskGroupBy.none)) {
+      final current = ref.read(projectFilterForProvider(projectScopeId));
+      ref.read(projectFiltersProvider.notifier).setFor(
+            projectScopeId,
+            current.copyWith(
+              groupBySections: nextGroupBy == TaskGroupBy.section,
+            ),
+          );
+    } else if (areaScopeId != null &&
+        (nextGroupBy == TaskGroupBy.section ||
+            nextGroupBy == TaskGroupBy.none)) {
+      final current = ref.read(areaFilterForProvider(areaScopeId));
+      ref.read(areaFiltersProvider.notifier).setFor(
+            areaScopeId,
+            current.copyWith(
+              groupBySections: nextGroupBy == TaskGroupBy.section,
+            ),
+          );
+    }
+    _updateConfig(_config.copyWith(groupBy: nextGroupBy));
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
@@ -326,20 +446,37 @@ class _TaskTableViewState extends ConsumerState<TaskTableView> {
     final selectionState = ref.watch(taskSelectionControllerProvider);
     final selectionActive = selectionState.isActive;
 
-    // Respect authorizedFilteredProjectTasksProvider in project scope (§4).
+    // Unified filtering: in project/area scopes, the scope's ProjectFilterConfig
+    // is the single source of truth (no divergent table filter facets stacked on top).
     final projectScopeId = widget.projectScopeId;
+    final areaScopeId = widget.areaScopeId;
+    final isUnifiedScope = projectScopeId != null || areaScopeId != null;
+
     final baseTasks = projectScopeId != null
         ? ref.watch(authorizedFilteredProjectTasksProvider(projectScopeId))
-        : widget.allTasks;
-    final projectFilter = projectScopeId != null
+        : (areaScopeId != null
+            ? ref.watch(filteredAreaTasksProvider(areaScopeId))
+            : widget.allTasks);
+    final ProjectFilterConfig? scopeFilter = projectScopeId != null
         ? ref.watch(projectFilterForProvider(projectScopeId))
-        : null;
-    final effectiveShowCompleted = (projectFilter?.hasStatusFamily ?? false)
+        : (areaScopeId != null
+            ? ref.watch(areaFilterForProvider(areaScopeId))
+            : null);
+
+    final effectiveShowCompleted = (scopeFilter?.hasStatusFamily ?? false)
         ? true
         : showCompleted;
-    final effectiveConfig = _config.copyWith(
-      showCompleted: effectiveShowCompleted,
-    );
+    final effectiveConfig = isUnifiedScope
+        ? TaskFilterConfig(
+            searchQuery: _config.searchQuery,
+            groupBy: _config.groupBy,
+            sortBy: _config.sortBy,
+            sortAscending: _config.sortAscending,
+            showCompleted: effectiveShowCompleted,
+          )
+        : _config.copyWith(
+            showCompleted: effectiveShowCompleted,
+          );
 
     final filteredTasks = effectiveConfig.apply(
       baseTasks,
@@ -347,12 +484,26 @@ class _TaskTableViewState extends ConsumerState<TaskTableView> {
       today: widget.today,
       autoUrgentDays: widget.autoUrgentDays,
     );
-    final grouped = _groupTasks(filteredTasks);
+
+    final effectiveGroupBy = isUnifiedScope &&
+            (_config.groupBy == TaskGroupBy.none ||
+                _config.groupBy == TaskGroupBy.section)
+        ? (scopeFilter!.groupBySections
+            ? TaskGroupBy.section
+            : TaskGroupBy.none)
+        : _config.groupBy;
+
+    final grouped = _groupTasks(
+      filteredTasks,
+      effectiveGroupBy: effectiveGroupBy,
+      scopeFilter: scopeFilter,
+    );
     _reportVisibleIds(grouped);
 
-    final tableNarrowedProject = projectScopeId != null &&
-        filteredTasks.length < baseTasks.length &&
-        _config.hasActiveFilters;
+    final hasSearchQuery = _config.searchQuery.trim().isNotEmpty;
+    final canResetToolbar = isUnifiedScope
+        ? hasSearchQuery
+        : _config.hasActiveFilters;
 
     final bottomPadding = selectionActive
         ? (widget.isDesktop ? 84.0 : 124.0)
@@ -391,35 +542,38 @@ class _TaskTableViewState extends ConsumerState<TaskTableView> {
                           _updateConfig(_config.copyWith(searchQuery: v)),
                     ),
                   ),
-                  const SizedBox(width: 6),
-                  _CompactToolbarIconButton(
-                    icon: Icons.filter_list_rounded,
-                    tooltip: widget.isDesktop
-                        ? (_filtersExpanded
-                            ? 'Скрыть фильтры'
-                            : 'Показать фильтры')
-                        : 'Фильтры таблицы',
-                    active: (widget.isDesktop && _filtersExpanded) ||
-                        _config.hasActiveFilters,
-                    showDot: _config.hasActiveFilters,
-                    onTap: () {
-                      if (!widget.isDesktop) {
-                        _openMobileFilterSheet();
-                        return;
-                      }
-                      final nextExpanded = !_filtersExpanded;
-                      setState(() => _filtersExpanded = nextExpanded);
-                      ref.read(uiPrefsProvider.notifier).setTableFilterState(
-                            config: _config,
-                            activeSavedFilterId: _activeSavedFilterId,
-                            filtersExpanded: nextExpanded,
-                          );
-                    },
-                  ),
+                  if (!isUnifiedScope) ...<Widget>[
+                    const SizedBox(width: 6),
+                    _CompactToolbarIconButton(
+                      icon: Icons.filter_list_rounded,
+                      tooltip: widget.isDesktop
+                          ? (_filtersExpanded
+                              ? 'Скрыть фильтры'
+                              : 'Показать фильтры')
+                          : 'Фильтры таблицы',
+                      active: (widget.isDesktop && _filtersExpanded) ||
+                          _config.hasActiveFilters,
+                      showDot: _config.hasActiveFilters,
+                      onTap: () {
+                        if (!widget.isDesktop) {
+                          _openMobileFilterSheet();
+                          return;
+                        }
+                        final nextExpanded = !_filtersExpanded;
+                        setState(() => _filtersExpanded = nextExpanded);
+                        ref.read(uiPrefsProvider.notifier).setTableFilterState(
+                              config: _config,
+                              activeSavedFilterId: _activeSavedFilterId,
+                              filtersExpanded: nextExpanded,
+                            );
+                      },
+                    ),
+                  ],
                   const SizedBox(width: 4),
                   _GroupingSortMenu(
-                    config: _config,
+                    config: _config.copyWith(groupBy: effectiveGroupBy),
                     onChanged: _updateConfig,
+                    onGroupByChanged: _handleGroupByChanged,
                   ),
                   const SizedBox(width: 4),
                   Builder(
@@ -601,21 +755,29 @@ class _TaskTableViewState extends ConsumerState<TaskTableView> {
                       );
                     },
                   ),
-                  if (_config.hasActiveFilters) ...<Widget>[
+                  if (canResetToolbar) ...<Widget>[
                     const SizedBox(width: 4),
                     _CompactToolbarIconButton(
                       icon: Icons.restart_alt_rounded,
-                      tooltip: 'Сбросить фильтры',
+                      tooltip: isUnifiedScope
+                          ? 'Очистить поиск'
+                          : 'Сбросить фильтры',
                       active: true,
                       onTap: () {
                         _searchController.clear();
-                        _updateConfig(const TaskFilterConfig());
+                        _updateConfig(
+                          isUnifiedScope
+                              ? _config.copyWith(searchQuery: '')
+                              : const TaskFilterConfig(),
+                        );
                       },
                     ),
                   ],
                 ],
               ),
-              if (widget.isDesktop && _filtersExpanded) ...<Widget>[
+              if (!isUnifiedScope &&
+                  widget.isDesktop &&
+                  _filtersExpanded) ...<Widget>[
                 const SizedBox(height: 10),
                 ConstrainedBox(
                   constraints: BoxConstraints(
@@ -640,15 +802,6 @@ class _TaskTableViewState extends ConsumerState<TaskTableView> {
                   ),
                 ),
               ],
-              if (tableNarrowedProject) ...<Widget>[
-                const SizedBox(height: 6),
-                Text(
-                  'Фильтры таблицы дополнительно сужают список проекта: ${filteredTasks.length} из ${baseTasks.length}',
-                  style: AppTypography.tabular(
-                    AppTypography.meta(c).copyWith(color: c.textSecondary),
-                  ),
-                ),
-              ],
             ],
           ),
         ),
@@ -659,7 +812,7 @@ class _TaskTableViewState extends ConsumerState<TaskTableView> {
                   title: 'Нет задач по выбранным фильтрам',
                   description:
                       'Измените критерии фильтрации или сбросьте параметры.',
-                  action: _config.hasActiveFilters
+                  action: !isUnifiedScope && _config.hasActiveFilters
                       ? AppButton(
                           label: 'Сбросить фильтры таблицы',
                           onPressed: () {
@@ -667,15 +820,35 @@ class _TaskTableViewState extends ConsumerState<TaskTableView> {
                             _updateConfig(const TaskFilterConfig());
                           },
                         )
-                      : (projectScopeId != null &&
-                              (projectFilter?.hasActiveFilters ?? false)
+                      : (hasSearchQuery
                           ? AppButton(
-                              label: 'Сбросить фильтры проекта',
-                              onPressed: () => ref
-                                  .read(projectFiltersProvider.notifier)
-                                  .resetFor(projectScopeId),
+                              label: 'Сбросить поиск',
+                              onPressed: () {
+                                _searchController.clear();
+                                _updateConfig(
+                                  _config.copyWith(searchQuery: ''),
+                                );
+                              },
                             )
-                          : null),
+                          : (isUnifiedScope &&
+                                  (scopeFilter?.hasActiveFilters ?? false)
+                              ? AppButton(
+                                  label: projectScopeId != null
+                                      ? 'Сбросить фильтры проекта'
+                                      : 'Сбросить фильтры сферы',
+                                  onPressed: () {
+                                    if (projectScopeId != null) {
+                                      ref
+                                          .read(projectFiltersProvider.notifier)
+                                          .resetFor(projectScopeId);
+                                    } else if (areaScopeId != null) {
+                                      ref
+                                          .read(areaFiltersProvider.notifier)
+                                          .resetFor(areaScopeId);
+                                    }
+                                  },
+                                )
+                              : null)),
                 )
               : widget.isDesktop
                   ? LayoutBuilder(
@@ -1787,10 +1960,12 @@ class _CompactToolbarIconButton extends StatelessWidget {
 class _GroupingSortMenu extends StatelessWidget {
   final TaskFilterConfig config;
   final ValueChanged<TaskFilterConfig> onChanged;
+  final ValueChanged<TaskGroupBy> onGroupByChanged;
 
   const _GroupingSortMenu({
     required this.config,
     required this.onChanged,
+    required this.onGroupByChanged,
   });
 
   @override
@@ -1827,7 +2002,7 @@ class _GroupingSortMenu extends StatelessWidget {
         AppPopupMenuButton<TaskGroupBy>(
           color: c.bgSurface3,
           tooltip: 'Группировка: ${config.groupBy.label}',
-          onSelected: (g) => onChanged(config.copyWith(groupBy: g)),
+          onSelected: onGroupByChanged,
           itemBuilder: (_) => <PopupMenuEntry<TaskGroupBy>>[
             for (final g in TaskGroupBy.values)
               PopupMenuItem<TaskGroupBy>(

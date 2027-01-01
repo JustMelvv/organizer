@@ -241,6 +241,24 @@ class TaskRepository {
     final areaGoals = await (db.select(db.goals)
           ..where((g) => g.areaId.equals(areaId) & g.deletedAt.isNull()))
         .get();
+    final areaSectionKey = AreaSectionHelper.scopeKeyForArea(areaId);
+    final areaSections = await (db.select(db.sections)
+          ..where(
+            (s) => s.projectId.equals(areaSectionKey) & s.deletedAt.isNull(),
+          ))
+        .get();
+    final areaSectionIds = areaSections.map((s) => s.id).toSet();
+    final clearedSectionTaskIds = areaSectionIds.isEmpty
+        ? const <String>{}
+        : (await (db.select(db.tasks)
+                  ..where(
+                    (t) =>
+                        t.deletedAt.isNull() & t.sectionId.isIn(areaSectionIds),
+                  ))
+                .get())
+            .map((t) => t.id)
+            .toSet();
+    final areaTaskIds = areaTasks.map((t) => t.id).toSet();
 
     await sync.mutateBatch(<MutationSpec>[
       MutationSpec(
@@ -250,6 +268,14 @@ class TaskRepository {
         op: SyncOp.delete,
         fields: <String, Object?>{'deletedAt': now, 'updatedAt': now},
       ),
+      for (final s in areaSections)
+        MutationSpec(
+          module: SyncModule.tasks,
+          entityType: SyncEntityType.section,
+          entityId: s.id,
+          op: SyncOp.delete,
+          fields: <String, Object?>{'deletedAt': now},
+        ),
       for (final p in areaProjects)
         MutationSpec(
           module: SyncModule.tasks,
@@ -264,8 +290,21 @@ class TaskRepository {
           entityType: SyncEntityType.task,
           entityId: t.id,
           op: SyncOp.patch,
-          fields: <String, Object?>{'areaId': null, 'updatedAt': now},
+          fields: <String, Object?>{
+            'areaId': null,
+            if (clearedSectionTaskIds.contains(t.id)) 'sectionId': null,
+            'updatedAt': now,
+          },
         ),
+      for (final tid in clearedSectionTaskIds)
+        if (!areaTaskIds.contains(tid))
+          MutationSpec(
+            module: SyncModule.tasks,
+            entityType: SyncEntityType.task,
+            entityId: tid,
+            op: SyncOp.patch,
+            fields: <String, Object?>{'sectionId': null, 'updatedAt': now},
+          ),
       for (final h in areaHabits)
         MutationSpec(
           module: SyncModule.habits,
@@ -392,7 +431,7 @@ class TaskRepository {
       entityId: projectId,
       op: SyncOp.patch,
       fields: <String, Object?>{
-        'filterJson': config.hasActiveFilters ? config.toJsonString() : null,
+        'filterJson': config.isDefault ? null : config.toJsonString(),
         'updatedAt': now,
       },
     );

@@ -7,6 +7,7 @@ import 'task_models.dart';
 /// Grouping axis for the Linear-style Task Table view.
 enum TaskGroupBy {
   none('none', 'Без группировки'),
+  section('section', 'По секции'),
   status('status', 'По статусу'),
   project('project', 'По проекту'),
   area('area', 'По сфере'),

@@ -471,6 +471,85 @@ abstract final class TaskViewPredicates {
   }
 }
 
+/// Shared nearest-date task sorting used inside project/area sections, Kanban,
+/// and Table views.
+abstract final class TaskDateSorter {
+  /// Returns the earliest of `scheduledDate` and `deadline`, or `null`.
+  static LocalDate? nearestDate(Task task) {
+    final scheduled = LocalDate.tryParse(task.scheduledDate);
+    final deadline = LocalDate.tryParse(task.deadline);
+    if (scheduled != null && deadline != null) {
+      return scheduled.compareTo(deadline) <= 0 ? scheduled : deadline;
+    }
+    return scheduled ?? deadline;
+  }
+
+  /// Compares two tasks by nearest date (earliest first), placing undated tasks
+  /// after dated ones, breaking ties by `sortOrder` and then `id`.
+  static int compareByNearestDate(Task a, Task b) {
+    final aDate = nearestDate(a);
+    final bDate = nearestDate(b);
+    if (aDate != null && bDate != null) {
+      final dateCmp = aDate.compareTo(bDate);
+      if (dateCmp != 0) return dateCmp;
+    } else if (aDate != null) {
+      return -1;
+    } else if (bDate != null) {
+      return 1;
+    }
+    final orderCmp = a.sortOrder.compareTo(b.sortOrder);
+    return orderCmp != 0 ? orderCmp : a.id.compareTo(b.id);
+  }
+}
+
+/// Helpers for virtual nested-project sections and persisted custom sections
+/// inside an Area (reusing the existing `Sections` table without schema changes).
+abstract final class AreaSectionHelper {
+  static const String _areaScopePrefix = 'area:';
+  static const String _projectSectionPrefix = 'project:';
+
+  /// Storage key stored in `Sections.projectId` for custom sections belonging to [areaId].
+  static String scopeKeyForArea(String areaId) => '$_areaScopePrefix$areaId';
+
+  /// Returns true when [sectionProjectId] stores a custom area section.
+  static bool isAreaScopeKey(String sectionProjectId) =>
+      sectionProjectId.startsWith(_areaScopePrefix);
+
+  /// Virtual section ID representing a nested [projectId] inside an area.
+  static String projectSectionId(String projectId) =>
+      '$_projectSectionPrefix$projectId';
+
+  /// Returns true when [sectionId] is a virtual nested-project section ID.
+  static bool isProjectSectionId(String sectionId) =>
+      sectionId.startsWith(_projectSectionPrefix);
+
+  /// Extracts the nested project ID from a virtual project section ID, or `null`.
+  static String? projectIdFromSectionId(String sectionId) {
+    if (!isProjectSectionId(sectionId)) return null;
+    final id = sectionId.substring(_projectSectionPrefix.length);
+    return id.isEmpty ? null : id;
+  }
+
+  /// Resolves the effective section ID of [task] inside an area.
+  ///
+  /// Nested projects take precedence over custom area sections. Returns `null`
+  /// for direct area tasks with neither a nested project nor a valid custom section.
+  static String? resolveTaskSectionId(
+    Task task, {
+    required Set<String> validProjectIds,
+    required Set<String> validCustomSectionIds,
+  }) {
+    if (task.projectId != null && validProjectIds.contains(task.projectId)) {
+      return projectSectionId(task.projectId!);
+    }
+    if (task.sectionId != null &&
+        validCustomSectionIds.contains(task.sectionId)) {
+      return task.sectionId;
+    }
+    return null;
+  }
+}
+
 /// Helper for multi-offset task reminders stored as JSON lists of minutes before anchor time.
 abstract final class TaskReminderHelper {
   static const List<int> presets = <int>[

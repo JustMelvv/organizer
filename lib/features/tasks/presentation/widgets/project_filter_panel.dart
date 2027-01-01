@@ -130,6 +130,8 @@ Future<ProjectFilterConfig?> showProjectFilterPanel({
   required bool isMultiwork,
   required List<ProjectMemberModel> members,
   required MultiworkAccessEvaluator accessEvaluator,
+  String? Function(Task task)? sectionIdResolver,
+  bool preserveSectionOrder = false,
 }) async {
   final validSectionIds = projectSections.map((s) => s.id).toSet();
   final validMemberIds = members.where((m) => !m.isRemoved).map((m) => m.id).toSet();
@@ -182,6 +184,8 @@ Future<ProjectFilterConfig?> showProjectFilterPanel({
                 isMultiwork: isMultiwork,
                 members: members,
                 accessEvaluator: accessEvaluator,
+                sectionIdResolver: sectionIdResolver,
+                preserveSectionOrder: preserveSectionOrder,
                 onApply: (next) => safePopModalRoute<ProjectFilterConfig>(
                   sheetCtx,
                   next,
@@ -299,6 +303,8 @@ Future<ProjectFilterConfig?> showProjectFilterPanel({
                           isMultiwork: isMultiwork,
                           members: members,
                           accessEvaluator: accessEvaluator,
+                          sectionIdResolver: sectionIdResolver,
+                          preserveSectionOrder: preserveSectionOrder,
                           onApply: (next) =>
                               safePopModalRoute<ProjectFilterConfig>(
                             routeCtx,
@@ -336,6 +342,8 @@ class ProjectFilterPanel extends StatefulWidget {
   final bool isMultiwork;
   final List<ProjectMemberModel> members;
   final MultiworkAccessEvaluator accessEvaluator;
+  final String? Function(Task task)? sectionIdResolver;
+  final bool preserveSectionOrder;
   final ValueChanged<ProjectFilterConfig> onApply;
   final VoidCallback onCancel;
 
@@ -353,6 +361,8 @@ class ProjectFilterPanel extends StatefulWidget {
     required this.isMultiwork,
     required this.members,
     required this.accessEvaluator,
+    this.sectionIdResolver,
+    this.preserveSectionOrder = false,
     required this.onApply,
     required this.onCancel,
   });
@@ -385,6 +395,9 @@ class _ProjectFilterPanelState extends State<ProjectFilterPanel> {
   }
 
   List<Section> get _sortedSections {
+    if (widget.preserveSectionOrder) {
+      return widget.projectSections;
+    }
     final copy = List<Section>.from(widget.projectSections);
     copy.sort((a, b) {
       final cmp = a.sortOrder.compareTo(b.sortOrder);
@@ -419,6 +432,7 @@ class _ProjectFilterPanelState extends State<ProjectFilterPanel> {
           currentMemberId: widget.accessEvaluator.currentMemberId,
           showCompleted: widget.showCompleted,
           validSectionIds: _validSectionIds,
+          sectionIdResolver: widget.sectionIdResolver,
         )
         .length;
   }
@@ -531,8 +545,7 @@ class _ProjectFilterPanelState extends State<ProjectFilterPanel> {
       );
     }
 
-    final canReset =
-        _draft.hasActiveFilters || _draft != widget.initialConfig;
+    final canReset = !_draft.isDefault || _draft != widget.initialConfig;
 
     return FocusTraversalGroup(
       child: Shortcuts(
@@ -598,35 +611,74 @@ class _ProjectFilterPanelState extends State<ProjectFilterPanel> {
                   shrinkWrap: true,
                   padding: EdgeInsets.symmetric(horizontal: hPad, vertical: 16),
                   children: <Widget>[
-                    // 1. Секции
+                    // 0. Отображение
                     _buildFamily(
                       c: c,
-                      title: 'Секции',
-                      child: Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
+                      title: 'Отображение',
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
                         children: <Widget>[
-                          AppChoiceChip(
-                            label: 'Без секции',
-                            selected: _draft.includeUnassignedSection,
-                            activeBorderColor: c.accentPrimary,
-                            onTap: () => setState(
+                          _FilterSwitchRow(
+                            key: const ValueKey<String>(
+                              'filter_toggle_group_by_sections',
+                            ),
+                            label: 'Отображать по секциям',
+                            value: _draft.groupBySections,
+                            onChanged: (v) => setState(
                               () => _draft = _draft.copyWith(
-                                includeUnassignedSection:
-                                    !_draft.includeUnassignedSection,
+                                groupBySections: v,
                               ),
                             ),
                           ),
-                          for (final sec in sections)
-                            AppChoiceChip(
-                              label: sec.name,
-                              selected: _draft.sectionIds.contains(sec.id),
-                              activeBorderColor: c.accentPrimary,
-                              onTap: () => _toggleSection(sec.id),
+                          const SizedBox(height: 6),
+                          _FilterSwitchRow(
+                            key: const ValueKey<String>(
+                              'filter_toggle_show_empty_sections',
                             ),
+                            label: 'Показывать пустые секции',
+                            value: _draft.showEmptySections,
+                            enabled: _draft.groupBySections,
+                            onChanged: (v) => setState(
+                              () => _draft = _draft.copyWith(
+                                showEmptySections: v,
+                              ),
+                            ),
+                          ),
                         ],
                       ),
                     ),
+                    // 1. Секции
+                    if (sections.isNotEmpty || _draft.hasSectionFamily) ...<Widget>[
+                      const SizedBox(height: 16),
+                      _buildFamily(
+                        c: c,
+                        title: 'Секции',
+                        child: Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: <Widget>[
+                            AppChoiceChip(
+                              label: 'Без секции',
+                              selected: _draft.includeUnassignedSection,
+                              activeBorderColor: c.accentPrimary,
+                              onTap: () => setState(
+                                () => _draft = _draft.copyWith(
+                                  includeUnassignedSection:
+                                      !_draft.includeUnassignedSection,
+                                ),
+                              ),
+                            ),
+                            for (final sec in sections)
+                              AppChoiceChip(
+                                label: sec.name,
+                                selected: _draft.sectionIds.contains(sec.id),
+                                activeBorderColor: c.accentPrimary,
+                                onTap: () => _toggleSection(sec.id),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
                     // 2 & 3. Исполнители и Создатель (Multiwork only)
                     if (widget.isMultiwork) ...<Widget>[
                       const SizedBox(height: 16),
@@ -879,6 +931,52 @@ class _ProjectFilterPanelState extends State<ProjectFilterPanel> {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _FilterSwitchRow extends StatelessWidget {
+  final String label;
+  final bool value;
+  final bool enabled;
+  final ValueChanged<bool> onChanged;
+
+  const _FilterSwitchRow({
+    super.key,
+    required this.label,
+    required this.value,
+    this.enabled = true,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return InkWell(
+      borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
+      onTap: enabled ? () => onChanged(!value) : null,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(
+          children: <Widget>[
+            Expanded(
+              child: Text(
+                label,
+                style: AppTypography.bodyDesktop(c).copyWith(
+                  color: enabled ? c.textPrimary : c.textMuted,
+                ),
+              ),
+            ),
+            SizedBox(
+              height: 28,
+              child: Switch.adaptive(
+                value: value,
+                onChanged: enabled ? onChanged : null,
+              ),
+            ),
+          ],
         ),
       ),
     );

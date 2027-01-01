@@ -849,7 +849,6 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
       await ref.read(taskRepositoryProvider).patchTask(
         taskId,
         <String, Object?>{'descriptionMd': next},
-        skipActivityLog: true,
       );
       _lastSyncedDesc = nextNormalized;
       if (mounted && _descSaveError != null) {

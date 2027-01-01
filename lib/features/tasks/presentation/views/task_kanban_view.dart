@@ -78,28 +78,8 @@ class TaskKanbanView extends ConsumerStatefulWidget {
 
   /// Compares two tasks by their nearest date (`scheduledDate` or `deadline`),
   /// placing dated tasks before undated tasks and breaking ties by `sortOrder`.
-  static int compareByNearestDate(Task a, Task b) {
-    final aDate = _nearestDate(a);
-    final bDate = _nearestDate(b);
-    if (aDate != null && bDate != null) {
-      final dateCmp = aDate.compareTo(bDate);
-      if (dateCmp != 0) return dateCmp;
-    } else if (aDate != null) {
-      return -1;
-    } else if (bDate != null) {
-      return 1;
-    }
-    return a.sortOrder.compareTo(b.sortOrder);
-  }
-
-  static LocalDate? _nearestDate(Task task) {
-    final scheduled = LocalDate.tryParse(task.scheduledDate);
-    final deadline = LocalDate.tryParse(task.deadline);
-    if (scheduled != null && deadline != null) {
-      return scheduled.compareTo(deadline) <= 0 ? scheduled : deadline;
-    }
-    return scheduled ?? deadline;
-  }
+  static int compareByNearestDate(Task a, Task b) =>
+      TaskDateSorter.compareByNearestDate(a, b);
 
   @override
   ConsumerState<TaskKanbanView> createState() => _TaskKanbanViewState();
@@ -185,6 +165,7 @@ class _TaskKanbanViewState extends ConsumerState<TaskKanbanView> {
     required bool bySection,
     required List<Task> sourceTasks,
     required Set<TaskStatus> explicitlyFilteredStatuses,
+    required bool showEmptySections,
   }) {
     final sorted = List<Task>.from(sourceTasks)
       ..sort(TaskKanbanView.compareByNearestDate);
@@ -196,29 +177,36 @@ class _TaskKanbanViewState extends ConsumerState<TaskKanbanView> {
           return cmp != 0 ? cmp : a.id.compareTo(b.id);
         });
       final validSectionIds = sortedSections.map((s) => s.id).toSet();
-      return <_KanbanColumnModel>[
-        _KanbanColumnModel(
-          key: 'sec:none',
-          title: 'Без секции',
-          accent: c.textSecondary,
-          clearSectionId: true,
-          tasks: sorted
-              .where(
-                (t) =>
-                    t.sectionId == null ||
-                    !validSectionIds.contains(t.sectionId),
-              )
-              .toList(),
-        ),
-        for (final sec in sortedSections)
+      final unsecTasks = sorted
+          .where(
+            (t) =>
+                t.sectionId == null || !validSectionIds.contains(t.sectionId),
+          )
+          .toList();
+      final cols = <_KanbanColumnModel>[
+        if (unsecTasks.isNotEmpty)
+          _KanbanColumnModel(
+            key: 'sec:none',
+            title: '',
+            accent: c.textSecondary,
+            clearSectionId: true,
+            tasks: unsecTasks,
+          ),
+      ];
+      for (final sec in sortedSections) {
+        final secTasks = sorted.where((t) => t.sectionId == sec.id).toList();
+        if (!showEmptySections && secTasks.isEmpty) continue;
+        cols.add(
           _KanbanColumnModel(
             key: 'sec:${sec.id}',
             title: sec.name,
             accent: c.accentPrimary,
             targetSectionId: sec.id,
-            tasks: sorted.where((t) => t.sectionId == sec.id).toList(),
+            tasks: secTasks,
           ),
-      ];
+        );
+      }
+      return cols;
     }
 
     final baseStatuses = widget.visibleStatuses ??
@@ -363,6 +351,7 @@ class _TaskKanbanViewState extends ConsumerState<TaskKanbanView> {
       bySection: bySection,
       sourceTasks: effectiveTasks,
       explicitlyFilteredStatuses: projectFilter.statuses,
+      showEmptySections: projectFilter.showEmptySections,
     );
 
     if (projectId != null &&
@@ -583,25 +572,28 @@ class _KanbanColumnWidget extends StatelessWidget {
                   ),
                   child: Row(
                     children: <Widget>[
-                      Container(
-                        width: 7,
-                        height: 7,
-                        decoration: BoxDecoration(
-                          color: column.accent,
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          column.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: AppTypography.sectionTitle(c).copyWith(
-                            color: c.textPrimary,
+                      if (column.title.isNotEmpty) ...<Widget>[
+                        Container(
+                          width: 7,
+                          height: 7,
+                          decoration: BoxDecoration(
+                            color: column.accent,
+                            shape: BoxShape.circle,
                           ),
                         ),
-                      ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            column.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTypography.sectionTitle(c).copyWith(
+                              color: c.textPrimary,
+                            ),
+                          ),
+                        ),
+                      ] else
+                        const Spacer(),
                       const SizedBox(width: 6),
                       Text(
                         '${column.tasks.length}',

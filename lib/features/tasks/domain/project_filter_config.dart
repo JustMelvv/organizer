@@ -44,6 +44,8 @@ class ProjectFilterConfig {
   final bool isUrgent;
   final Set<String> tagIds;
   final ProjectDatePreset? datePreset;
+  final bool groupBySections;
+  final bool showEmptySections;
 
   const ProjectFilterConfig({
     this.sectionIds = const <String>{},
@@ -57,6 +59,8 @@ class ProjectFilterConfig {
     this.isUrgent = false,
     this.tagIds = const <String>{},
     this.datePreset,
+    this.groupBySections = true,
+    this.showEmptySections = true,
   });
 
   static const ProjectFilterConfig empty = ProjectFilterConfig();
@@ -85,6 +89,12 @@ class ProjectFilterConfig {
 
   bool get hasActiveFilters => activeFamilyCount > 0;
 
+  /// Whether display toggles differ from their defaults.
+  bool get hasDisplayOverrides => !groupBySections || !showEmptySections;
+
+  /// Whether both filter families and display toggles are at default values.
+  bool get isDefault => !hasActiveFilters && !hasDisplayOverrides;
+
   ProjectFilterConfig reset() => empty;
 
   ProjectFilterConfig copyWith({
@@ -100,6 +110,8 @@ class ProjectFilterConfig {
     Set<String>? tagIds,
     ProjectDatePreset? datePreset,
     bool clearDatePreset = false,
+    bool? groupBySections,
+    bool? showEmptySections,
   }) {
     return ProjectFilterConfig(
       sectionIds: sectionIds ?? this.sectionIds,
@@ -115,6 +127,8 @@ class ProjectFilterConfig {
       isUrgent: isUrgent ?? this.isUrgent,
       tagIds: tagIds ?? this.tagIds,
       datePreset: clearDatePreset ? null : (datePreset ?? this.datePreset),
+      groupBySections: groupBySections ?? this.groupBySections,
+      showEmptySections: showEmptySections ?? this.showEmptySections,
     );
   }
 
@@ -150,6 +164,8 @@ class ProjectFilterConfig {
         'isUrgent': isUrgent,
         'tagIds': tagIds.toList()..sort(),
         'datePreset': datePreset?.value,
+        'groupBySections': groupBySections,
+        'showEmptySections': showEmptySections,
       };
 
   String toJsonString() => jsonEncode(toJson());
@@ -185,6 +201,8 @@ class ProjectFilterConfig {
       isUrgent: (json['isUrgent'] as bool?) ?? false,
       tagIds: readStringSet('tagIds'),
       datePreset: ProjectDatePreset.fromValue(json['datePreset'] as String?),
+      groupBySections: (json['groupBySections'] as bool?) ?? true,
+      showEmptySections: (json['showEmptySections'] as bool?) ?? true,
     );
   }
 
@@ -212,6 +230,7 @@ class ProjectFilterConfig {
     bool showCompleted = false,
     DateTime? now,
     Set<String>? validSectionIds,
+    String? Function(Task task)? sectionIdResolver,
   }) {
     if (task.deletedAt != null) return false;
     final status = TaskStatus.fromValue(task.status);
@@ -225,12 +244,13 @@ class ProjectFilterConfig {
 
     // 2. Section family (OR within family)
     if (hasSectionFamily) {
-      final effectiveSectionId =
-          (task.sectionId != null &&
+      final effectiveSectionId = sectionIdResolver != null
+          ? sectionIdResolver(task)
+          : ((task.sectionId != null &&
                   (validSectionIds == null ||
                       validSectionIds.contains(task.sectionId)))
               ? task.sectionId
-              : null;
+              : null);
       final sectionPass =
           (effectiveSectionId == null && includeUnassignedSection) ||
               (effectiveSectionId != null &&
@@ -316,6 +336,7 @@ class ProjectFilterConfig {
     bool showCompleted = false,
     DateTime? now,
     Set<String>? validSectionIds,
+    String? Function(Task task)? sectionIdResolver,
   }) {
     return tasks
         .where(
@@ -328,6 +349,7 @@ class ProjectFilterConfig {
             showCompleted: showCompleted,
             now: now,
             validSectionIds: validSectionIds,
+            sectionIdResolver: sectionIdResolver,
           ),
         )
         .toList(growable: false);
@@ -347,7 +369,9 @@ class ProjectFilterConfig {
         isImportant == other.isImportant &&
         isUrgent == other.isUrgent &&
         setEquals(tagIds, other.tagIds) &&
-        datePreset == other.datePreset;
+        datePreset == other.datePreset &&
+        groupBySections == other.groupBySections &&
+        showEmptySections == other.showEmptySections;
   }
 
   @override
@@ -363,5 +387,7 @@ class ProjectFilterConfig {
         isUrgent,
         Object.hashAllUnordered(tagIds),
         datePreset,
+        groupBySections,
+        showEmptySections,
       );
 }

@@ -1,3 +1,4 @@
+import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -194,19 +195,19 @@ class ProjectFiltersNotifier extends Notifier<Map<String, ProjectFilterConfig>> 
       final optimistic = _optimistic[p.id];
       if (optimistic != null) {
         final expectedJson =
-            optimistic.hasActiveFilters ? optimistic.toJsonString() : null;
+            optimistic.isDefault ? null : optimistic.toJsonString();
         if (remoteJson == expectedJson ||
             (hadPrevRemote && remoteJson != prevRemote)) {
           _optimistic.remove(p.id);
-          if (remoteConfig.hasActiveFilters) {
+          if (!remoteConfig.isDefault) {
             next[p.id] = remoteConfig;
           }
         } else {
-          if (optimistic.hasActiveFilters) {
+          if (!optimistic.isDefault) {
             next[p.id] = optimistic;
           }
         }
-      } else if (remoteConfig.hasActiveFilters) {
+      } else if (!remoteConfig.isDefault) {
         next[p.id] = remoteConfig;
       }
     }
@@ -224,7 +225,7 @@ class ProjectFiltersNotifier extends Notifier<Map<String, ProjectFilterConfig>> 
   Future<void> setFor(String projectId, ProjectFilterConfig config) async {
     _optimistic[projectId] = config;
     final next = Map<String, ProjectFilterConfig>.from(state);
-    if (!config.hasActiveFilters) {
+    if (config.isDefault) {
       next.remove(projectId);
     } else {
       next[projectId] = config;
@@ -301,5 +302,176 @@ final filteredProjectTasksProvider =
     autoUrgentDays: autoUrgentDays,
     currentMemberId: project?.currentMemberId ?? project?.ownerMemberId,
     validSectionIds: validSectionIds,
+  );
+});
+
+/// Persisted per-area filters & section display preferences backed by `local_prefs`.
+class AreaFiltersNotifier extends Notifier<Map<String, ProjectFilterConfig>> {
+  static const String _keyPrefix = 'area_filter:';
+  final Set<String> _mutatedInSession = <String>{};
+
+  @override
+  Map<String, ProjectFilterConfig> build() {
+    _hydrate();
+    return const <String, ProjectFilterConfig>{};
+  }
+
+  Future<void> _hydrate() async {
+    try {
+      final db = ref.read(databaseProvider);
+      final rows = await (db.select(db.localPrefs)
+            ..where((p) => p.key.like('$_keyPrefix%')))
+          .get();
+      if (!ref.mounted) return;
+      final merged = Map<String, ProjectFilterConfig>.from(state);
+      var changed = false;
+      for (final row in rows) {
+        final areaId = row.key.substring(_keyPrefix.length);
+        if (areaId.isEmpty || _mutatedInSession.contains(areaId)) continue;
+        final cfg = ProjectFilterConfig.fromJsonString(row.valueJson);
+        if (!cfg.isDefault) {
+          merged[areaId] = cfg;
+          changed = true;
+        }
+      }
+      if (changed) {
+        state = merged;
+      }
+    } catch (_) {
+      // Ignore read errors (e.g. closed test database).
+    }
+  }
+
+  ProjectFilterConfig getFor(String areaId) =>
+      state[areaId] ?? ProjectFilterConfig.empty;
+
+  Future<void> setFor(String areaId, ProjectFilterConfig config) async {
+    _mutatedInSession.add(areaId);
+    final next = Map<String, ProjectFilterConfig>.from(state);
+    if (config.isDefault) {
+      next.remove(areaId);
+    } else {
+      next[areaId] = config;
+    }
+    state = next;
+
+    final db = ref.read(databaseProvider);
+    final storageKey = '$_keyPrefix$areaId';
+    if (config.isDefault) {
+      await (db.delete(db.localPrefs)..where((p) => p.key.equals(storageKey)))
+          .go();
+    } else {
+      await db.into(db.localPrefs).insertOnConflictUpdate(
+            LocalPrefsCompanion.insert(
+              key: storageKey,
+              valueJson: config.toJsonString(),
+              updatedAt: DateTime.now().millisecondsSinceEpoch,
+            ),
+          );
+    }
+  }
+
+  Future<void> resetFor(String areaId) =>
+      setFor(areaId, ProjectFilterConfig.empty);
+}
+
+final areaFiltersProvider =
+    NotifierProvider<AreaFiltersNotifier, Map<String, ProjectFilterConfig>>(
+  AreaFiltersNotifier.new,
+);
+
+final areaFilterForProvider =
+    Provider.family<ProjectFilterConfig, String>((ref, areaId) {
+  return ref.watch(areaFiltersProvider)[areaId] ?? ProjectFilterConfig.empty;
+});
+
+/// Combined ordered sections for an area: nested projects (virtual sections,
+/// shown by default) followed by user-defined custom area sections.
+final areaSectionsProvider =
+    Provider.family<List<Section>, String>((ref, areaId) {
+  final projects =
+      ref.watch(projectsProvider).asData?.value ?? const <Project>[];
+  final sections =
+      ref.watch(allSectionsProvider).asData?.value ?? const <Section>[];
+  final areaScopeKey = AreaSectionHelper.scopeKeyForArea(areaId);
+
+  final nestedProjects = projects
+      .where((p) => p.areaId == areaId && p.deletedAt == null)
+      .toList()
+    ..sort((a, b) {
+      final cmp = a.sortOrder.compareTo(b.sortOrder);
+      return cmp != 0 ? cmp : a.id.compareTo(b.id);
+    });
+
+  final customSections = sections
+      .where((s) => s.projectId == areaScopeKey && s.deletedAt == null)
+      .toList()
+    ..sort((a, b) {
+      final cmp = a.sortOrder.compareTo(b.sortOrder);
+      return cmp != 0 ? cmp : a.id.compareTo(b.id);
+    });
+
+  return <Section>[
+    for (final p in nestedProjects)
+      Section(
+        id: AreaSectionHelper.projectSectionId(p.id),
+        projectId: areaScopeKey,
+        name: p.name,
+        sortOrder: p.sortOrder,
+        createdAt: p.createdAt,
+        deletedAt: null,
+      ),
+    ...customSections,
+  ];
+});
+
+/// Canonical filtered task list for an area scope (including nested projects).
+final filteredAreaTasksProvider =
+    Provider.family<List<Task>, String>((ref, areaId) {
+  final tasks = ref.watch(allTasksProvider).asData?.value ?? const <Task>[];
+  final projects =
+      ref.watch(projectsProvider).asData?.value ?? const <Project>[];
+  final sections =
+      ref.watch(allSectionsProvider).asData?.value ?? const <Section>[];
+  final tagIdsByTask = ref.watch(tagIdsByTaskProvider);
+  final filter = ref.watch(areaFilterForProvider(areaId));
+  final showCompleted = ref.watch(
+    uiPrefsProvider.select((prefs) => prefs.showCompletedTasks),
+  );
+  final autoUrgentDays =
+      ref.watch(appSettingsProvider).asData?.value?.autoUrgentDays ?? 2;
+
+  final nestedProjectIds = projects
+      .where((p) => p.areaId == areaId && p.deletedAt == null)
+      .map((p) => p.id)
+      .toSet();
+  final areaScopeKey = AreaSectionHelper.scopeKeyForArea(areaId);
+  final customSectionIds = sections
+      .where((s) => s.projectId == areaScopeKey && s.deletedAt == null)
+      .map((s) => s.id)
+      .toSet();
+
+  final areaTasks = tasks
+      .where(
+        (t) =>
+            t.areaId == areaId ||
+            (t.projectId != null && nestedProjectIds.contains(t.projectId)),
+      )
+      .toList(growable: false);
+
+  final effectiveShowCompleted =
+      filter.hasStatusFamily ? true : showCompleted;
+
+  return filter.apply(
+    areaTasks,
+    tagIdsByTask: tagIdsByTask,
+    today: LocalDate.today(),
+    autoUrgentDays: autoUrgentDays,
+    showCompleted: effectiveShowCompleted,
+    sectionIdResolver: (t) => AreaSectionHelper.resolveTaskSectionId(
+      t,
+      validProjectIds: nestedProjectIds,
+      validCustomSectionIds: customSectionIds,
+    ),
   );
 });
