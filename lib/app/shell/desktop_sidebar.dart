@@ -7,8 +7,11 @@ import '../../core/widgets/color_dot.dart';
 import '../../data/db/app_database.dart';
 import '../../features/goals/presentation/goals_providers.dart';
 import '../../features/habits/presentation/habits_providers.dart';
+import '../../features/multiwork/multiwork_providers.dart';
+import '../../features/multiwork/multiwork_repository.dart';
 import '../../features/tasks/presentation/tasks_providers.dart';
 import '../../features/tasks/presentation/widgets/project_area_dialogs.dart';
+import '../../core/widgets/app_controls.dart';
 import '../../platform/windows/windows_desktop_service.dart';
 import '../module_registry.dart';
 import '../state/ui_prefs_provider.dart';
@@ -143,18 +146,149 @@ class DesktopSidebar extends ConsumerWidget {
                   ),
                   const SizedBox(height: 2),
                 ],
-                if (!collapsed &&
-                    (areas.isNotEmpty || projects.isNotEmpty)) ...<Widget>[
+                if (!collapsed) ...<Widget>[
                   const SizedBox(height: 14),
                   Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                    child: Text(
-                      'Сферы и проекты',
-                      style: AppTypography.meta(c).copyWith(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w500,
-                        color: c.textMuted,
-                      ),
+                    padding: const EdgeInsets.only(left: 10, right: 2),
+                    child: Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: Text(
+                            'Сферы и проекты',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTypography.meta(c).copyWith(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w500,
+                              color: c.textMuted,
+                            ),
+                          ),
+                        ),
+                        AppPopupMenuButton<String>(
+                          color: c.cardSurface,
+                          tooltip: 'Создать проект или сферу',
+                          padding: EdgeInsets.zero,
+                          borderRadius: BorderRadius.circular(6),
+                          onSelected: (action) {
+                            if (action == 'new_area') {
+                              showCreateAreaDialog(
+                                context,
+                                onSubmit: (name, color) async {
+                                  final id = await repo.createArea(
+                                    name: name,
+                                    colorToken: color,
+                                  );
+                                  ref
+                                      .read(taskListScopeProvider.notifier)
+                                      .setScope(TaskListScope.area(id));
+                                  onSelectBranch(tasksBranchIndex);
+                                },
+                              );
+                            } else if (action == 'new_project' ||
+                                action == 'join_project') {
+                              showCreateProjectDialog(
+                                context,
+                                areas: areas,
+                                openJoinTab: action == 'join_project',
+                                initialAreaId:
+                                    activeScope.kind == TaskScopeKind.area
+                                        ? activeScope.targetId
+                                        : null,
+                                onSubmit: (name, color, areaId) async {
+                                  final id = await repo.createProject(
+                                    name: name,
+                                    colorToken: color,
+                                    areaId: areaId,
+                                  );
+                                  if (areaId != null) {
+                                    ref
+                                        .read(uiPrefsProvider.notifier)
+                                        .setAreaCollapsed(areaId, false);
+                                  }
+                                  ref
+                                      .read(taskListScopeProvider.notifier)
+                                      .setScope(TaskListScope.project(id));
+                                  onSelectBranch(tasksBranchIndex);
+                                },
+                                onJoinedProject: (id) {
+                                  ref
+                                      .read(taskListScopeProvider.notifier)
+                                      .setScope(TaskListScope.project(id));
+                                  onSelectBranch(tasksBranchIndex);
+                                },
+                              );
+                            }
+                          },
+                          itemBuilder: (_) => <PopupMenuEntry<String>>[
+                            PopupMenuItem<String>(
+                              value: 'new_project',
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: <Widget>[
+                                  Icon(
+                                    Icons.create_new_folder_outlined,
+                                    size: 16,
+                                    color: c.textSecondary,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    'Новый проект',
+                                    style: AppTypography.bodyDesktop(c),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            PopupMenuItem<String>(
+                              value: 'new_area',
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: <Widget>[
+                                  Icon(
+                                    Icons.workspaces_outlined,
+                                    size: 16,
+                                    color: c.textSecondary,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    'Новая сфера',
+                                    style: AppTypography.bodyDesktop(c),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const PopupMenuDivider(),
+                            PopupMenuItem<String>(
+                              value: 'join_project',
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: <Widget>[
+                                  Icon(
+                                    Icons.group_add_outlined,
+                                    size: 16,
+                                    color: c.textSecondary,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    'Войти по коду',
+                                    style: AppTypography.bodyDesktop(c),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                          child: SizedBox(
+                            width: 24,
+                            height: 24,
+                            child: Center(
+                              child: Icon(
+                                Icons.add_rounded,
+                                size: 16,
+                                color: c.textMuted,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                   const SizedBox(height: 6),
@@ -224,11 +358,16 @@ class DesktopSidebar extends ConsumerWidget {
                                   activeScope == projScope;
 
                           Future<bool> handleDeleteProj() async {
+                            final isMemberOnly =
+                                MultiworkRepository.isNonOwnerMember(proj);
                             final confirmed = await showConfirmDeleteDialog(
                               ctx,
-                              title: 'Удалить проект «${proj.name}»?',
-                              message:
-                                  'Проект и его секции будут удалены. Задачи сохранятся.',
+                              title: isMemberOnly
+                                  ? 'Удалить проект «${proj.name}» только у вас?'
+                                  : 'Удалить проект «${proj.name}»?',
+                              message: isMemberOnly
+                                  ? 'Проект и его задачи будут удалены только на этом устройстве. Он останется у владельца и других участников.'
+                                  : 'Проект и его секции будут удалены. Задачи сохранятся.',
                             );
                             if (!confirmed) return false;
                             if (activeScope == projScope) {
@@ -239,7 +378,13 @@ class DesktopSidebar extends ConsumerWidget {
                             ref
                                 .read(uiPrefsProvider.notifier)
                                 .removeScopeKey(projKey);
-                            await repo.deleteProject(proj.id);
+                            if (isMemberOnly) {
+                              await ref
+                                  .read(multiworkRepositoryProvider)
+                                  .removeProjectLocally(proj.id);
+                            } else {
+                              await repo.deleteProject(proj.id);
+                            }
                             return true;
                           }
 
@@ -523,13 +668,18 @@ class DesktopSidebar extends ConsumerWidget {
                                           }
                                         },
                                         onDelete: () async {
+                                          final isMemberOnly =
+                                              MultiworkRepository
+                                                  .isNonOwnerMember(proj);
                                           final confirmed =
                                               await showConfirmDeleteDialog(
                                             ctx,
-                                            title:
-                                                'Удалить проект «${proj.name}»?',
-                                            message:
-                                                'Проект и его секции будут удалены. Задачи сохранятся.',
+                                            title: isMemberOnly
+                                                ? 'Удалить проект «${proj.name}» только у вас?'
+                                                : 'Удалить проект «${proj.name}»?',
+                                            message: isMemberOnly
+                                                ? 'Проект и его задачи будут удалены только на этом устройстве. Он останется у владельца и других участников.'
+                                                : 'Проект и его секции будут удалены. Задачи сохранятся.',
                                           );
                                           if (!confirmed) return false;
                                           if (activeScope == projScope) {
@@ -545,7 +695,14 @@ class DesktopSidebar extends ConsumerWidget {
                                           ref
                                               .read(uiPrefsProvider.notifier)
                                               .removeScopeKey(projKey);
-                                          await repo.deleteProject(proj.id);
+                                          if (isMemberOnly) {
+                                            await ref
+                                                .read(
+                                                    multiworkRepositoryProvider)
+                                                .removeProjectLocally(proj.id);
+                                          } else {
+                                            await repo.deleteProject(proj.id);
+                                          }
                                           return true;
                                         },
                                       ),

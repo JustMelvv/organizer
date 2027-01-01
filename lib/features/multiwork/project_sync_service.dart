@@ -406,7 +406,9 @@ class ProjectSyncCoordinator {
     } on WebDavException catch (e) {
       final msg = (e.statusCode == 401 || e.statusCode == 403)
           ? 'Ошибка авторизации WebDAV проекта'
-          : 'Ошибка WebDAV проекта (${e.statusCode ?? "сеть"})';
+          : (e.message.isNotEmpty
+              ? e.message
+              : 'Ошибка WebDAV проекта (${e.statusCode ?? "сеть"})');
       return SyncStatusSnapshot(
         state: SyncConnectionState.error,
         errorMessage: msg,
@@ -418,10 +420,13 @@ class ProjectSyncCoordinator {
         errorMessage: 'Нет соединения с WebDAV проекта',
         hasPendingChanges: true,
       );
-    } catch (_) {
-      return const SyncStatusSnapshot(
+    } catch (e) {
+      final detail = e.toString().trim();
+      return SyncStatusSnapshot(
         state: SyncConnectionState.error,
-        errorMessage: 'Ошибка синхронизации проекта',
+        errorMessage: detail.isEmpty
+            ? 'Ошибка синхронизации проекта'
+            : 'Ошибка синхронизации проекта: $detail',
         hasPendingChanges: true,
       );
     } finally {

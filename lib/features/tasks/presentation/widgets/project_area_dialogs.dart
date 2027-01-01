@@ -73,6 +73,7 @@ Future<void> showCreateProjectDialog(
   required Future<void> Function(String name, String colorToken, String? areaId)
       onSubmit,
   void Function(String projectId)? onJoinedProject,
+  bool openJoinTab = false,
 }) {
   return showDialog<void>(
     context: context,
@@ -81,6 +82,7 @@ Future<void> showCreateProjectDialog(
       initialAreaId: initialAreaId,
       onCreate: onSubmit,
       onJoinedProject: onJoinedProject,
+      openJoinTab: openJoinTab,
     ),
   );
 }
@@ -686,6 +688,7 @@ class ProjectEntryDialog extends ConsumerStatefulWidget {
   final Future<void> Function(String name, String colorToken, String? areaId)
       onCreate;
   final void Function(String projectId)? onJoinedProject;
+  final bool openJoinTab;
 
   const ProjectEntryDialog({
     super.key,
@@ -693,6 +696,7 @@ class ProjectEntryDialog extends ConsumerStatefulWidget {
     required this.onCreate,
     this.initialAreaId,
     this.onJoinedProject,
+    this.openJoinTab = false,
   });
 
   @override
@@ -736,6 +740,9 @@ class _ProjectEntryDialogState extends ConsumerState<ProjectEntryDialog> {
   @override
   void initState() {
     super.initState();
+    _mode = widget.openJoinTab
+        ? _ProjectEntryMode.join
+        : _ProjectEntryMode.create;
     _nameController = TextEditingController();
     _selectedColor = DotColorToken.indigo.token;
     _selectedAreaId = widget.initialAreaId;
@@ -2528,10 +2535,38 @@ class _ProjectSettingsDialogState extends ConsumerState<ProjectSettingsDialog> {
         ] else if (widget.onDelete != null && !isOwnerOrSolo) ...<Widget>[
           const SizedBox(height: AppSpacing.xl),
           Divider(color: c.borderSubtle, height: 1),
-          const SizedBox(height: AppSpacing.md),
-          Text(
-            'Удалять проект может только владелец.',
-            style: AppTypography.meta(c).copyWith(color: c.textMuted),
+          const SizedBox(height: AppSpacing.lg),
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      'Удалить только у себя',
+                      style: AppTypography.sectionTitle(c)
+                          .copyWith(color: c.textPrimary),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Проект удалится только на этом устройстве и останется у владельца и других участников.',
+                      style: AppTypography.meta(c).copyWith(color: c.textMuted),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: AppSpacing.md),
+              AppButton(
+                label: 'Удалить',
+                variant: AppButtonVariant.danger,
+                onPressed: _saving
+                    ? null
+                    : () async {
+                        final deleted = await widget.onDelete!();
+                        if (deleted && mounted) _closeDialog();
+                      },
+              ),
+            ],
           ),
         ],
       ],

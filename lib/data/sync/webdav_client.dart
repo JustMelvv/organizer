@@ -146,16 +146,21 @@ class WebDavClient {
     return 'Basic $token';
   }
 
-  Uri _buildUri(String relPath, {bool trailingSlash = false}) {
-    final cleanRel = relPath
+  String _encodePathSegments(String path) {
+    return path
         .split('/')
         .where((s) => s.isNotEmpty)
         .map(Uri.encodeComponent)
         .join('/');
-    final root = config.normalizedRoot;
-    final prefix = root.isEmpty ? '' : '/${Uri.encodeComponent(root)}';
+  }
+
+  Uri _buildUri(String relPath, {bool trailingSlash = false}) {
+    final cleanRel = _encodePathSegments(relPath);
+    final cleanRoot = _encodePathSegments(config.normalizedRoot);
+    final prefix = cleanRoot.isEmpty ? '' : '/$cleanRoot';
     final pathPart = cleanRel.isEmpty ? prefix : '$prefix/$cleanRel';
-    final full = '${config.normalizedBaseUrl}$pathPart${trailingSlash ? '/' : ''}';
+    final full =
+        '${config.normalizedBaseUrl}$pathPart${trailingSlash ? '/' : ''}';
     return Uri.parse(full);
   }
 
@@ -201,9 +206,11 @@ class WebDavClient {
   }
 
   /// Creates the remote root and any subdirectories in [relPath].
+  /// Splits multi-segment roots (e.g. `OrganizerProjects/<projectId>`) so each
+  /// directory segment is created and URL-encoded independently.
   Future<void> ensureDirectory(String relPath) async {
     final segments = <String>[
-      if (config.normalizedRoot.isNotEmpty) config.normalizedRoot,
+      ...config.normalizedRoot.split('/').where((s) => s.isNotEmpty),
       ...relPath.split('/').where((s) => s.isNotEmpty),
     ];
     if (segments.isEmpty) return;
@@ -212,8 +219,8 @@ class WebDavClient {
       var currentUrl = config.normalizedBaseUrl;
       for (final seg in segments) {
         currentUrl = '$currentUrl/${Uri.encodeComponent(seg)}';
-        final req =
-            await client.openUrl('MKCOL', Uri.parse('$currentUrl/')).timeout(_timeout);
+        final dirUri = Uri.parse('$currentUrl/');
+        final req = await client.openUrl('MKCOL', dirUri).timeout(_timeout);
         req.headers.set(HttpHeaders.authorizationHeader, _authHeader);
         final resp = await req.close().timeout(_timeout);
         await resp.drain<void>();
@@ -223,7 +230,23 @@ class WebDavClient {
             statusCode: resp.statusCode,
           );
         }
-        // 200, 201, 204 = created; 301/405/409 = already exists
+        // 200, 201, 204 = created; 301/405 = already exists
+        if (resp.statusCode == 409 || resp.statusCode == 400 || resp.statusCode == 404) {
+          // Verify whether the collection already exists (some servers return 409).
+          final checkReq =
+              await client.openUrl('PROPFIND', dirUri).timeout(_timeout);
+          checkReq.headers.set(HttpHeaders.authorizationHeader, _authHeader);
+          checkReq.headers.set('Depth', '0');
+          final checkResp = await checkReq.close().timeout(_timeout);
+          await checkResp.drain<void>();
+          if (checkResp.statusCode < 200 || checkResp.statusCode >= 300) {
+            throw WebDavException(
+              'Не удалось создать папку «$seg» (${resp.statusCode})',
+              statusCode: resp.statusCode,
+            );
+          }
+          continue;
+        }
         if (resp.statusCode >= 500) {
           throw WebDavException(
             'Ошибка MKCOL (${resp.statusCode})',

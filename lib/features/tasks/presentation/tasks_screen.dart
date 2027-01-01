@@ -21,6 +21,7 @@ import '../../goals/presentation/goals_providers.dart';
 import '../../habits/presentation/habits_providers.dart';
 import '../../multiwork/multiwork_models.dart';
 import '../../multiwork/multiwork_providers.dart';
+import '../../multiwork/multiwork_repository.dart';
 import '../domain/task_models.dart';
 import 'tasks_providers.dart';
 import 'views/task_calendar_view.dart';
@@ -692,33 +693,6 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
           },
         );
 
-    Future<void> createProjectPrompt() => showCreateProjectDialog(
-          context,
-          areas: areas,
-          initialAreaId:
-              scope.kind == TaskScopeKind.area ? scope.targetId : null,
-          onSubmit: (name, color, areaId) async {
-            final id = await repo.createProject(
-              name: name,
-              colorToken: color,
-              areaId: areaId,
-            );
-            ref
-                .read(taskListScopeProvider.notifier)
-                .setScope(TaskListScope.project(id));
-          },
-        );
-
-    Future<void> createAreaPrompt() => showCreateAreaDialog(
-          context,
-          onSubmit: (name, color) async {
-            final id = await repo.createArea(name: name, colorToken: color);
-            ref
-                .read(taskListScopeProvider.notifier)
-                .setScope(TaskListScope.area(id));
-          },
-        );
-
     Future<void> editAreaPrompt() async {
       final area = areaById[scope.targetId];
       if (area == null) return;
@@ -826,19 +800,31 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
 
     Future<void> deleteProjectPrompt() async {
       final projectId = scope.targetId!;
-      final projName = projectById[projectId]?.name ?? 'Проект';
+      final proj = projectById[projectId];
+      final projName = proj?.name ?? 'Проект';
+      final isMemberOnly =
+          proj != null && MultiworkRepository.isNonOwnerMember(proj);
       final confirmed = await showConfirmDeleteDialog(
         context,
-        title: 'Удалить проект «$projName»?',
-        message:
-            'Проект и его секции будут удалены. Задачи сохранятся во Входящих/без проекта.',
+        title: isMemberOnly
+            ? 'Удалить проект «$projName» только у вас?'
+            : 'Удалить проект «$projName»?',
+        message: isMemberOnly
+            ? 'Проект и его задачи будут удалены только на этом устройстве. Он останется у владельца и других участников.'
+            : 'Проект и его секции будут удалены. Задачи сохранятся во Входящих/без проекта.',
       );
       if (!confirmed || !mounted) return;
       ref
           .read(taskListScopeProvider.notifier)
           .setScope(const TaskListScope.inbox());
       ref.read(uiPrefsProvider.notifier).removeScopeKey('project:$projectId');
-      await repo.deleteProject(projectId);
+      if (isMemberOnly) {
+        await ref
+            .read(multiworkRepositoryProvider)
+            .removeProjectLocally(projectId);
+      } else {
+        await repo.deleteProject(projectId);
+      }
     }
 
     Future<void> openScopePicker() async {
@@ -999,10 +985,6 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
             createSectionPrompt();
           case 'manage_sections':
             manageSections();
-          case 'add_project':
-            createProjectPrompt();
-          case 'add_area':
-            createAreaPrompt();
           case 'edit_area':
             editAreaPrompt();
           case 'edit_project':
@@ -1058,14 +1040,6 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
               ),
             ),
           ),
-        PopupMenuItem<String>(
-          value: 'add_project',
-          child: Text('Новый проект', style: AppTypography.bodyDesktop(c)),
-        ),
-        PopupMenuItem<String>(
-          value: 'add_area',
-          child: Text('Новая сфера', style: AppTypography.bodyDesktop(c)),
-        ),
         if (activeArea != null) ...<PopupMenuEntry<String>>[
           const PopupMenuDivider(),
           PopupMenuItem<String>(
@@ -1090,15 +1064,16 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
               style: AppTypography.bodyDesktop(c),
             ),
           ),
-          if (!activeProject.isMultiwork || projectAccess.isOwner)
-            PopupMenuItem<String>(
-              value: 'delete_project',
-              child: Text(
-                'Удалить проект',
-                style: AppTypography.bodyDesktop(c)
-                    .copyWith(color: c.semanticDanger),
-              ),
+          PopupMenuItem<String>(
+            value: 'delete_project',
+            child: Text(
+              MultiworkRepository.isNonOwnerMember(activeProject)
+                  ? 'Удалить только у себя'
+                  : 'Удалить проект',
+              style: AppTypography.bodyDesktop(c)
+                  .copyWith(color: c.semanticDanger),
             ),
+          ),
         ],
       ],
       child: Semantics(

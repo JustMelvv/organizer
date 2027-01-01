@@ -1,13 +1,15 @@
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/widgets/app_brand_mark.dart';
+import '../../core/widgets/app_controls.dart';
 import '../../core/widgets/color_dot.dart';
 import '../../data/db/app_database.dart';
 import '../../features/goals/presentation/goals_providers.dart';
 import '../../features/habits/presentation/habits_providers.dart';
+import '../../features/multiwork/multiwork_providers.dart';
+import '../../features/multiwork/multiwork_repository.dart';
 import '../../features/tasks/presentation/tasks_providers.dart';
 import '../../features/tasks/presentation/widgets/project_area_dialogs.dart';
 import '../state/ui_prefs_provider.dart';
@@ -196,22 +198,27 @@ class MobileDrawer extends ConsumerWidget {
                 child: ListView(
                   padding: const EdgeInsets.all(14),
                   children: <Widget>[
-                    Text(
-                      'Сферы и проекты',
-                      style: AppTypography.meta(c).copyWith(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
-                        color: c.textMuted,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
                     Row(
                       children: <Widget>[
                         Expanded(
-                          child: _DrawerActionButton(
-                            icon: Icons.workspaces_outlined,
-                            label: '+ Сфера',
-                            onTap: () {
+                          child: Text(
+                            'Сферы и проекты',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTypography.meta(c).copyWith(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w500,
+                              color: c.textMuted,
+                            ),
+                          ),
+                        ),
+                        AppPopupMenuButton<String>(
+                          color: c.cardSurface,
+                          tooltip: 'Создать проект или сферу',
+                          padding: EdgeInsets.zero,
+                          borderRadius: BorderRadius.circular(8),
+                          onSelected: (action) {
+                            if (action == 'new_area') {
                               showCreateAreaDialog(
                                 context,
                                 onSubmit: (name, color) async {
@@ -228,18 +235,12 @@ class MobileDrawer extends ConsumerWidget {
                                   }
                                 },
                               );
-                            },
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: _DrawerActionButton(
-                            icon: Icons.create_new_folder_outlined,
-                            label: '+ Проект',
-                            onTap: () {
+                            } else if (action == 'new_project' ||
+                                action == 'join_project') {
                               showCreateProjectDialog(
                                 context,
                                 areas: areas,
+                                openJoinTab: action == 'join_project',
                                 initialAreaId: activeScope.kind ==
                                         TaskScopeKind.area
                                     ? activeScope.targetId
@@ -273,12 +274,80 @@ class MobileDrawer extends ConsumerWidget {
                                   }
                                 },
                               );
-                            },
+                            }
+                          },
+                          itemBuilder: (_) => <PopupMenuEntry<String>>[
+                            PopupMenuItem<String>(
+                              value: 'new_project',
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: <Widget>[
+                                  Icon(
+                                    Icons.create_new_folder_outlined,
+                                    size: 16,
+                                    color: c.textSecondary,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    'Новый проект',
+                                    style: AppTypography.bodyDesktop(c),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            PopupMenuItem<String>(
+                              value: 'new_area',
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: <Widget>[
+                                  Icon(
+                                    Icons.workspaces_outlined,
+                                    size: 16,
+                                    color: c.textSecondary,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    'Новая сфера',
+                                    style: AppTypography.bodyDesktop(c),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const PopupMenuDivider(),
+                            PopupMenuItem<String>(
+                              value: 'join_project',
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: <Widget>[
+                                  Icon(
+                                    Icons.group_add_outlined,
+                                    size: 16,
+                                    color: c.textSecondary,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    'Войти по коду',
+                                    style: AppTypography.bodyDesktop(c),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                          child: SizedBox(
+                            width: 32,
+                            height: 32,
+                            child: Center(
+                              child: Icon(
+                                Icons.add_rounded,
+                                size: 19,
+                                color: c.textSecondary,
+                              ),
+                            ),
                           ),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 8),
                     if (areas.isEmpty && projects.isEmpty)
                       Container(
                         padding: const EdgeInsets.all(12),
@@ -290,7 +359,7 @@ class MobileDrawer extends ConsumerWidget {
                           border: Border.all(color: c.borderSubtle, width: 1),
                         ),
                         child: Text(
-                          'Создайте сферу или проект кнопками выше.',
+                          'Нажмите «+» выше, чтобы создать сферу или проект.',
                           style: AppTypography.meta(c),
                         ),
                       )
@@ -428,13 +497,18 @@ class MobileDrawer extends ConsumerWidget {
                                           }
                                         },
                                         onDelete: () async {
+                                          final isMemberOnly =
+                                              MultiworkRepository
+                                                  .isNonOwnerMember(proj);
                                           final confirmed =
                                               await showConfirmDeleteDialog(
                                             context,
-                                            title:
-                                                'Удалить проект «${proj.name}»?',
-                                            message:
-                                                'Проект и его секции будут удалены. Задачи сохранятся.',
+                                            title: isMemberOnly
+                                                ? 'Удалить проект «${proj.name}» только у вас?'
+                                                : 'Удалить проект «${proj.name}»?',
+                                            message: isMemberOnly
+                                                ? 'Проект и его задачи будут удалены только на этом устройстве. Он останется у владельца и других участников.'
+                                                : 'Проект и его секции будут удалены. Задачи сохранятся.',
                                           );
                                           if (!confirmed || !context.mounted) {
                                             return false;
@@ -455,7 +529,14 @@ class MobileDrawer extends ConsumerWidget {
                                               .removeScopeKey(
                                                 'project:${proj.id}',
                                               );
-                                          await repo.deleteProject(proj.id);
+                                          if (isMemberOnly) {
+                                            await ref
+                                                .read(
+                                                    multiworkRepositoryProvider)
+                                                .removeProjectLocally(proj.id);
+                                          } else {
+                                            await repo.deleteProject(proj.id);
+                                          }
                                           return true;
                                         },
                                       ),
@@ -499,12 +580,17 @@ class MobileDrawer extends ConsumerWidget {
                                   }
                                 },
                                 onDelete: () async {
+                                  final isMemberOnly =
+                                      MultiworkRepository.isNonOwnerMember(proj);
                                   final confirmed =
                                       await showConfirmDeleteDialog(
                                     context,
-                                    title: 'Удалить проект «${proj.name}»?',
-                                    message:
-                                        'Проект и его секции будут удалены. Задачи сохранятся.',
+                                    title: isMemberOnly
+                                        ? 'Удалить проект «${proj.name}» только у вас?'
+                                        : 'Удалить проект «${proj.name}»?',
+                                    message: isMemberOnly
+                                        ? 'Проект и его задачи будут удалены только на этом устройстве. Он останется у владельца и других участников.'
+                                        : 'Проект и его секции будут удалены. Задачи сохранятся.',
                                   );
                                   if (!confirmed || !context.mounted) {
                                     return false;
@@ -517,7 +603,13 @@ class MobileDrawer extends ConsumerWidget {
                                   ref
                                       .read(uiPrefsProvider.notifier)
                                       .removeScopeKey('project:${proj.id}');
-                                  await repo.deleteProject(proj.id);
+                                  if (isMemberOnly) {
+                                    await ref
+                                        .read(multiworkRepositoryProvider)
+                                        .removeProjectLocally(proj.id);
+                                  } else {
+                                    await repo.deleteProject(proj.id);
+                                  }
                                   return true;
                                 },
                               ),
@@ -729,58 +821,6 @@ class _DrawerNavRow extends StatelessWidget {
       child: Tooltip(
         message: accessibleLabel,
         child: row,
-      ),
-    );
-  }
-}
-
-class _DrawerActionButton extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final VoidCallback onTap;
-
-  const _DrawerActionButton({
-    required this.icon,
-    required this.label,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: () {
-        HapticFeedback.lightImpact();
-        onTap();
-      },
-      child: Container(
-        height: 38,
-        padding: const EdgeInsets.symmetric(horizontal: 10),
-        decoration: BoxDecoration(
-          color: c.cardSurface,
-          borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
-          border: Border.all(color: c.borderSubtle, width: 1),
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: <Widget>[
-            Icon(icon, size: 15, color: c.textSecondary),
-            const SizedBox(width: 6),
-            Flexible(
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: AppTypography.meta(c).copyWith(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w500,
-                  color: c.textPrimary,
-                ),
-              ),
-            ),
-          ],
-        ),
       ),
     );
   }

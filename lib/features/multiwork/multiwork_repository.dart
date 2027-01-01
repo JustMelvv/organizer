@@ -250,6 +250,46 @@ class MultiworkRepository {
     );
   }
 
+  /// Returns `true` when [project] is a Multiwork project and the current user
+  /// is a regular member (not the owner).
+  static bool isNonOwnerMember(Project project) {
+    if (!project.isMultiwork) return false;
+    final ownerId = project.ownerMemberId;
+    final currentId = project.currentMemberId;
+    if (ownerId == null || currentId == null) return false;
+    return currentId != ownerId;
+  }
+
+  /// Removes a Multiwork project and all of its records from this device ONLY.
+  ///
+  /// Deliberately bypasses [SyncCoordinator] so no deletion event is ever sent
+  /// to personal sync or the project's shared WebDAV server — the project stays
+  /// intact for the owner and other members.
+  Future<void> removeProjectLocally(String projectId) async {
+    await db.transaction(() async {
+      final taskRows = await (db.select(db.tasks)
+            ..where((t) => t.projectId.equals(projectId)))
+          .get();
+      final taskIds = taskRows.map((t) => t.id).toList(growable: false);
+      if (taskIds.isNotEmpty) {
+        await (db.delete(db.subtasks)..where((s) => s.taskId.isIn(taskIds))).go();
+        await (db.delete(db.taskTags)..where((tt) => tt.taskId.isIn(taskIds))).go();
+        await (db.delete(db.tasks)..where((t) => t.id.isIn(taskIds))).go();
+      }
+      await (db.delete(db.sections)..where((s) => s.projectId.equals(projectId))).go();
+      await (db.delete(db.activityLogs)
+            ..where((l) => l.scopeProjectId.equals(projectId)))
+          .go();
+      await (db.delete(db.projectMembers)
+            ..where((m) => m.projectId.equals(projectId)))
+          .go();
+      await (db.delete(db.projectWebDavConfigs)
+            ..where((c) => c.projectId.equals(projectId)))
+          .go();
+      await (db.delete(db.projects)..where((p) => p.id.equals(projectId))).go();
+    });
+  }
+
   /// Saves isolated per-project WebDAV settings (never touches personal WebDAV).
   Future<ProjectWebDavConfigModel> saveWebDavConfig({
     required String projectId,
