@@ -1593,6 +1593,75 @@ class TaskRepository {
     ];
   }
 
+  /// Auto-completes passed non-recurring (or exhausted recurring) events and
+  /// immediately advances active recurring events to the first occurrence that
+  /// has not yet passed as of [now].
+  ///
+  /// Returns the number of events updated. Idempotent and safe to call
+  /// repeatedly; emits sync patches only for events that actually change.
+  Future<int> processPassedEvents({DateTime? now}) async {
+    final current = now ?? DateTime.now();
+    final nowMs = current.millisecondsSinceEpoch;
+    final candidates = await (db.select(db.tasks)
+          ..where(
+            (t) =>
+                t.deletedAt.isNull() &
+                t.isEvent.equals(true) &
+                t.status.isNotIn(<String>[
+                  TaskStatus.done.value,
+                  TaskStatus.cancelled.value,
+                ]),
+          ))
+        .get();
+    if (candidates.isEmpty) return 0;
+
+    final specs = <MutationSpec>[];
+    for (final task in candidates) {
+      final resolution = EventRolloverHelper.resolve(task, now: current);
+      if (resolution == null) continue;
+
+      if (resolution.shouldComplete) {
+        specs.add(
+          MutationSpec(
+            module: SyncModule.tasks,
+            entityType: SyncEntityType.task,
+            entityId: task.id,
+            op: SyncOp.patch,
+            fields: <String, Object?>{
+              'status': TaskStatus.done.value,
+              'completedAt': nowMs,
+              'completedByMemberId': null,
+              'updatedAt': nowMs,
+            },
+          ),
+        );
+      } else {
+        specs.add(
+          MutationSpec(
+            module: SyncModule.tasks,
+            entityType: SyncEntityType.task,
+            entityId: task.id,
+            op: SyncOp.patch,
+            fields: <String, Object?>{
+              'status': TaskStatus.todo.value,
+              'scheduledDate': resolution.nextScheduledDate?.toIsoString(),
+              'deadline': resolution.nextDeadline?.toIsoString(),
+              if (resolution.nextRecurrenceJson != task.recurrenceJson)
+                'recurrenceJson': resolution.nextRecurrenceJson,
+              'completedAt': null,
+              'completedByMemberId': null,
+              'updatedAt': nowMs,
+            },
+          ),
+        );
+      }
+    }
+
+    if (specs.isEmpty) return 0;
+    await sync.mutateBatch(specs);
+    return specs.length;
+  }
+
   /// Reschedules all overdue tasks to [today].
   Future<void> rescheduleOverdueToToday(
     List<Task> tasks,

@@ -100,6 +100,12 @@ class RecurrenceRule {
   /// Whether monthly dates snap to fixed calendar days or shift relatively.
   final RecurrenceDateAnchor dateAnchor;
 
+  /// Optional inclusive end date for finite recurring series.
+  final LocalDate? until;
+
+  /// Optional remaining occurrence count (including the current occurrence).
+  final int? count;
+
   const RecurrenceRule({
     required this.mode,
     required this.unit,
@@ -109,7 +115,37 @@ class RecurrenceRule {
     this.deadlineDayOfMonth,
     this.deadlineMonthOffset,
     this.dateAnchor = RecurrenceDateAnchor.fixed,
+    this.until,
+    this.count,
   });
+
+  RecurrenceRule copyWith({
+    RecurrenceMode? mode,
+    RecurrenceUnit? unit,
+    int? interval,
+    List<int>? weekdays,
+    int? dayOfMonth,
+    int? deadlineDayOfMonth,
+    int? deadlineMonthOffset,
+    RecurrenceDateAnchor? dateAnchor,
+    LocalDate? until,
+    bool clearUntil = false,
+    int? count,
+    bool clearCount = false,
+  }) {
+    return RecurrenceRule(
+      mode: mode ?? this.mode,
+      unit: unit ?? this.unit,
+      interval: interval ?? this.interval,
+      weekdays: weekdays ?? this.weekdays,
+      dayOfMonth: dayOfMonth ?? this.dayOfMonth,
+      deadlineDayOfMonth: deadlineDayOfMonth ?? this.deadlineDayOfMonth,
+      deadlineMonthOffset: deadlineMonthOffset ?? this.deadlineMonthOffset,
+      dateAnchor: dateAnchor ?? this.dateAnchor,
+      until: clearUntil ? null : (until ?? this.until),
+      count: clearCount ? null : (count ?? this.count),
+    );
+  }
 
   Map<String, Object?> toJson() => <String, Object?>{
         'mode': mode.value,
@@ -123,6 +159,8 @@ class RecurrenceRule {
           'deadlineMonthOffset': deadlineMonthOffset,
         if (dateAnchor != RecurrenceDateAnchor.fixed)
           'dateAnchor': dateAnchor.value,
+        if (until != null) 'until': until!.toIsoString(),
+        if (count != null) 'count': count,
       };
 
   String toJsonString() => jsonEncode(toJson());
@@ -148,6 +186,11 @@ class RecurrenceRule {
       final deadOffsetRaw = decoded['deadlineMonthOffset'];
       final deadlineMonthOffset =
           deadOffsetRaw is num ? deadOffsetRaw.toInt() : null;
+      final untilRaw = decoded['until'];
+      final until = untilRaw is String ? LocalDate.tryParse(untilRaw) : null;
+      final countRaw = decoded['count'];
+      final count =
+          countRaw is num && countRaw.toInt() >= 0 ? countRaw.toInt() : null;
 
       return RecurrenceRule(
         mode: RecurrenceMode.fromValue(decoded['mode'] as String?),
@@ -160,6 +203,8 @@ class RecurrenceRule {
         dateAnchor: RecurrenceDateAnchor.fromValue(
           decoded['dateAnchor'] as String?,
         ),
+        until: until,
+        count: count,
       );
     } on FormatException {
       return null;
@@ -372,19 +417,18 @@ abstract final class TaskViewPredicates {
     return (hour: h, minute: m);
   }
 
-  /// Returns `true` when an event's date (and optional [scheduledTime]) has passed.
-  static bool isEventExpired(Task task, {DateTime? now}) {
-    if (!task.isEvent || task.deletedAt != null) return false;
-    final date = LocalDate.tryParse(task.scheduledDate) ??
-        LocalDate.tryParse(task.deadline);
-    if (date == null) return false;
-
+  /// Returns `true` when an event's [date] (and optional [scheduledTime]) has passed.
+  static bool isEventDateTimeExpired({
+    required LocalDate date,
+    String? scheduledTime,
+    DateTime? now,
+  }) {
     final current = now ?? DateTime.now();
     final currentDay = LocalDate.fromDateTime(current);
     if (date < currentDay) return true;
     if (date > currentDay) return false;
 
-    final parsedTime = parseTime(task.scheduledTime);
+    final parsedTime = parseTime(scheduledTime);
     if (parsedTime == null) return false;
     final eventAt = DateTime(
       date.year,
@@ -394,6 +438,20 @@ abstract final class TaskViewPredicates {
       parsedTime.minute,
     );
     return !eventAt.isAfter(current);
+  }
+
+  /// Returns `true` when an event's date (and optional [scheduledTime]) has passed.
+  static bool isEventExpired(Task task, {DateTime? now}) {
+    if (!task.isEvent || task.deletedAt != null) return false;
+    final date = LocalDate.tryParse(task.scheduledDate) ??
+        LocalDate.tryParse(task.deadline);
+    if (date == null) return false;
+
+    return isEventDateTimeExpired(
+      date: date,
+      scheduledTime: task.scheduledTime,
+      now: now,
+    );
   }
 
   static bool isInbox(Task task) {
@@ -468,6 +526,124 @@ abstract final class TaskViewPredicates {
     final deadline = LocalDate.tryParse(task.deadline);
     return (scheduled != null && scheduled >= today) ||
         (deadline != null && deadline >= today);
+  }
+}
+
+/// Outcome of resolving an active event whose date/time has passed.
+class PassedEventResolution {
+  /// True when the event should be marked `done` instead of rescheduled.
+  final bool shouldComplete;
+  final LocalDate? nextScheduledDate;
+  final LocalDate? nextDeadline;
+  final String? nextRecurrenceJson;
+
+  const PassedEventResolution.complete()
+      : shouldComplete = true,
+        nextScheduledDate = null,
+        nextDeadline = null,
+        nextRecurrenceJson = null;
+
+  const PassedEventResolution.advance({
+    required this.nextScheduledDate,
+    required this.nextDeadline,
+    required this.nextRecurrenceJson,
+  }) : shouldComplete = false;
+}
+
+/// Resolves passed events for auto-completion and immediate recurring rollover.
+abstract final class EventRolloverHelper {
+  static const int defaultMaxIterations = 5000;
+
+  /// Returns a [PassedEventResolution] when [task] is an active, open event
+  /// whose date/time has passed as of [now], or `null` if it should not change.
+  static PassedEventResolution? resolve(
+    Task task, {
+    DateTime? now,
+    int maxIterations = defaultMaxIterations,
+  }) {
+    if (!task.isEvent || task.deletedAt != null) return null;
+    if (TaskStatus.fromValue(task.status).isClosed) return null;
+
+    final current = now ?? DateTime.now();
+    if (!TaskViewPredicates.isEventExpired(task, now: current)) return null;
+
+    final rule = RecurrenceRule.tryParse(task.recurrenceJson);
+    if (rule == null) {
+      return const PassedEventResolution.complete();
+    }
+
+    if (rule.count != null && rule.count! <= 1) {
+      return const PassedEventResolution.complete();
+    }
+
+    final currentDay = LocalDate.fromDateTime(current);
+    var sched = LocalDate.tryParse(task.scheduledDate);
+    var dead = LocalDate.tryParse(task.deadline);
+    var remainingCount = rule.count;
+
+    // Anchor fixed monthly rules to the initial day-of-month so stepping
+    // across shorter months (e.g. Jan 31 -> Feb 28 -> Mar 31) never drifts.
+    final effectiveRule = (rule.unit == RecurrenceUnit.monthly &&
+            rule.dateAnchor == RecurrenceDateAnchor.fixed &&
+            rule.dayOfMonth == null &&
+            sched != null)
+        ? rule.copyWith(dayOfMonth: sched.day)
+        : rule;
+
+    for (var step = 0; step < maxIterations; step++) {
+      if (remainingCount != null && remainingCount <= 1) {
+        return const PassedEventResolution.complete();
+      }
+
+      final next = RecurrenceCalculator.computeNext(
+        rule: effectiveRule,
+        currentScheduled: sched,
+        currentDeadline: dead,
+        completionDate: currentDay,
+      );
+
+      final prevAnchor = sched ?? dead;
+      final nextAnchor = next.nextScheduled ?? next.nextDeadline;
+      if (nextAnchor == null ||
+          (prevAnchor != null && nextAnchor <= prevAnchor)) {
+        return const PassedEventResolution.complete();
+      }
+
+      if (rule.until != null && nextAnchor > rule.until!) {
+        return const PassedEventResolution.complete();
+      }
+
+      sched = next.nextScheduled;
+      dead = next.nextDeadline;
+      if (remainingCount != null) {
+        remainingCount = remainingCount - 1;
+      }
+
+      if (!TaskViewPredicates.isEventDateTimeExpired(
+        date: nextAnchor,
+        scheduledTime: task.scheduledTime,
+        now: current,
+      )) {
+        final nextRecurrenceJson = rule.count != null
+            ? rule.copyWith(count: remainingCount).toJsonString()
+            : task.recurrenceJson;
+        return PassedEventResolution.advance(
+          nextScheduledDate: sched,
+          nextDeadline: dead,
+          nextRecurrenceJson: nextRecurrenceJson,
+        );
+      }
+    }
+
+    // Safety cap reached on an extremely overdue series: persist forward progress.
+    final nextRecurrenceJson = rule.count != null
+        ? rule.copyWith(count: remainingCount).toJsonString()
+        : task.recurrenceJson;
+    return PassedEventResolution.advance(
+      nextScheduledDate: sched,
+      nextDeadline: dead,
+      nextRecurrenceJson: nextRecurrenceJson,
+    );
   }
 }
 

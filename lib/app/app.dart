@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import '../data/db/database_provider.dart';
 import '../data/sync/sync_providers.dart';
 import '../features/habits/presentation/habits_providers.dart';
+import '../features/tasks/presentation/tasks_providers.dart';
 import '../platform/android/android_widget_service.dart';
 import '../platform/notifications/notification_service.dart';
 import '../platform/platform_info.dart';
@@ -35,12 +36,28 @@ class PersonalOsApp extends ConsumerStatefulWidget {
 class _PersonalOsAppState extends ConsumerState<PersonalOsApp>
     with WidgetsBindingObserver {
   StreamSubscription<Uri?>? _widgetClickSub;
+  Timer? _passedEventSweepTimer;
+  bool _passedEventSweepInFlight = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     Future.microtask(_initServices);
+  }
+
+  void _runPassedEventSweep() {
+    if (!mounted || _passedEventSweepInFlight) return;
+    _passedEventSweepInFlight = true;
+    unawaited(
+      ref
+          .read(taskRepositoryProvider)
+          .processPassedEvents()
+          .catchError((_) => 0)
+          .whenComplete(() {
+            _passedEventSweepInFlight = false;
+          }),
+    );
   }
 
   Future<void> _initServices() async {
@@ -78,6 +95,11 @@ class _PersonalOsAppState extends ConsumerState<PersonalOsApp>
       }
     } catch (_) {}
 
+    _runPassedEventSweep();
+    _passedEventSweepTimer?.cancel();
+    _passedEventSweepTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+      _runPassedEventSweep();
+    });
     unawaited(
       ref
           .read(habitRepositoryProvider)
@@ -176,6 +198,7 @@ class _PersonalOsAppState extends ConsumerState<PersonalOsApp>
       try {
         ref.read(selectedWeekStartProvider.notifier).refreshForToday();
         ref.read(syncCoordinatorProvider).handleAppResumed();
+        _runPassedEventSweep();
         unawaited(
           ref
               .read(habitRepositoryProvider)
@@ -202,6 +225,7 @@ class _PersonalOsAppState extends ConsumerState<PersonalOsApp>
 
   @override
   void dispose() {
+    _passedEventSweepTimer?.cancel();
     _widgetClickSub?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
