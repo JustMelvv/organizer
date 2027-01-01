@@ -256,7 +256,9 @@ bool SyncPinnedTaskbarShortcuts() {
   return all_ok;
 }
 
-bool HasSyncTaskbarPinFlag() {
+namespace {
+
+bool HasCommandLineFlag(const wchar_t* flag) {
   int argc = 0;
   LPWSTR* argv = ::CommandLineToArgvW(::GetCommandLineW(), &argc);
   if (!argv) {
@@ -264,11 +266,21 @@ bool HasSyncTaskbarPinFlag() {
   }
   bool found = false;
   for (int i = 1; i < argc; ++i) {
-    if (::wcscmp(argv[i], kSyncTaskbarPinFlag) == 0) {
+    if (::wcscmp(argv[i], flag) == 0) {
       found = true;
       break;
     }
   }
   ::LocalFree(argv);
   return found;
+}
+
+}  // namespace
+
+bool HasSyncTaskbarPinFlag() {
+  return HasCommandLineFlag(kSyncTaskbarPinFlag);
+}
+
+bool HasStartMinimizedFlag() {
+  return HasCommandLineFlag(kStartMinimizedFlag);
 }

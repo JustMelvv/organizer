@@ -25,4 +25,8 @@ bool SyncPinnedTaskbarShortcuts();
 // kSyncTaskbarPinFlag as a standalone argument.
 bool HasSyncTaskbarPinFlag();
 
+// Returns true if the current process command line includes
+// kStartMinimizedFlag as a standalone argument.
+bool HasStartMinimizedFlag();
+
 #endif  // RUNNER_TASKBAR_IDENTITY_H_

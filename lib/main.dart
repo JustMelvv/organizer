@@ -7,9 +7,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'app/app.dart';
 import 'app/state/ui_prefs_provider.dart';
 import 'app/theme/app_colors.dart';
+import 'platform/windows/windows_autostart_service.dart';
+import 'platform/windows/windows_desktop_service.dart';
 
-Future<void> main() async {
+Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
+  WindowsDesktopService.instance.startMinimized =
+      WindowsAutostartService.hasStartMinimizedArg(args);
   FlutterError.onError = (details) {
     FlutterError.presentError(details);
   };

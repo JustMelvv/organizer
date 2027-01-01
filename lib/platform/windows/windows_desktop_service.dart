@@ -73,6 +73,7 @@ class WindowsDesktopService with WindowListener, TrayListener {
 
   bool _initialized = false;
   bool minimizeToTray = true;
+  bool startMinimized = false;
   HotKey? _registeredHotKey;
   VoidCallback? onQuickCaptureTriggered;
   Future<void> Function()? onSyncRequested;
@@ -86,10 +87,13 @@ class WindowsDesktopService with WindowListener, TrayListener {
   Future<void> initialize({
     required bool initialMinimizeToTray,
     required String initialHotkeyId,
+    bool? startMinimized,
   }) async {
     if (!isSupportedRuntime || _initialized) return;
     _initialized = true;
     minimizeToTray = initialMinimizeToTray;
+    final effectiveStartMinimized = startMinimized ?? this.startMinimized;
+    this.startMinimized = effectiveStartMinimized;
 
     try {
       await windowManager.ensureInitialized();
@@ -104,9 +108,11 @@ class WindowsDesktopService with WindowListener, TrayListener {
           windowButtonVisibility: false,
         ),
         () async {
-          await windowManager.show();
-          await windowManager.setSkipTaskbar(false);
-          await windowManager.focus();
+          if (!effectiveStartMinimized) {
+            await windowManager.show();
+            await windowManager.setSkipTaskbar(false);
+            await windowManager.focus();
+          }
         },
       );
     } catch (_) {
@@ -157,6 +163,7 @@ class WindowsDesktopService with WindowListener, TrayListener {
   Future<void> showMainWindow() async {
     if (!isSupportedRuntime) return;
     try {
+      await windowManager.setSkipTaskbar(false);
       await windowManager.show();
       await windowManager.focus();
     } catch (_) {}

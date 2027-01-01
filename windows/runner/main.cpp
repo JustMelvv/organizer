@@ -80,17 +80,21 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     CreateAndAttachConsole();
   }
 
+  const bool start_minimized = HasStartMinimizedFlag();
+
   // Enforce a single running instance and restore existing window from tray.
   HANDLE single_instance_mutex =
       ::CreateMutexW(nullptr, TRUE, kSingleInstanceMutexName);
   if (single_instance_mutex != nullptr &&
       ::GetLastError() == ERROR_ALREADY_EXISTS) {
-    const UINT restore_msg =
-        ::RegisterWindowMessageW(kRestoreWindowMessageName);
-    HWND existing = FindExistingOrganizerWindow();
-    if (existing && restore_msg != 0) {
-      ::AllowSetForegroundWindow(ASFW_ANY);
-      ::PostMessageW(existing, restore_msg, 0, 0);
+    if (!start_minimized) {
+      const UINT restore_msg =
+          ::RegisterWindowMessageW(kRestoreWindowMessageName);
+      HWND existing = FindExistingOrganizerWindow();
+      if (existing && restore_msg != 0) {
+        ::AllowSetForegroundWindow(ASFW_ANY);
+        ::PostMessageW(existing, restore_msg, 0, 0);
+      }
     }
     ::CloseHandle(single_instance_mutex);
     return EXIT_SUCCESS;
@@ -108,7 +112,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
 
   project.set_dart_entrypoint_arguments(std::move(command_line_arguments));
 
-  FlutterWindow window(project);
+  FlutterWindow window(project, start_minimized);
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(1280, 800);
   if (!window.Create(kAppDisplayName, origin, size)) {

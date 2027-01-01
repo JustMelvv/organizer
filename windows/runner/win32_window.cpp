@@ -81,6 +81,22 @@ void ApplyWindowTaskbarIdentityAndIcons(HWND window) {
   }
 }
 
+void SendWindowIcons(HWND window) {
+  if (!window) {
+    return;
+  }
+  const LONG_PTR big_icon = ::GetClassLongPtrW(window, GCLP_HICON);
+  const LONG_PTR small_icon = ::GetClassLongPtrW(window, GCLP_HICONSM);
+  if (big_icon != 0) {
+    ::SendMessageW(window, WM_SETICON, ICON_BIG,
+                   static_cast<LPARAM>(big_icon));
+  }
+  if (small_icon != 0) {
+    ::SendMessageW(window, WM_SETICON, ICON_SMALL,
+                   static_cast<LPARAM>(small_icon));
+  }
+}
+
 using EnableNonClientDpiScaling = BOOL __stdcall(HWND hwnd);
 
 // Scale helper to convert logical scaler values to physical using passed in
@@ -215,16 +231,7 @@ bool Win32Window::Create(const std::wstring& title,
 }
 
 bool Win32Window::Show() {
-  const LONG_PTR big_icon = ::GetClassLongPtrW(window_handle_, GCLP_HICON);
-  const LONG_PTR small_icon = ::GetClassLongPtrW(window_handle_, GCLP_HICONSM);
-  if (big_icon != 0) {
-    ::SendMessageW(window_handle_, WM_SETICON, ICON_BIG,
-                   static_cast<LPARAM>(big_icon));
-  }
-  if (small_icon != 0) {
-    ::SendMessageW(window_handle_, WM_SETICON, ICON_SMALL,
-                   static_cast<LPARAM>(small_icon));
-  }
+  SendWindowIcons(window_handle_);
   return ShowWindow(window_handle_, SW_SHOWNORMAL);
 }
 
@@ -254,6 +261,7 @@ Win32Window::MessageHandler(HWND hwnd,
                             WPARAM const wparam,
                             LPARAM const lparam) noexcept {
   if (kRestoreWindowMessage != 0 && message == kRestoreWindowMessage) {
+    SendWindowIcons(hwnd);
     ::ShowWindow(hwnd, ::IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
     ::SetForegroundWindow(hwnd);
     ::BringWindowToTop(hwnd);
