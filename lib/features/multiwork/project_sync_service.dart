@@ -732,7 +732,20 @@ class ProjectSyncCoordinator {
       );
     }
 
+    final membersById = <String, ProjectMember>{
+      for (final m in members) m.id: m,
+    };
+
     for (final log in logs) {
+      final rawNick = log.actorNickname;
+      final memberRow =
+          log.actorMemberId != null ? membersById[log.actorMemberId!] : null;
+      final resolvedNickname =
+          (rawNick != null && rawNick.trim().isNotEmpty)
+              ? rawNick
+              : (memberRow != null
+                  ? ProjectMemberModel.fromRow(memberRow).displayName
+                  : null);
       maybeEmit(
         module: SyncModule.tasks,
         entityType: SyncEntityType.activityLog,
@@ -745,7 +758,7 @@ class ProjectSyncCoordinator {
           'taskId': log.taskId,
           'taskTitle': log.taskTitle,
           'actorMemberId': log.actorMemberId,
-          'actorNickname': log.actorNickname,
+          'actorNickname': resolvedNickname,
           'actionType': log.actionType,
           'summaryRu': log.summaryRu,
           'diffJson': log.diffJson,
