@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -244,6 +245,50 @@ class _ScopeDynamicsScreenState extends ConsumerState<ScopeDynamicsScreen> {
               sliver: SliverToBoxAdapter(
                 child: LayoutBuilder(
                   builder: (ctx, constraints) {
+                    if (constraints.maxWidth >= 920) {
+                      final cardsWidth = constraints.maxWidth - AppSpacing.lg;
+                      const surfaceHorizontalInset = (AppSpacing.lg + 1.0) * 2;
+                      final trendContentWidth = math.max(
+                        0.0,
+                        cardsWidth * (3 / 5) - surfaceHorizontalInset,
+                      );
+                      final breakdownContentWidth = math.max(
+                        0.0,
+                        cardsWidth * (2 / 5) - surfaceHorizontalInset,
+                      );
+                      return IntrinsicHeight(
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: <Widget>[
+                            Expanded(
+                              flex: 3,
+                              child: ScopeTrendChart(
+                                key: _trendChartKey,
+                                buckets: resolved.trendBuckets,
+                                latestProgressText: resolved.kpis.progressText,
+                                isMobile: isMobile,
+                                contentWidth: trendContentWidth,
+                                stretchFooter: true,
+                              ),
+                            ),
+                            const SizedBox(width: AppSpacing.lg),
+                            Expanded(
+                              flex: 2,
+                              child: ScopeBreakdownChart(
+                                scopeKey: widget.scopeKey,
+                                sectionRows: resolved.sectionBreakdown,
+                                statusRows: resolved.statusBreakdown,
+                                doneTotal: resolved.kpis.completedCount,
+                                activeTotal: resolved.kpis.activeCount,
+                                isMobile: isMobile,
+                                contentWidth: breakdownContentWidth,
+                                stretchFooter: true,
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    }
                     final trend = ScopeTrendChart(
                       key: _trendChartKey,
                       buckets: resolved.trendBuckets,
@@ -258,17 +303,6 @@ class _ScopeDynamicsScreenState extends ConsumerState<ScopeDynamicsScreen> {
                       activeTotal: resolved.kpis.activeCount,
                       isMobile: isMobile,
                     );
-
-                    if (constraints.maxWidth >= 920) {
-                      return Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: <Widget>[
-                          Expanded(flex: 3, child: trend),
-                          const SizedBox(width: AppSpacing.lg),
-                          Expanded(flex: 2, child: breakdown),
-                        ],
-                      );
-                    }
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: <Widget>[
@@ -558,45 +592,14 @@ class _DynamicsKpiGrid extends StatelessWidget {
           builder: (ctx, constraints) {
             final w = constraints.maxWidth;
             final textScale = MediaQuery.textScalerOf(ctx).scale(1.0);
-            if (w >= 680 && textScale < 1.6) {
-              return Row(
-                children: <Widget>[
-                  for (var i = 0; i < cards.length; i++) ...<Widget>[
-                    if (i > 0) SizedBox(width: gap),
-                    Expanded(child: cards[i]),
-                  ],
-                ],
-              );
-            }
-            if (w >= 280) {
-              return Column(
-                children: <Widget>[
-                  Row(
-                    children: <Widget>[
-                      Expanded(child: cards[0]),
-                      SizedBox(width: gap),
-                      Expanded(child: cards[1]),
-                    ],
-                  ),
-                  SizedBox(height: gap),
-                  Row(
-                    children: <Widget>[
-                      Expanded(child: cards[2]),
-                      SizedBox(width: gap),
-                      Expanded(child: cards[3]),
-                    ],
-                  ),
-                ],
-              );
-            }
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                for (var i = 0; i < cards.length; i++) ...<Widget>[
-                  if (i > 0) SizedBox(height: gap),
-                  cards[i],
-                ],
-              ],
+            final cols = (w >= 680 && textScale < 1.6)
+                ? 4
+                : (w >= 280 ? 2 : 1);
+            return _UniformHeightGrid(
+              columns: cols,
+              spacing: gap,
+              runSpacing: gap,
+              children: cards,
             );
           },
         ),
@@ -612,6 +615,198 @@ class _DynamicsKpiGrid extends StatelessWidget {
   }
 }
 
+/// Lays out children into a fixed-column grid where every cell across all rows
+/// shares the same height (the tallest child's intrinsic height at column width).
+class _UniformHeightGrid extends MultiChildRenderObjectWidget {
+  final int columns;
+  final double spacing;
+  final double runSpacing;
+
+  const _UniformHeightGrid({
+    required this.columns,
+    required this.spacing,
+    required this.runSpacing,
+    required super.children,
+  });
+
+  @override
+  _RenderUniformHeightGrid createRenderObject(BuildContext context) {
+    return _RenderUniformHeightGrid(
+      columns: columns,
+      spacing: spacing,
+      runSpacing: runSpacing,
+    );
+  }
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderUniformHeightGrid renderObject,
+  ) {
+    renderObject
+      ..columns = columns
+      ..spacing = spacing
+      ..runSpacing = runSpacing;
+  }
+}
+
+class _UniformHeightGridParentData extends ContainerBoxParentData<RenderBox> {}
+
+class _RenderUniformHeightGrid extends RenderBox
+    with
+        ContainerRenderObjectMixin<RenderBox, _UniformHeightGridParentData>,
+        RenderBoxContainerDefaultsMixin<RenderBox, _UniformHeightGridParentData> {
+  _RenderUniformHeightGrid({
+    required this._columns,
+    required this._spacing,
+    required this._runSpacing,
+  });
+
+  int _columns;
+  double _spacing;
+  double _runSpacing;
+
+  set columns(int value) {
+    if (_columns == value) return;
+    _columns = value;
+    markNeedsLayout();
+  }
+
+  set spacing(double value) {
+    if (_spacing == value) return;
+    _spacing = value;
+    markNeedsLayout();
+  }
+
+  set runSpacing(double value) {
+    if (_runSpacing == value) return;
+    _runSpacing = value;
+    markNeedsLayout();
+  }
+
+  @override
+  void setupParentData(RenderBox child) {
+    if (child.parentData is! _UniformHeightGridParentData) {
+      child.parentData = _UniformHeightGridParentData();
+    }
+  }
+
+  double _columnWidth(double totalWidth) {
+    final cols = math.max(1, _columns);
+    return math.max(0.0, (totalWidth - (cols - 1) * _spacing) / cols);
+  }
+
+  double _computeUniformRowHeight(double colWidth) {
+    var maxH = 0.0;
+    var child = firstChild;
+    while (child != null) {
+      final h = child.getMaxIntrinsicHeight(colWidth);
+      if (h > maxH) maxH = h;
+      child = childAfter(child);
+    }
+    return maxH;
+  }
+
+  @override
+  double computeMinIntrinsicWidth(double height) {
+    final cols = math.max(1, _columns);
+    var maxW = 0.0;
+    var child = firstChild;
+    while (child != null) {
+      final w = child.getMinIntrinsicWidth(height);
+      if (w > maxW) maxW = w;
+      child = childAfter(child);
+    }
+    return maxW * cols + (cols - 1) * _spacing;
+  }
+
+  @override
+  double computeMaxIntrinsicWidth(double height) {
+    final cols = math.max(1, _columns);
+    var maxW = 0.0;
+    var child = firstChild;
+    while (child != null) {
+      final w = child.getMaxIntrinsicWidth(height);
+      if (w > maxW) maxW = w;
+      child = childAfter(child);
+    }
+    return maxW * cols + (cols - 1) * _spacing;
+  }
+
+  @override
+  double computeMinIntrinsicHeight(double width) =>
+      computeMaxIntrinsicHeight(width);
+
+  @override
+  double computeMaxIntrinsicHeight(double width) {
+    if (childCount == 0) return 0.0;
+    final cols = math.max(1, _columns);
+    final rows = (childCount / cols).ceil();
+    final rowH = _computeUniformRowHeight(_columnWidth(width));
+    return rows * rowH + (rows - 1) * _runSpacing;
+  }
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) {
+    if (childCount == 0) return constraints.constrain(Size.zero);
+    final totalW = constraints.maxWidth.isFinite
+        ? constraints.maxWidth
+        : computeMaxIntrinsicWidth(double.infinity);
+    final cols = math.max(1, _columns);
+    final rows = (childCount / cols).ceil();
+    final rowH = _computeUniformRowHeight(_columnWidth(totalW));
+    final totalH = rows * rowH + (rows - 1) * _runSpacing;
+    return constraints.constrain(Size(totalW, totalH));
+  }
+
+  @override
+  void performLayout() {
+    if (childCount == 0) {
+      size = constraints.constrain(Size.zero);
+      return;
+    }
+    final cols = math.max(1, _columns);
+    final totalW = constraints.maxWidth.isFinite
+        ? constraints.maxWidth
+        : computeMaxIntrinsicWidth(double.infinity);
+    final colW = _columnWidth(totalW);
+    final rowH = _computeUniformRowHeight(colW);
+    final childConstraints = BoxConstraints.tightFor(width: colW, height: rowH);
+
+    var index = 0;
+    var child = firstChild;
+    while (child != null) {
+      child.layout(childConstraints, parentUsesSize: true);
+      final col = index % cols;
+      final row = index ~/ cols;
+      final parentData = child.parentData! as _UniformHeightGridParentData;
+      parentData.offset = Offset(
+        col * (colW + _spacing),
+        row * (rowH + _runSpacing),
+      );
+      index++;
+      child = childAfter(child);
+    }
+
+    final rows = (childCount / cols).ceil();
+    final totalH = rows * rowH + (rows - 1) * _runSpacing;
+    size = constraints.constrain(Size(totalW, totalH));
+  }
+
+  @override
+  double? computeDistanceToActualBaseline(TextBaseline baseline) =>
+      defaultComputeDistanceToFirstActualBaseline(baseline);
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
+      defaultHitTestChildren(result, position: position);
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    defaultPaint(context, offset);
+  }
+}
+
 // =============================================================================
 // ScopeTrendChart (CustomPainter matching HabitTrendChart aesthetic)
 // =============================================================================
@@ -620,12 +815,16 @@ class ScopeTrendChart extends StatefulWidget {
   final List<DynamicsTrendBucket> buckets;
   final String latestProgressText;
   final bool isMobile;
+  final double? contentWidth;
+  final bool stretchFooter;
 
   const ScopeTrendChart({
     super.key,
     required this.buckets,
     required this.latestProgressText,
     required this.isMobile,
+    this.contentWidth,
+    this.stretchFooter = false,
   });
 
   @override
@@ -699,143 +898,163 @@ class ScopeTrendChartState extends State<ScopeTrendChart> {
     });
   }
 
+  Widget _buildChartContent(AppColors c, double availableWidth) {
+    final plotHeight = widget.isMobile ? 160.0 : 192.0;
+    const leftAxis = 36.0;
+    const rightAxis = 32.0;
+    final plotWidth = math.max(
+      60.0,
+      availableWidth - leftAxis - rightAxis,
+    );
+    final displayBuckets = _fitBuckets(plotWidth);
+    final safeActiveIdx =
+        (_activeIndex != null && _activeIndex! < displayBuckets.length)
+            ? _activeIndex
+            : null;
+    final activeBucket =
+        safeActiveIdx != null ? displayBuckets[safeActiveIdx] : null;
+
+    final headerTrailing = activeBucket != null
+        ? '${activeBucket.progressPercent ?? '—'}${activeBucket.progressPercent != null ? '%' : ''}'
+        : widget.latestProgressText;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: AppSpacing.sm,
+          runSpacing: AppSpacing.xs,
+          children: <Widget>[
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Flexible(
+                  child: Text(
+                    'Выполнение',
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTypography.sectionTitle(c)
+                        .copyWith(color: c.textPrimary),
+                  ),
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                Text(
+                  headerTrailing,
+                  style: AppTypography.tabular(
+                    AppTypography.sectionTitle(c).copyWith(
+                      color: c.textPrimary,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            AppButton(
+              label: _showDataTable ? 'Скрыть данные' : 'Показать данные',
+              size: AppButtonSize.sm,
+              variant: AppButtonVariant.ghost,
+              onPressed: () =>
+                  setState(() => _showDataTable = !_showDataTable),
+            ),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.md),
+        SizedBox(
+          height: plotHeight,
+          child: _buildInteractivePlot(
+            c,
+            displayBuckets: displayBuckets,
+            activeIndex: safeActiveIdx,
+            activeBucket: activeBucket,
+            leftAxis: leftAxis,
+            rightAxis: rightAxis,
+            plotHeight: plotHeight,
+            totalWidth: availableWidth,
+          ),
+        ),
+        if (widget.isMobile) ...<Widget>[
+          const SizedBox(height: AppSpacing.sm),
+          SizedBox(
+            height: 36,
+            child: activeBucket != null
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: <Widget>[
+                      Text(
+                        '${activeBucket.label} · ${activeBucket.progressPercent == null ? '—' : '${activeBucket.progressPercent}%'}',
+                        style: AppTypography.tabular(
+                          AppTypography.meta(c).copyWith(
+                            color: c.textPrimary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      Text(
+                        'Создано: ${activeBucket.createdCount} · Выполнено: ${activeBucket.completedCount}',
+                        style: AppTypography.tabular(
+                          AppTypography.meta(c)
+                              .copyWith(color: c.textSecondary),
+                        ),
+                      ),
+                    ],
+                  )
+                : Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      'Нажмите на график для деталей',
+                      style: AppTypography.meta(c)
+                          .copyWith(color: c.textMuted),
+                    ),
+                  ),
+          ),
+        ],
+        if (widget.stretchFooter && !_showDataTable)
+          const Spacer()
+        else
+          const SizedBox(height: AppSpacing.md),
+        if (widget.stretchFooter && !_showDataTable)
+          const SizedBox(height: AppSpacing.md),
+        Wrap(
+          spacing: AppSpacing.lg,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: <Widget>[
+            _LegendLineItem(color: c.accentPrimary, label: 'Прогресс %'),
+            _LegendOutlineBarItem(
+              color: c.textSecondary,
+              label: 'Создано',
+            ),
+            _LegendSolidBarItem(
+              color: c.accentPrimary,
+              label: 'Выполнено',
+            ),
+          ],
+        ),
+        if (_showDataTable) ...<Widget>[
+          const SizedBox(height: AppSpacing.md),
+          Divider(color: c.borderSubtle, height: 1),
+          const SizedBox(height: AppSpacing.sm),
+          _TrendDataTable(buckets: displayBuckets),
+        ],
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final plotHeight = widget.isMobile ? 160.0 : 192.0;
 
     return AppSurface(
       level: AppSurfaceLevel.surface2,
       padding: const EdgeInsets.all(AppSpacing.lg),
-      child: LayoutBuilder(
-        builder: (ctx, constraints) {
-          const leftAxis = 36.0;
-          const rightAxis = 32.0;
-          final plotWidth = math.max(
-            60.0,
-            constraints.maxWidth - leftAxis - rightAxis,
-          );
-          final displayBuckets = _fitBuckets(plotWidth);
-          final safeActiveIdx =
-              (_activeIndex != null && _activeIndex! < displayBuckets.length)
-                  ? _activeIndex
-                  : null;
-          final activeBucket =
-              safeActiveIdx != null ? displayBuckets[safeActiveIdx] : null;
-
-          final headerTrailing = activeBucket != null
-              ? '${activeBucket.progressPercent ?? '—'}${activeBucket.progressPercent != null ? '%' : ''}'
-              : widget.latestProgressText;
-
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              Row(
-                children: <Widget>[
-                  Expanded(
-                    child: Text(
-                      'Выполнение',
-                      style: AppTypography.sectionTitle(c)
-                          .copyWith(color: c.textPrimary),
-                    ),
-                  ),
-                  Text(
-                    headerTrailing,
-                    style: AppTypography.tabular(
-                      AppTypography.sectionTitle(c).copyWith(
-                        color: c.textPrimary,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: AppSpacing.sm),
-                  AppButton(
-                    label: _showDataTable ? 'Скрыть данные' : 'Показать данные',
-                    size: AppButtonSize.sm,
-                    variant: AppButtonVariant.ghost,
-                    onPressed: () =>
-                        setState(() => _showDataTable = !_showDataTable),
-                  ),
-                ],
-              ),
-              const SizedBox(height: AppSpacing.md),
-              SizedBox(
-                height: plotHeight,
-                child: _buildInteractivePlot(
-                  c,
-                  displayBuckets: displayBuckets,
-                  activeIndex: safeActiveIdx,
-                  activeBucket: activeBucket,
-                  leftAxis: leftAxis,
-                  rightAxis: rightAxis,
-                  plotHeight: plotHeight,
-                  totalWidth: constraints.maxWidth,
-                ),
-              ),
-              if (widget.isMobile) ...<Widget>[
-                const SizedBox(height: AppSpacing.sm),
-                SizedBox(
-                  height: 36,
-                  child: activeBucket != null
-                      ? Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: <Widget>[
-                            Text(
-                              '${activeBucket.label} · ${activeBucket.progressPercent == null ? '—' : '${activeBucket.progressPercent}%'}',
-                              style: AppTypography.tabular(
-                                AppTypography.meta(c).copyWith(
-                                  color: c.textPrimary,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                            Text(
-                              'Создано: ${activeBucket.createdCount} · Выполнено: ${activeBucket.completedCount}',
-                              style: AppTypography.tabular(
-                                AppTypography.meta(c)
-                                    .copyWith(color: c.textSecondary),
-                              ),
-                            ),
-                          ],
-                        )
-                      : Align(
-                          alignment: Alignment.centerLeft,
-                          child: Text(
-                            'Нажмите на график для деталей',
-                            style: AppTypography.meta(c)
-                                .copyWith(color: c.textMuted),
-                          ),
-                        ),
-                ),
-              ],
-              const SizedBox(height: AppSpacing.md),
-              Wrap(
-                spacing: AppSpacing.lg,
-                runSpacing: 6,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: <Widget>[
-                  _LegendLineItem(color: c.accentPrimary, label: 'Прогресс %'),
-                  _LegendOutlineBarItem(
-                    color: c.textSecondary,
-                    label: 'Создано',
-                  ),
-                  _LegendSolidBarItem(
-                    color: c.accentPrimary,
-                    label: 'Выполнено',
-                  ),
-                ],
-              ),
-              if (_showDataTable) ...<Widget>[
-                const SizedBox(height: AppSpacing.md),
-                Divider(color: c.borderSubtle, height: 1),
-                const SizedBox(height: AppSpacing.sm),
-                _TrendDataTable(buckets: displayBuckets),
-              ],
-            ],
-          );
-        },
-      ),
+      child: widget.contentWidth != null
+          ? _buildChartContent(c, widget.contentWidth!)
+          : LayoutBuilder(
+              builder: (ctx, constraints) =>
+                  _buildChartContent(c, constraints.maxWidth),
+            ),
     );
   }
 
@@ -1430,6 +1649,8 @@ class ScopeBreakdownChart extends StatefulWidget {
   final int doneTotal;
   final int activeTotal;
   final bool isMobile;
+  final double? contentWidth;
+  final bool stretchFooter;
 
   const ScopeBreakdownChart({
     super.key,
@@ -1439,6 +1660,8 @@ class ScopeBreakdownChart extends StatefulWidget {
     required this.doneTotal,
     required this.activeTotal,
     required this.isMobile,
+    this.contentWidth,
+    this.stretchFooter = false,
   });
 
   @override
@@ -1514,6 +1737,9 @@ class _ScopeBreakdownChartState extends State<ScopeBreakdownChart> {
                 row: row,
                 maxTotal: maxTotal,
                 isMobile: widget.isMobile,
+                stackedOverride: widget.contentWidth != null
+                    ? widget.contentWidth! < 340
+                    : null,
               ),
           if (rows.length > 6) ...<Widget>[
             const SizedBox(height: AppSpacing.xs),
@@ -1527,6 +1753,7 @@ class _ScopeBreakdownChartState extends State<ScopeBreakdownChart> {
               ),
             ),
           ],
+          if (widget.stretchFooter) const Spacer(),
           const SizedBox(height: AppSpacing.md),
           Wrap(
             spacing: AppSpacing.lg,
@@ -1581,11 +1808,13 @@ class _BreakdownBarRow extends StatelessWidget {
   final DynamicsBreakdownRow row;
   final int maxTotal;
   final bool isMobile;
+  final bool? stackedOverride;
 
   const _BreakdownBarRow({
     required this.row,
     required this.maxTotal,
     required this.isMobile,
+    this.stackedOverride,
   });
 
   @override
@@ -1598,116 +1827,127 @@ class _BreakdownBarRow extends StatelessWidget {
     final doneShare =
         row.totalCount == 0 ? 0.0 : (row.doneCount / row.totalCount);
 
-    final track = LayoutBuilder(
-      builder: (ctx, constraints) {
-        final filledW = constraints.maxWidth * totalRatio;
-        final doneW = filledW * doneShare;
-        final activeW = math.max(0.0, filledW - doneW);
-        return Container(
-          height: 8,
-          decoration: BoxDecoration(
-            color: c.bgSurface3,
-            borderRadius: BorderRadius.circular(4),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: Row(
-            children: <Widget>[
-              if (doneW > 0)
-                Container(
-                  width: doneW,
-                  height: 8,
-                  color: c.accentPrimary,
+    const totalScale = 10000;
+    final filledFlex = row.totalCount == 0
+        ? 0
+        : (totalRatio * totalScale).round().clamp(1, totalScale);
+    final doneFlex = row.doneCount == 0 || filledFlex == 0
+        ? 0
+        : (filledFlex * doneShare).round().clamp(1, filledFlex);
+    final activeFlex = row.doneCount < row.totalCount
+        ? math.max(0, filledFlex - doneFlex)
+        : 0;
+    final emptyFlex = math.max(0, totalScale - doneFlex - activeFlex);
+
+    final track = Container(
+      height: 8,
+      decoration: BoxDecoration(
+        color: c.bgSurface3,
+        borderRadius: BorderRadius.circular(4),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Row(
+        children: <Widget>[
+          if (doneFlex > 0)
+            Expanded(
+              flex: doneFlex,
+              child: Container(height: 8, color: c.accentPrimary),
+            ),
+          if (activeFlex > 0)
+            Expanded(
+              flex: activeFlex,
+              child: Container(height: 8, color: c.textSecondary),
+            ),
+          if (emptyFlex > 0)
+            Expanded(
+              flex: emptyFlex,
+              child: const SizedBox.shrink(),
+            ),
+        ],
+      ),
+    );
+
+    Widget buildRow(bool stacked) {
+      final minH = isMobile ? AppSpacing.touchTargetMobile : 36.0;
+
+      if (stacked) {
+        return ConstrainedBox(
+          constraints: BoxConstraints(minHeight: minH),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: <Widget>[
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: Text(
+                        displayLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTypography.bodyDesktop(c)
+                            .copyWith(fontSize: 13.5),
+                      ),
+                    ),
+                    const SizedBox(width: AppSpacing.sm),
+                    Text(
+                      '${row.totalCount} · ${row.percent}%',
+                      style: AppTypography.tabular(
+                        AppTypography.meta(c).copyWith(color: c.textPrimary),
+                      ),
+                    ),
+                  ],
                 ),
-              if (activeW > 0)
-                Container(
-                  width: activeW,
-                  height: 8,
-                  color: c.textSecondary,
-                ),
-            ],
+                const SizedBox(height: 6),
+                track,
+              ],
+            ),
           ),
         );
-      },
-    );
+      }
+
+      return ConstrainedBox(
+        constraints: BoxConstraints(minHeight: minH),
+        child: Row(
+          children: <Widget>[
+            Flexible(
+              flex: 4,
+              fit: FlexFit.tight,
+              child: Text(
+                displayLabel,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppTypography.bodyDesktop(c).copyWith(fontSize: 13.5),
+              ),
+            ),
+            const SizedBox(width: AppSpacing.sm),
+            Expanded(flex: 5, child: track),
+            const SizedBox(width: AppSpacing.sm),
+            SizedBox(
+              width: 66,
+              child: Text(
+                '${row.totalCount} · ${row.percent}%',
+                textAlign: TextAlign.right,
+                style: AppTypography.tabular(
+                  AppTypography.meta(c).copyWith(color: c.textPrimary),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
 
     return Semantics(
       label:
           '$displayLabel: ${row.totalCount}, выполнено ${row.doneCount} (${row.percent}%)',
-      child: LayoutBuilder(
-        builder: (ctx, constraints) {
-          final stacked = constraints.maxWidth < 340;
-          final minH = isMobile ? AppSpacing.touchTargetMobile : 36.0;
-
-          if (stacked) {
-            return ConstrainedBox(
-              constraints: BoxConstraints(minHeight: minH),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 6),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: <Widget>[
-                    Row(
-                      children: <Widget>[
-                        Expanded(
-                          child: Text(
-                            displayLabel,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: AppTypography.bodyDesktop(c)
-                                .copyWith(fontSize: 13.5),
-                          ),
-                        ),
-                        const SizedBox(width: AppSpacing.sm),
-                        Text(
-                          '${row.totalCount} · ${row.percent}%',
-                          style: AppTypography.tabular(
-                            AppTypography.meta(c).copyWith(color: c.textPrimary),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    track,
-                  ],
-                ),
-              ),
-            );
-          }
-
-          return ConstrainedBox(
-            constraints: BoxConstraints(minHeight: minH),
-            child: Row(
-              children: <Widget>[
-                Flexible(
-                  flex: 4,
-                  fit: FlexFit.tight,
-                  child: Text(
-                    displayLabel,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style:
-                        AppTypography.bodyDesktop(c).copyWith(fontSize: 13.5),
-                  ),
-                ),
-                const SizedBox(width: AppSpacing.sm),
-                Expanded(flex: 5, child: track),
-                const SizedBox(width: AppSpacing.sm),
-                SizedBox(
-                  width: 66,
-                  child: Text(
-                    '${row.totalCount} · ${row.percent}%',
-                    textAlign: TextAlign.right,
-                    style: AppTypography.tabular(
-                      AppTypography.meta(c).copyWith(color: c.textPrimary),
-                    ),
-                  ),
-                ),
-              ],
+      child: stackedOverride != null
+          ? buildRow(stackedOverride!)
+          : LayoutBuilder(
+              builder: (ctx, constraints) =>
+                  buildRow(constraints.maxWidth < 340),
             ),
-          );
-        },
-      ),
     );
   }
 }

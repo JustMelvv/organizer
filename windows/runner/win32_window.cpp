@@ -5,7 +5,9 @@
 
 #include <string>
 
+#include "app_identity.h"
 #include "resource.h"
+#include "taskbar_identity.h"
 
 namespace {
 
@@ -17,8 +19,6 @@ namespace {
 #ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
 #define DWMWA_USE_IMMERSIVE_DARK_MODE 20
 #endif
-
-constexpr const wchar_t kWindowClassName[] = L"FLUTTER_RUNNER_WIN32_WINDOW";
 
 /// Registry key for app theme preference.
 ///
@@ -32,16 +32,7 @@ constexpr const wchar_t kGetPreferredBrightnessRegValue[] = L"AppsUseLightTheme"
 static int g_active_window_count = 0;
 
 const UINT kRestoreWindowMessage =
-    ::RegisterWindowMessageW(L"ORGANIZER_RESTORE_WINDOW_MSG_V1");
-
-std::wstring GetCurrentExePath() {
-  wchar_t buffer[MAX_PATH];
-  const DWORD len = ::GetModuleFileNameW(nullptr, buffer, MAX_PATH);
-  if (len == 0 || len >= MAX_PATH) {
-    return L"";
-  }
-  return std::wstring(buffer, len);
-}
+    ::RegisterWindowMessageW(kRestoreWindowMessageName);
 
 std::wstring GetStandaloneIcoPath(const std::wstring& exe_path) {
   const size_t slash = exe_path.find_last_of(L"\\/");
@@ -52,7 +43,7 @@ std::wstring GetStandaloneIcoPath(const std::wstring& exe_path) {
 }
 
 HICON LoadAppIcon(int width, int height) {
-  const std::wstring exe_path = GetCurrentExePath();
+  const std::wstring exe_path = GetCurrentExecutablePath();
   const std::wstring ico_path = GetStandaloneIcoPath(exe_path);
   if (!ico_path.empty()) {
     HICON from_file = static_cast<HICON>(::LoadImageW(
@@ -70,6 +61,8 @@ void ApplyWindowTaskbarIdentityAndIcons(HWND window) {
   if (!window) {
     return;
   }
+
+  ApplyWindowTaskbarIdentity(window);
 
   HICON big_icon =
       LoadAppIcon(::GetSystemMetrics(SM_CXICON), ::GetSystemMetrics(SM_CYICON));
@@ -314,6 +307,7 @@ void Win32Window::Destroy() {
   OnDestroy();
 
   if (window_handle_) {
+    ClearWindowTaskbarIdentity(window_handle_);
     DestroyWindow(window_handle_);
     window_handle_ = nullptr;
   }

@@ -557,14 +557,22 @@ class TaskRepository {
     ]);
     if (sectionTasks.isNotEmpty) {
       final logicalId = UuidV7.generate();
+      final actorCache = <String?, ({String? memberId, String? nickname})>{};
       for (final t in sectionTasks) {
+        final actor = actorCache.containsKey(t.projectId)
+            ? actorCache[t.projectId]!
+            : actorCache[t.projectId] = await _resolveActor(
+                projectId: t.projectId,
+                actorMemberId: actorMemberId,
+                actorNickname: actorNickname,
+              );
         await _recordActivity(
           scopeProjectId: t.projectId,
           scopeAreaId: t.areaId,
           taskId: t.id,
           taskTitle: t.title,
-          actorMemberId: actorMemberId,
-          actorNickname: actorNickname,
+          actorMemberId: actor.memberId,
+          actorNickname: actor.nickname,
           actionType: 'updated',
           summaryRu:
               'перенёс из удалённой секции «${section?.name ?? ''}» в «Без секции»',
@@ -691,6 +699,11 @@ class TaskRepository {
       effectiveAreaId = project?.areaId;
     }
 
+    final actor = await _resolveActor(
+      projectId: projectId,
+      actorMemberId: creatorMemberId,
+      actorNickname: actorNickname,
+    );
     final cleanTitle = title.trim();
     await sync.mutate(
       module: SyncModule.tasks,
@@ -715,9 +728,9 @@ class TaskRepository {
         'reminderOffsetsJson': reminderOffsetsJson,
         'linkedHabitId': linkedHabitId,
         'assigneeMemberId': assigneeMemberId,
-        'creatorMemberId': creatorMemberId,
+        'creatorMemberId': actor.memberId,
         'completedByMemberId':
-            !isEvent && status.isClosed ? creatorMemberId : null,
+            !isEvent && status.isClosed ? actor.memberId : null,
         'sortOrder': sortOrder,
         'completedAt': !isEvent && status.isClosed ? now : null,
         'createdAt': now,
@@ -730,8 +743,8 @@ class TaskRepository {
       scopeAreaId: effectiveAreaId,
       taskId: id,
       taskTitle: cleanTitle,
-      actorMemberId: creatorMemberId,
-      actorNickname: actorNickname,
+      actorMemberId: actor.memberId,
+      actorNickname: actor.nickname,
       actionType: 'created',
       summaryRu: isEvent ? 'создал событие' : 'создал задачу',
       occurredAt: now,
@@ -817,6 +830,14 @@ class TaskRepository {
         final status = TaskStatus.fromValue(item.status);
         final cleanTitle = item.title.trim();
 
+        final actor = await _resolveActor(
+          projectId: item.projectId,
+          actorMemberId: actorMemberId,
+          actorNickname: actorNickname,
+          preloadedProject:
+              item.projectId != null ? projectsById[item.projectId!] : null,
+        );
+
         final specs = <MutationSpec>[
           MutationSpec(
             module: SyncModule.tasks,
@@ -841,9 +862,9 @@ class TaskRepository {
               'reminderOffsetsJson': null,
               'linkedHabitId': null,
               'assigneeMemberId': null,
-              'creatorMemberId': actorMemberId,
+              'creatorMemberId': actor.memberId,
               'completedByMemberId':
-                  !item.isEvent && status.isClosed ? actorMemberId : null,
+                  !item.isEvent && status.isClosed ? actor.memberId : null,
               'sortOrder': sortOrder,
               'completedAt': !item.isEvent && status.isClosed ? now : null,
               'createdAt': now + idx,
@@ -898,8 +919,8 @@ class TaskRepository {
           scopeAreaId: effectiveAreaId,
           taskId: taskId,
           taskTitle: cleanTitle,
-          actorMemberId: actorMemberId,
-          actorNickname: actorNickname,
+          actorMemberId: actor.memberId,
+          actorNickname: actor.nickname,
           actionType: 'created',
           summaryRu: item.isEvent ? 'создал событие' : 'создал задачу',
           occurredAt: now + idx,
@@ -929,43 +950,89 @@ class TaskRepository {
     String? summaryOverrideRu,
     bool skipActivityLog = false,
   }) async {
-    final existing = skipActivityLog
-        ? null
-        : await (db.select(db.tasks)..where((t) => t.id.equals(taskId)))
-            .getSingleOrNull();
+    final needsExisting = !skipActivityLog || fields.containsKey('status');
+    final existing = needsExisting
+        ? await (db.select(db.tasks)..where((t) => t.id.equals(taskId)))
+            .getSingleOrNull()
+        : null;
     final now = DateTime.now().millisecondsSinceEpoch;
+    final nextProjectId = fields.containsKey('projectId')
+        ? fields['projectId'] as String?
+        : existing?.projectId;
+    final actor = needsExisting
+        ? await _resolveActor(
+            projectId: nextProjectId,
+            actorMemberId: actorMemberId,
+            actorNickname: actorNickname,
+          )
+        : (memberId: actorMemberId, nickname: actorNickname);
+
+    final effectiveFields = <String, Object?>{
+      ...fields,
+      'updatedAt': now,
+    };
+    if (existing != null && !existing.isEvent && fields.containsKey('status')) {
+      final prevStatus = TaskStatus.fromValue(existing.status);
+      final nextStatus = TaskStatus.fromValue(fields['status'] as String?);
+      if (nextStatus.isClosed && !prevStatus.isClosed) {
+        if (!effectiveFields.containsKey('completedByMemberId') ||
+            effectiveFields['completedByMemberId'] == null) {
+          if (actor.memberId != null) {
+            effectiveFields['completedByMemberId'] = actor.memberId;
+          }
+        }
+        if (!effectiveFields.containsKey('completedAt') ||
+            effectiveFields['completedAt'] == null) {
+          effectiveFields['completedAt'] = now;
+        }
+      } else if (!nextStatus.isClosed && prevStatus.isClosed) {
+        if (!effectiveFields.containsKey('completedByMemberId')) {
+          effectiveFields['completedByMemberId'] = null;
+        }
+        if (!effectiveFields.containsKey('completedAt')) {
+          effectiveFields['completedAt'] = null;
+        }
+      }
+    }
+
     await sync.mutate(
       module: SyncModule.tasks,
       entityType: SyncEntityType.task,
       entityId: taskId,
       op: SyncOp.patch,
-      fields: <String, Object?>{
-        ...fields,
-        'updatedAt': now,
-      },
+      fields: effectiveFields,
     );
     if (!skipActivityLog && existing != null) {
-      final summary = summaryOverrideRu ?? await _summarizePatch(existing, fields);
+      final summary =
+          summaryOverrideRu ?? await _summarizePatch(existing, effectiveFields);
       if (summary != null) {
-        final actionType = _classifyPatchAction(existing, fields);
-        final nextProjectId = fields.containsKey('projectId')
-            ? fields['projectId'] as String?
-            : existing.projectId;
-        final nextAreaId = fields.containsKey('areaId')
-            ? fields['areaId'] as String?
-            : existing.areaId;
-        await _recordActivity(
-          scopeProjectId: nextProjectId,
-          scopeAreaId: nextAreaId,
-          taskId: existing.id,
-          taskTitle: (fields['title'] as String?) ?? existing.title,
-          actorMemberId: actorMemberId,
-          actorNickname: actorNickname,
-          actionType: actionType,
-          summaryRu: summary,
-          diffJson: _safeEncodeDiff(fields),
-          occurredAt: now,
-        );
+        final actionType = _classifyPatchAction(existing, effectiveFields);
+        final shouldSkipDuplicateDesc = summaryOverrideRu == null &&
+            actionType == 'updated' &&
+            _isDescriptionOnlyFields(effectiveFields) &&
+            await _shouldSkipCoalescedDescriptionLog(
+              taskId: existing.id,
+              actorMemberId: actor.memberId,
+              summaryRu: summary,
+              occurredAt: now,
+            );
+        if (!shouldSkipDuplicateDesc) {
+          final nextAreaId = effectiveFields.containsKey('areaId')
+              ? effectiveFields['areaId'] as String?
+              : existing.areaId;
+          await _recordActivity(
+            scopeProjectId: nextProjectId,
+            scopeAreaId: nextAreaId,
+            taskId: existing.id,
+            taskTitle: (effectiveFields['title'] as String?) ?? existing.title,
+            actorMemberId: actor.memberId,
+            actorNickname: actor.nickname,
+            actionType: actionType,
+            summaryRu: summary,
+            diffJson: _safeEncodeDiff(effectiveFields),
+            occurredAt: now,
+          );
+        }
       }
     }
   }
@@ -1054,6 +1121,13 @@ class TaskRepository {
       }
 
       try {
+        final actor = await _resolveActor(
+          projectId: task.projectId,
+          actorMemberId: actorMemberId,
+          actorNickname: actorNickname,
+          preloadedProject:
+              task.projectId != null ? projectsById[task.projectId!] : null,
+        );
         // Handle completion status transition through domain helper for
         // recurring archive + next cycle + linked habit trigger.
         if (draft.status.isSet &&
@@ -1063,8 +1137,8 @@ class TaskRepository {
           await toggleTaskCompletion(
             task,
             today: completionDay,
-            actorMemberId: actorMemberId,
-            actorNickname: actorNickname,
+            actorMemberId: actor.memberId,
+            actorNickname: actor.nickname,
             logicalChangeId: logicalId,
           );
         }
@@ -1078,7 +1152,7 @@ class TaskRepository {
           patch['status'] = nextStatus.value;
           if (nextStatus.isClosed) {
             patch['completedAt'] = now;
-            patch['completedByMemberId'] = actorMemberId;
+            patch['completedByMemberId'] = actor.memberId;
           } else {
             patch['completedAt'] = null;
             patch['completedByMemberId'] = null;
@@ -1203,8 +1277,8 @@ class TaskRepository {
             scopeAreaId: nextAreaId,
             taskId: task.id,
             taskTitle: task.title,
-            actorMemberId: actorMemberId,
-            actorNickname: actorNickname,
+            actorMemberId: actor.memberId,
+            actorNickname: actor.nickname,
             actionType: _classifyPatchAction(task, patch),
             summaryRu: summary,
             diffJson: _safeEncodeDiff(patch),
@@ -1248,13 +1322,18 @@ class TaskRepository {
       },
     );
     if (existing != null) {
+      final actor = await _resolveActor(
+        projectId: existing.projectId,
+        actorMemberId: actorMemberId,
+        actorNickname: actorNickname,
+      );
       await _recordActivity(
         scopeProjectId: existing.projectId,
         scopeAreaId: existing.areaId,
         taskId: existing.id,
         taskTitle: existing.title,
-        actorMemberId: actorMemberId,
-        actorNickname: actorNickname,
+        actorMemberId: actor.memberId,
+        actorNickname: actor.nickname,
         actionType: 'deleted',
         summaryRu: 'удалил задачу',
         occurredAt: now,
@@ -1283,13 +1362,18 @@ class TaskRepository {
       },
     );
     if (existing != null) {
+      final actor = await _resolveActor(
+        projectId: existing.projectId,
+        actorMemberId: actorMemberId,
+        actorNickname: actorNickname,
+      );
       await _recordActivity(
         scopeProjectId: existing.projectId,
         scopeAreaId: existing.areaId,
         taskId: existing.id,
         taskTitle: existing.title,
-        actorMemberId: actorMemberId,
-        actorNickname: actorNickname,
+        actorMemberId: actor.memberId,
+        actorNickname: actor.nickname,
         actionType: 'updated',
         summaryRu: 'восстановил задачу',
         occurredAt: now,
@@ -1307,6 +1391,11 @@ class TaskRepository {
     String? logicalChangeId,
   }) async {
     if (task.isEvent) return;
+    final actor = await _resolveActor(
+      projectId: task.projectId,
+      actorMemberId: actorMemberId,
+      actorNickname: actorNickname,
+    );
     final currentStatus = TaskStatus.fromValue(task.status);
     final now = DateTime.now().millisecondsSinceEpoch;
     final completionDay = today ?? LocalDate.today();
@@ -1319,8 +1408,8 @@ class TaskRepository {
           'completedAt': null,
           'completedByMemberId': null,
         },
-        actorMemberId: actorMemberId,
-        actorNickname: actorNickname,
+        actorMemberId: actor.memberId,
+        actorNickname: actor.nickname,
         summaryOverrideRu: 'вернул в работу',
       );
       return;
@@ -1337,7 +1426,7 @@ class TaskRepository {
           fields: <String, Object?>{
             'status': TaskStatus.done.value,
             'completedAt': now,
-            'completedByMemberId': actorMemberId,
+            'completedByMemberId': actor.memberId,
             'updatedAt': now,
           },
         ),
@@ -1353,8 +1442,8 @@ class TaskRepository {
         scopeAreaId: task.areaId,
         taskId: task.id,
         taskTitle: task.title,
-        actorMemberId: actorMemberId,
-        actorNickname: actorNickname,
+        actorMemberId: actor.memberId,
+        actorNickname: actor.nickname,
         actionType: 'completed',
         summaryRu: 'выполнил задачу',
         occurredAt: now,
@@ -1400,7 +1489,7 @@ class TaskRepository {
           'linkedHabitId': task.linkedHabitId,
           'assigneeMemberId': task.assigneeMemberId,
           'creatorMemberId': task.creatorMemberId,
-          'completedByMemberId': actorMemberId,
+          'completedByMemberId': actor.memberId,
           'sortOrder': task.sortOrder,
           'completedAt': now,
           'createdAt': now,
@@ -1447,8 +1536,8 @@ class TaskRepository {
       scopeAreaId: task.areaId,
       taskId: task.id,
       taskTitle: task.title,
-      actorMemberId: actorMemberId,
-      actorNickname: actorNickname,
+      actorMemberId: actor.memberId,
+      actorNickname: actor.nickname,
       actionType: 'completed',
       summaryRu: 'выполнил повторяющуюся задачу',
       occurredAt: now,
@@ -1715,6 +1804,103 @@ class TaskRepository {
         .replaceAll('`', r'\`');
   }
 
+  static const int _descriptionLogCoalesceWindowMs = 60 * 1000;
+
+  static bool _isDescriptionOnlyFields(Map<String, Object?> fields) {
+    return fields.containsKey('descriptionMd') &&
+        fields.keys.every((k) => k == 'descriptionMd' || k == 'updatedAt');
+  }
+
+  static bool _isDescriptionOnlyDiff(String? diffJson) {
+    if (diffJson == null || diffJson.isEmpty) return false;
+    try {
+      final decoded = jsonDecode(diffJson);
+      if (decoded is! Map<String, dynamic>) return false;
+      return decoded.containsKey('descriptionMd') &&
+          decoded.keys.every((k) => k == 'descriptionMd' || k == 'updatedAt');
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> _shouldSkipCoalescedDescriptionLog({
+    required String taskId,
+    required String? actorMemberId,
+    required String summaryRu,
+    required int occurredAt,
+  }) async {
+    final latest = await (db.select(db.activityLogs)
+          ..where((l) => l.taskId.equals(taskId))
+          ..orderBy([
+            (l) => OrderingTerm.desc(l.occurredAt),
+            (l) => OrderingTerm.desc(l.id),
+          ])
+          ..limit(1))
+        .getSingleOrNull();
+    if (latest == null) return false;
+    if (latest.actionType != 'updated') return false;
+    if (latest.actorMemberId != actorMemberId) return false;
+    if (latest.summaryRu != summaryRu) return false;
+    if (!_isDescriptionOnlyDiff(latest.diffJson)) return false;
+    final delta = occurredAt - latest.occurredAt;
+    return delta >= 0 && delta < _descriptionLogCoalesceWindowMs;
+  }
+
+  Future<({String? memberId, String? nickname})> _resolveActor({
+    required String? projectId,
+    String? actorMemberId,
+    String? actorNickname,
+    Project? preloadedProject,
+  }) async {
+    final explicitId =
+        (actorMemberId != null && actorMemberId.trim().isNotEmpty)
+            ? actorMemberId.trim()
+            : null;
+    final explicitNick =
+        (actorNickname != null && actorNickname.trim().isNotEmpty)
+            ? actorNickname.trim()
+            : null;
+
+    if (explicitId != null && explicitNick != null) {
+      return (memberId: explicitId, nickname: explicitNick);
+    }
+    if (projectId == null || projectId.isEmpty) {
+      return (memberId: explicitId, nickname: explicitNick);
+    }
+
+    final project = preloadedProject ??
+        await (db.select(db.projects)..where((p) => p.id.equals(projectId)))
+            .getSingleOrNull();
+    if (project == null || !project.isMultiwork) {
+      return (memberId: explicitId, nickname: explicitNick);
+    }
+
+    final memberId = explicitId ??
+        ((project.currentMemberId != null &&
+                project.currentMemberId!.trim().isNotEmpty)
+            ? project.currentMemberId!.trim()
+            : (project.ownerMemberId != null &&
+                    project.ownerMemberId!.trim().isNotEmpty)
+                ? project.ownerMemberId!.trim()
+                : null);
+
+    String? nickname = explicitNick;
+    if (nickname == null && memberId != null) {
+      final member = await (db.select(db.projectMembers)
+            ..where((m) => m.id.equals(memberId)))
+          .getSingleOrNull();
+      if (member != null) {
+        nickname = ProjectMemberModel.fromRow(member).displayName;
+      } else if (memberId == project.currentMemberId &&
+          project.currentMemberNickname != null &&
+          project.currentMemberNickname!.trim().isNotEmpty) {
+        nickname = project.currentMemberNickname!.trim();
+      }
+    }
+
+    return (memberId: memberId, nickname: nickname);
+  }
+
   Future<void> _recordActivity({
     required String? scopeProjectId,
     required String? scopeAreaId,
@@ -1807,8 +1993,23 @@ class TaskRepository {
       final next = TaskStatus.fromValue(fields['status'] as String?);
       parts.add('статус → «${next.label}»');
     }
+    if (fields.containsKey('descriptionMd')) {
+      final prevDesc = (existing.descriptionMd ?? '').trim();
+      final nextDesc = ((fields['descriptionMd'] as String?) ?? '').trim();
+      if (prevDesc != nextDesc) {
+        if (prevDesc.isEmpty && nextDesc.isNotEmpty) {
+          parts.add('добавил описание');
+        } else if (prevDesc.isNotEmpty && nextDesc.isEmpty) {
+          parts.add('удалил описание');
+        } else {
+          parts.add('изменил описание');
+        }
+      }
+    }
     if (parts.isNotEmpty) return parts.join(', ');
-    if (fields.keys.every((k) => k == 'sortOrder' || k == 'updatedAt')) {
+    if (fields.keys.every(
+      (k) => k == 'sortOrder' || k == 'updatedAt' || k == 'descriptionMd',
+    )) {
       return null;
     }
     return 'обновил задачу';
