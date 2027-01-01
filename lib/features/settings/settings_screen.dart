@@ -23,6 +23,7 @@ import '../../platform/notifications/notification_service.dart';
 import '../../platform/platform_info.dart';
 import '../../platform/updates/app_update_service.dart';
 import '../../platform/updates/update_providers.dart';
+import '../../platform/windows/windows_autostart_service.dart';
 import '../../platform/windows/windows_desktop_service.dart';
 import '../goals/presentation/goals_providers.dart';
 import '../habits/presentation/habits_providers.dart';
@@ -63,6 +64,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   final _resetSectionKey = GlobalKey();
   List<LocalBackupEntry> _autoBackups = const <LocalBackupEntry>[];
   bool _loadingAutoBackups = false;
+  bool _autostartEnabled = false;
+  bool _autostartLoaded = false;
+  bool _autostartUpdating = false;
 
   void _scrollToSection(GlobalKey key) {
     final ctx = key.currentContext;
@@ -80,6 +84,47 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     super.initState();
     if (!Platform.environment.containsKey('FLUTTER_TEST')) {
       Future.microtask(_refreshLocalBackups);
+    }
+    if (PlatformInfo.isWindows) {
+      Future.microtask(_loadAutostartState);
+    }
+  }
+
+  Future<void> _loadAutostartState() async {
+    try {
+      final enabled =
+          await ref.read(windowsAutostartServiceProvider).isEnabled();
+      if (mounted) {
+        setState(() {
+          _autostartEnabled = enabled;
+          _autostartLoaded = true;
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _autostartLoaded = true);
+      }
+    }
+  }
+
+  Future<void> _toggleAutostart(bool next) async {
+    if (_autostartUpdating) return;
+    setState(() => _autostartUpdating = true);
+    try {
+      final actual = await ref
+          .read(windowsAutostartServiceProvider)
+          .setEnabled(next);
+      if (mounted) {
+        setState(() => _autostartEnabled = actual);
+      }
+    } catch (e) {
+      if (mounted) {
+        _showSnack('Не удалось изменить автозапуск: $e');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _autostartUpdating = false);
+      }
     }
   }
 
@@ -1574,6 +1619,44 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: <Widget>[
+                                  Row(
+                                    children: <Widget>[
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: <Widget>[
+                                            Text(
+                                              'Автозапуск с Windows',
+                                              style: AppTypography.bodyDesktop(
+                                                c,
+                                              ).copyWith(
+                                                fontWeight: FontWeight.w500,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 3),
+                                            Text(
+                                              'Запускать свёрнутым в трей при входе в систему.',
+                                              style: AppTypography.meta(c),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      const SizedBox(width: 12),
+                                      Switch(
+                                        key: const ValueKey<String>(
+                                          'settings_windows_autostart_switch',
+                                        ),
+                                        value: _autostartEnabled,
+                                        onChanged:
+                                            (!_autostartLoaded ||
+                                                    _autostartUpdating)
+                                                ? null
+                                                : _toggleAutostart,
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 16),
                                   Row(
                                     children: <Widget>[
                                       Expanded(

@@ -145,18 +145,23 @@ Future<ProjectFilterConfig?> showProjectFilterPanel({
   if (!isDesktop) {
     return showModalBottomSheet<ProjectFilterConfig>(
       context: context,
+      useRootNavigator: true,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.transparent,
       builder: (sheetCtx) {
         final c = sheetCtx.colors;
         final media = MediaQuery.of(sheetCtx);
-        final usableHeight =
-            media.size.height - media.padding.top - media.viewInsets.bottom;
+        final topInset = math.max(media.padding.top, media.viewPadding.top);
+        final usableHeight = math.max(
+          200.0,
+          media.size.height - topInset - media.viewInsets.bottom,
+        );
         return Padding(
           padding: EdgeInsets.only(bottom: media.viewInsets.bottom),
           child: Container(
             constraints: BoxConstraints(
-              maxHeight: usableHeight * 0.9,
+              maxHeight: usableHeight * 0.88,
             ),
             decoration: BoxDecoration(
               color: c.isLight ? c.bgCanvas : c.bgSurface1,
@@ -170,7 +175,8 @@ Future<ProjectFilterConfig?> showProjectFilterPanel({
               ),
             ),
             child: SafeArea(
-              top: false,
+              top: true,
+              bottom: true,
               child: ProjectFilterPanel(
                 isSheet: true,
                 initialConfig: reconciledInitial,
@@ -545,6 +551,281 @@ class _ProjectFilterPanelState extends State<ProjectFilterPanel> {
       );
     }
 
+    final families = <Widget>[
+      // 1. Исполнители (Multiwork only)
+      if (widget.isMultiwork)
+        _buildFamily(
+          c: c,
+          title: 'Исполнители',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              if (otherAssigneeMembers.length > 8) ...<Widget>[
+                AppInput(
+                  controller: _memberSearchController,
+                  compact: true,
+                  showClearButton: true,
+                  hintText: 'Поиск участника…',
+                  onChanged: (v) => setState(() => _memberQuery = v),
+                ),
+                const SizedBox(height: 8),
+              ],
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: <Widget>[
+                  if (selfId != null && selfId.isNotEmpty)
+                    AppChoiceChip(
+                      label: 'Мои',
+                      selected: _draft.includeMine,
+                      activeBorderColor: c.accentPrimary,
+                      onTap: () => setState(
+                        () => _draft = _draft.copyWith(
+                          includeMine: !_draft.includeMine,
+                        ),
+                      ),
+                    ),
+                  AppChoiceChip(
+                    label: 'Без исполнителя',
+                    selected: _draft.includeUnassignedAssignee,
+                    activeBorderColor: c.accentPrimary,
+                    onTap: () => setState(
+                      () => _draft = _draft.copyWith(
+                        includeUnassignedAssignee:
+                            !_draft.includeUnassignedAssignee,
+                      ),
+                    ),
+                  ),
+                  for (final m in visibleAssignees)
+                    AppChoiceChip(
+                      label: m.nickname,
+                      selected: _draft.assigneeIds.contains(m.id),
+                      activeBorderColor: c.accentPrimary,
+                      onTap: () => _toggleAssignee(m.id),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      // 2. Статус
+      _buildFamily(
+        c: c,
+        title: 'Статус',
+        child: Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: <Widget>[
+            for (final st in TaskStatus.values)
+              AppChoiceChip(
+                label: st.label,
+                selected: _draft.statuses.contains(st),
+                activeBorderColor: c.accentPrimary,
+                onTap: () => _toggleStatus(st),
+              ),
+          ],
+        ),
+      ),
+      // 3. Приоритет
+      _buildFamily(
+        c: c,
+        title: 'Приоритет',
+        child: Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: <Widget>[
+            AppChoiceChip(
+              label: 'Важно',
+              selected: _draft.isImportant,
+              activeBorderColor: c.accentPrimary,
+              onTap: () => setState(
+                () => _draft = _draft.copyWith(
+                  isImportant: !_draft.isImportant,
+                ),
+              ),
+            ),
+            AppChoiceChip(
+              label: 'Срочно',
+              selected: _draft.isUrgent,
+              activeBorderColor: c.accentPrimary,
+              onTap: () => setState(
+                () => _draft = _draft.copyWith(
+                  isUrgent: !_draft.isUrgent,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+      // 4. Теги
+      _buildFamily(
+        c: c,
+        title: 'Теги',
+        child: widget.tags.isEmpty
+            ? Text(
+                'Нет тегов',
+                style: AppTypography.meta(c).copyWith(color: c.textMuted),
+              )
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  if (widget.tags.length > 8) ...<Widget>[
+                    AppInput(
+                      controller: _tagSearchController,
+                      compact: true,
+                      showClearButton: true,
+                      hintText: 'Поиск тега…',
+                      onChanged: (v) => setState(() => _tagQuery = v),
+                    ),
+                    const SizedBox(height: 8),
+                  ],
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: <Widget>[
+                      for (final tag in visibleTags)
+                        AppChoiceChip(
+                          label: '#${tag.name}',
+                          dotToken: tag.colorToken,
+                          selected: _draft.tagIds.contains(tag.id),
+                          activeBorderColor: c.accentPrimary,
+                          onTap: () => _toggleTag(tag.id),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+      ),
+      // 5. Дата
+      _buildFamily(
+        c: c,
+        title: 'Дата',
+        child: Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: <Widget>[
+            for (final preset in ProjectDatePreset.values)
+              AppChoiceChip(
+                label: preset.label,
+                selected: _draft.datePreset == preset,
+                activeBorderColor: c.accentPrimary,
+                onTap: () => _toggleDatePreset(preset),
+              ),
+          ],
+        ),
+      ),
+      // 6. Создатель (Multiwork only)
+      if (widget.isMultiwork)
+        _buildFamily(
+          c: c,
+          title: 'Создатель',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              if (activeMembers.length > 8) ...<Widget>[
+                AppInput(
+                  controller: _creatorSearchController,
+                  compact: true,
+                  showClearButton: true,
+                  hintText: 'Поиск создателя…',
+                  onChanged: (v) => setState(() => _creatorQuery = v),
+                ),
+                const SizedBox(height: 8),
+              ],
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: <Widget>[
+                  if (visibleCreators.isEmpty)
+                    Text(
+                      'Нет участников',
+                      style: AppTypography.meta(c).copyWith(color: c.textMuted),
+                    )
+                  else
+                    for (final m in visibleCreators)
+                      AppChoiceChip(
+                        label: m.id == selfId
+                            ? '${m.nickname} (вы)'
+                            : m.nickname,
+                        selected: _draft.creatorIds.contains(m.id),
+                        activeBorderColor: c.accentPrimary,
+                        onTap: () => _toggleCreator(m.id),
+                      ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      // 7. Секции
+      if (sections.isNotEmpty || _draft.hasSectionFamily)
+        _buildFamily(
+          c: c,
+          title: 'Секции',
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: <Widget>[
+              AppChoiceChip(
+                label: 'Без секции',
+                selected: _draft.includeUnassignedSection,
+                activeBorderColor: c.accentPrimary,
+                onTap: () => setState(
+                  () => _draft = _draft.copyWith(
+                    includeUnassignedSection: !_draft.includeUnassignedSection,
+                  ),
+                ),
+              ),
+              for (final sec in sections)
+                AppChoiceChip(
+                  label: sec.name,
+                  selected: _draft.sectionIds.contains(sec.id),
+                  activeBorderColor: c.accentPrimary,
+                  onTap: () => _toggleSection(sec.id),
+                ),
+            ],
+          ),
+        ),
+      // 8. Отображение
+      _buildFamily(
+        c: c,
+        title: 'Отображение',
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            _FilterSwitchRow(
+              key: const ValueKey<String>(
+                'filter_toggle_group_by_sections',
+              ),
+              label: 'Отображать по секциям',
+              value: _draft.groupBySections,
+              onChanged: (v) => setState(
+                () => _draft = _draft.copyWith(
+                  groupBySections: v,
+                ),
+              ),
+            ),
+            const SizedBox(height: 6),
+            _FilterSwitchRow(
+              key: const ValueKey<String>(
+                'filter_toggle_show_empty_sections',
+              ),
+              label: 'Показывать пустые секции',
+              value: _draft.showEmptySections,
+              enabled: _draft.groupBySections,
+              onChanged: (v) => setState(
+                () => _draft = _draft.copyWith(
+                  showEmptySections: v,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    ];
+
     final canReset = !_draft.isDefault || _draft != widget.initialConfig;
 
     return FocusTraversalGroup(
@@ -575,11 +856,23 @@ class _ProjectFilterPanelState extends State<ProjectFilterPanel> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
+              if (widget.isSheet)
+                Center(
+                  child: Container(
+                    width: 36,
+                    height: 4,
+                    margin: const EdgeInsets.only(top: 10, bottom: 2),
+                    decoration: BoxDecoration(
+                      color: c.borderStrong,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
               // Header
               Padding(
                 padding: EdgeInsets.fromLTRB(
                   hPad,
-                  widget.isSheet ? 14 : 16,
+                  16,
                   hPad - 4,
                   12,
                 ),
@@ -611,293 +904,10 @@ class _ProjectFilterPanelState extends State<ProjectFilterPanel> {
                   shrinkWrap: true,
                   padding: EdgeInsets.symmetric(horizontal: hPad, vertical: 16),
                   children: <Widget>[
-                    // 0. Отображение
-                    _buildFamily(
-                      c: c,
-                      title: 'Отображение',
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          _FilterSwitchRow(
-                            key: const ValueKey<String>(
-                              'filter_toggle_group_by_sections',
-                            ),
-                            label: 'Отображать по секциям',
-                            value: _draft.groupBySections,
-                            onChanged: (v) => setState(
-                              () => _draft = _draft.copyWith(
-                                groupBySections: v,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          _FilterSwitchRow(
-                            key: const ValueKey<String>(
-                              'filter_toggle_show_empty_sections',
-                            ),
-                            label: 'Показывать пустые секции',
-                            value: _draft.showEmptySections,
-                            enabled: _draft.groupBySections,
-                            onChanged: (v) => setState(
-                              () => _draft = _draft.copyWith(
-                                showEmptySections: v,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    // 1. Секции
-                    if (sections.isNotEmpty || _draft.hasSectionFamily) ...<Widget>[
-                      const SizedBox(height: 16),
-                      _buildFamily(
-                        c: c,
-                        title: 'Секции',
-                        child: Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: <Widget>[
-                            AppChoiceChip(
-                              label: 'Без секции',
-                              selected: _draft.includeUnassignedSection,
-                              activeBorderColor: c.accentPrimary,
-                              onTap: () => setState(
-                                () => _draft = _draft.copyWith(
-                                  includeUnassignedSection:
-                                      !_draft.includeUnassignedSection,
-                                ),
-                              ),
-                            ),
-                            for (final sec in sections)
-                              AppChoiceChip(
-                                label: sec.name,
-                                selected: _draft.sectionIds.contains(sec.id),
-                                activeBorderColor: c.accentPrimary,
-                                onTap: () => _toggleSection(sec.id),
-                              ),
-                          ],
-                        ),
-                      ),
+                    for (var i = 0; i < families.length; i++) ...<Widget>[
+                      if (i > 0) const SizedBox(height: 16),
+                      families[i],
                     ],
-                    // 2 & 3. Исполнители и Создатель (Multiwork only)
-                    if (widget.isMultiwork) ...<Widget>[
-                      const SizedBox(height: 16),
-                      _buildFamily(
-                        c: c,
-                        title: 'Исполнители',
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            if (otherAssigneeMembers.length > 8) ...<Widget>[
-                              AppInput(
-                                controller: _memberSearchController,
-                                compact: true,
-                                showClearButton: true,
-                                hintText: 'Поиск участника…',
-                                onChanged: (v) =>
-                                    setState(() => _memberQuery = v),
-                              ),
-                              const SizedBox(height: 8),
-                            ],
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 8,
-                              children: <Widget>[
-                                if (selfId != null && selfId.isNotEmpty)
-                                  AppChoiceChip(
-                                    label: 'Мои',
-                                    selected: _draft.includeMine,
-                                    activeBorderColor: c.accentPrimary,
-                                    onTap: () => setState(
-                                      () => _draft = _draft.copyWith(
-                                        includeMine: !_draft.includeMine,
-                                      ),
-                                    ),
-                                  ),
-                                AppChoiceChip(
-                                  label: 'Без исполнителя',
-                                  selected: _draft.includeUnassignedAssignee,
-                                  activeBorderColor: c.accentPrimary,
-                                  onTap: () => setState(
-                                    () => _draft = _draft.copyWith(
-                                      includeUnassignedAssignee:
-                                          !_draft.includeUnassignedAssignee,
-                                    ),
-                                  ),
-                                ),
-                                for (final m in visibleAssignees)
-                                  AppChoiceChip(
-                                    label: m.nickname,
-                                    selected: _draft.assigneeIds.contains(m.id),
-                                    activeBorderColor: c.accentPrimary,
-                                    onTap: () => _toggleAssignee(m.id),
-                                  ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                      _buildFamily(
-                        c: c,
-                        title: 'Создатель',
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            if (activeMembers.length > 8) ...<Widget>[
-                              AppInput(
-                                controller: _creatorSearchController,
-                                compact: true,
-                                showClearButton: true,
-                                hintText: 'Поиск создателя…',
-                                onChanged: (v) =>
-                                    setState(() => _creatorQuery = v),
-                              ),
-                              const SizedBox(height: 8),
-                            ],
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 8,
-                              children: <Widget>[
-                                if (visibleCreators.isEmpty)
-                                  Text(
-                                    'Нет участников',
-                                    style: AppTypography.meta(c)
-                                        .copyWith(color: c.textMuted),
-                                  )
-                                else
-                                  for (final m in visibleCreators)
-                                    AppChoiceChip(
-                                      label: m.id == selfId
-                                          ? '${m.nickname} (вы)'
-                                          : m.nickname,
-                                      selected:
-                                          _draft.creatorIds.contains(m.id),
-                                      activeBorderColor: c.accentPrimary,
-                                      onTap: () => _toggleCreator(m.id),
-                                    ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                    // 4. Статус
-                    const SizedBox(height: 16),
-                    _buildFamily(
-                      c: c,
-                      title: 'Статус',
-                      child: Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: <Widget>[
-                          for (final st in TaskStatus.values)
-                            AppChoiceChip(
-                              label: st.label,
-                              selected: _draft.statuses.contains(st),
-                              activeBorderColor: c.accentPrimary,
-                              onTap: () => _toggleStatus(st),
-                            ),
-                        ],
-                      ),
-                    ),
-                    // 5. Приоритет
-                    const SizedBox(height: 16),
-                    _buildFamily(
-                      c: c,
-                      title: 'Приоритет',
-                      child: Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: <Widget>[
-                          AppChoiceChip(
-                            label: 'Важно',
-                            selected: _draft.isImportant,
-                            activeBorderColor: c.accentPrimary,
-                            onTap: () => setState(
-                              () => _draft = _draft.copyWith(
-                                isImportant: !_draft.isImportant,
-                              ),
-                            ),
-                          ),
-                          AppChoiceChip(
-                            label: 'Срочно',
-                            selected: _draft.isUrgent,
-                            activeBorderColor: c.accentPrimary,
-                            onTap: () => setState(
-                              () => _draft = _draft.copyWith(
-                                isUrgent: !_draft.isUrgent,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    // 6. Теги
-                    const SizedBox(height: 16),
-                    _buildFamily(
-                      c: c,
-                      title: 'Теги',
-                      child: widget.tags.isEmpty
-                          ? Text(
-                              'Нет тегов',
-                              style: AppTypography.meta(c)
-                                  .copyWith(color: c.textMuted),
-                            )
-                          : Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              mainAxisSize: MainAxisSize.min,
-                              children: <Widget>[
-                                if (widget.tags.length > 8) ...<Widget>[
-                                  AppInput(
-                                    controller: _tagSearchController,
-                                    compact: true,
-                                    showClearButton: true,
-                                    hintText: 'Поиск тега…',
-                                    onChanged: (v) =>
-                                        setState(() => _tagQuery = v),
-                                  ),
-                                  const SizedBox(height: 8),
-                                ],
-                                Wrap(
-                                  spacing: 8,
-                                  runSpacing: 8,
-                                  children: <Widget>[
-                                    for (final tag in visibleTags)
-                                      AppChoiceChip(
-                                        label: '#${tag.name}',
-                                        dotToken: tag.colorToken,
-                                        selected:
-                                            _draft.tagIds.contains(tag.id),
-                                        activeBorderColor: c.accentPrimary,
-                                        onTap: () => _toggleTag(tag.id),
-                                      ),
-                                  ],
-                                ),
-                              ],
-                            ),
-                    ),
-                    // 7. Дата
-                    const SizedBox(height: 16),
-                    _buildFamily(
-                      c: c,
-                      title: 'Дата',
-                      child: Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: <Widget>[
-                          for (final preset in ProjectDatePreset.values)
-                            AppChoiceChip(
-                              label: preset.label,
-                              selected: _draft.datePreset == preset,
-                              activeBorderColor: c.accentPrimary,
-                              onTap: () => _toggleDatePreset(preset),
-                            ),
-                        ],
-                      ),
-                    ),
                   ],
                 ),
               ),

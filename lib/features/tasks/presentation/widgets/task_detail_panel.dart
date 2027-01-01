@@ -760,6 +760,7 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.taskId != widget.taskId) {
       unawaited(_flushDescriptionSave());
+      _descFocusNode.unfocus();
       _autoClosed = false;
       _recurrenceExpanded = false;
       _remindersExpanded = false;
@@ -787,11 +788,13 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
 
   void _syncControllersIfNeeded(Task task) {
     if (_loadedTaskId != task.id) {
+      final desc = task.descriptionMd ?? '';
       _loadedTaskId = task.id;
       _titleController.text = task.title;
-      _descController.text = task.descriptionMd ?? '';
+      _descController.text = desc;
       _lastSyncedTitle = task.title;
-      _lastSyncedDesc = task.descriptionMd ?? '';
+      _lastSyncedDesc = desc;
+      _previewMarkdown = desc.trim().isNotEmpty;
       return;
     }
     if (task.title != _lastSyncedTitle &&
@@ -850,11 +853,13 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
         taskId,
         <String, Object?>{'descriptionMd': next},
       );
-      _lastSyncedDesc = nextNormalized;
-      if (mounted && _descSaveError != null) {
+      if (_loadedTaskId == taskId) {
+        _lastSyncedDesc = nextNormalized;
+      }
+      if (mounted && _descSaveError != null && _loadedTaskId == taskId) {
         setState(() => _descSaveError = null);
       }
-      if (rev != _descRevision) {
+      if (rev != _descRevision && _loadedTaskId == taskId) {
         _pendingDescTaskId = taskId;
         _descSaveTimer?.cancel();
         _descSaveTimer = Timer(const Duration(milliseconds: 300), () {
@@ -862,9 +867,11 @@ class _TaskDetailPanelState extends ConsumerState<TaskDetailPanel> {
         });
       }
     } catch (_) {
-      _pendingDescTaskId = taskId;
-      if (mounted) {
-        setState(() => _descSaveError = 'Не удалось сохранить');
+      if (_loadedTaskId == taskId) {
+        _pendingDescTaskId = taskId;
+        if (mounted) {
+          setState(() => _descSaveError = 'Не удалось сохранить');
+        }
       }
     }
   }

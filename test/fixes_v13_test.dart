@@ -946,11 +946,11 @@ void main() {
       final obsidianPanel =
           tester.widget<TaskDetailPanel>(find.byType(TaskDetailPanel));
       expect(obsidianPanel.fullPage, isTrue);
-      // Obsidian order: Title above grouped properties (Сроки) above Markdown editor
+      // Obsidian order: Title above grouped properties (Сроки) above rendered Markdown description
       final titleRect = tester.getRect(find.text('Глубокая заметка'));
       final propsRect = tester.getRect(find.text('Сроки'));
-      final descRect =
-          tester.getRect(find.text('# Раздел\nСодержимое в Markdown'));
+      final descRect = tester.getRect(find.text('Раздел'));
+      expect(find.text('Содержимое в Markdown'), findsOneWidget);
       expect(titleRect.bottom, lessThanOrEqualTo(propsRect.top));
       expect(propsRect.bottom, lessThanOrEqualTo(descRect.top));
 

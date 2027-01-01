@@ -11,6 +11,10 @@ inline constexpr const wchar_t kSingleInstanceMutexName[] =
 inline constexpr const wchar_t kRestoreWindowMessageName[] =
     L"ORGANIZER_RESTORE_WINDOW_MSG_V1";
 inline constexpr const wchar_t kSyncTaskbarPinFlag[] = L"--sync-taskbar-pin";
+inline constexpr const wchar_t kStartMinimizedFlag[] = L"--minimized";
+inline constexpr const wchar_t kAutostartRunRegSubkey[] =
+    L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+inline constexpr const wchar_t kAutostartRunValueName[] = L"Organizer";
 inline constexpr const wchar_t kWindowClassName[] =
     L"FLUTTER_RUNNER_WIN32_WINDOW";
 
