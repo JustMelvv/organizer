@@ -20,6 +20,8 @@ class ProjectFilterButton extends StatelessWidget {
   final int activeFamilyCount;
   final bool isOpen;
   final bool isDesktop;
+  final double? size;
+  final double? iconSize;
   final VoidCallback onPressed;
 
   const ProjectFilterButton({
@@ -28,6 +30,8 @@ class ProjectFilterButton extends StatelessWidget {
     required this.activeFamilyCount,
     required this.isOpen,
     required this.isDesktop,
+    this.size,
+    this.iconSize,
     required this.onPressed,
   });
 
@@ -50,10 +54,11 @@ class ProjectFilterButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.colors;
     final hasActive = activeFamilyCount > 0;
-    final boxSize = isDesktop
-        ? AppSpacing.controlHeightSm
-        : AppSpacing.touchTargetMobile;
-    final glyphSize = isDesktop ? 17.0 : 20.0;
+    final boxSize = size ??
+        (isDesktop
+            ? AppSpacing.controlHeightSm
+            : AppSpacing.touchTargetMobile);
+    final glyphSize = iconSize ?? (isDesktop ? 17.0 : 20.0);
 
     final Color? bgColor = isOpen
         ? c.selectedSurface

@@ -610,25 +610,24 @@ class _KanbanColumnWidget extends StatelessWidget {
                         ),
                       ),
                       if (onDeleteSection != null) ...<Widget>[
-                        const SizedBox(width: 4),
+                        const SizedBox(width: 12),
                         AppIconButton(
                           icon: Icons.delete_outline_rounded,
                           tooltip: 'Удалить секцию',
-                          size: isDesktop ? 28 : AppSpacing.touchTargetMobile,
-                          iconSize: isDesktop ? 15 : 18,
+                          size: isDesktop ? 26 : 28,
+                          iconSize: 15,
                           onPressed: onDeleteSection,
                         ),
-                      ],
-                      const SizedBox(width: 4),
+                        const SizedBox(width: 6),
+                      ] else
+                        const SizedBox(width: 12),
                       AppIconButton(
                         icon: canCreate
                             ? Icons.add_rounded
                             : Icons.lock_outline_rounded,
                         tooltip: addTooltip,
-                        size: isDesktop
-                            ? AppSpacing.controlHeightSm
-                            : AppSpacing.touchTargetMobile,
-                        iconSize: isDesktop ? 17 : 20,
+                        size: isDesktop ? 26 : 28,
+                        iconSize: isDesktop ? 15 : 16,
                         onPressed: canCreate ? onQuickAdd : null,
                       ),
                     ],

@@ -2134,45 +2134,53 @@ class _ActivityFeedHeader extends StatelessWidget {
           style: AppTypography.sectionTitle(c).copyWith(color: c.textPrimary),
         ),
         const SizedBox(height: AppSpacing.sm),
-        Wrap(
-          spacing: AppSpacing.sm,
-          runSpacing: AppSpacing.sm,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: <Widget>[
-            if (isMultiwork && actors.isNotEmpty)
-              AppFilterMenuButton<String?>(
-                label: actorButtonLabel,
-                active: selectedActorId != null,
-                tooltip: 'Фильтр по участнику',
-                items: <({
-                  String? value,
-                  String label,
-                  Color? dotColor,
-                  bool selected
-                })>[
-                  (
-                    value: null,
-                    label: 'Все участники',
-                    dotColor: null,
-                    selected: selectedActorId == null,
-                  ),
-                  for (final a in actors)
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          physics: const BouncingScrollPhysics(),
+          padding: const EdgeInsets.symmetric(vertical: 1),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: <Widget>[
+              if (isMultiwork && actors.isNotEmpty) ...<Widget>[
+                AppFilterMenuButton<String?>(
+                  label: actorButtonLabel,
+                  active: selectedActorId != null,
+                  tooltip: 'Фильтр по участнику',
+                  items: <({
+                    String? value,
+                    String label,
+                    Color? dotColor,
+                    bool selected
+                  })>[
                     (
-                      value: a.id,
-                      label: a.nickname,
+                      value: null,
+                      label: 'Все участники',
                       dotColor: null,
-                      selected: selectedActorId == a.id,
+                      selected: selectedActorId == null,
                     ),
-                ],
-                onSelected: onActorChanged,
-              ),
-            for (final filter in DynamicsActionFilter.values)
-              AppChoiceChip(
-                label: filter.label,
-                selected: actionFilter == filter,
-                onTap: () => onActionChanged(filter),
-              ),
-          ],
+                    for (final a in actors)
+                      (
+                        value: a.id,
+                        label: a.nickname,
+                        dotColor: null,
+                        selected: selectedActorId == a.id,
+                      ),
+                  ],
+                  onSelected: onActorChanged,
+                ),
+                const SizedBox(width: AppSpacing.sm),
+              ],
+              for (var i = 0; i < DynamicsActionFilter.values.length; i++) ...<Widget>[
+                if (i > 0) const SizedBox(width: AppSpacing.sm),
+                AppChoiceChip(
+                  label: DynamicsActionFilter.values[i].label,
+                  selected: actionFilter == DynamicsActionFilter.values[i],
+                  onTap: () => onActionChanged(DynamicsActionFilter.values[i]),
+                ),
+              ],
+            ],
+          ),
         ),
       ],
     );

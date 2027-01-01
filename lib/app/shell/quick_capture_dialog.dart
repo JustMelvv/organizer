@@ -1010,6 +1010,7 @@ class _QuickCaptureDialogState extends ConsumerState<_QuickCaptureDialog> {
         ],
         QuickCaptureBatchToggleButton(
           active: _isBatchMode,
+          compact: isMobile,
           onPressed: _submitting ? null : _toggleBatchMode,
         ),
         const SizedBox(width: 6),

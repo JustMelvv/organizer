@@ -83,15 +83,20 @@ Future<String?> createTaskFromQuickCapture({
 }
 
 /// Height-matched `Несколько` toggle button matching `AppIconButton` (`32px`
-/// desktop / `48px` mobile) so header & bottom bars align pixel-for-pixel.
+/// desktop / `48px` mobile in dialogs, or explicit [height] in bottom bars).
+/// When [compact] is `true`, renders a sleek square icon-only toggle.
 class QuickCaptureBatchToggleButton extends StatefulWidget {
   final bool active;
   final VoidCallback? onPressed;
+  final bool compact;
+  final double? height;
 
   const QuickCaptureBatchToggleButton({
     super.key,
     required this.active,
     required this.onPressed,
+    this.compact = false,
+    this.height,
   });
 
   @override
@@ -111,20 +116,24 @@ class _QuickCaptureBatchToggleButtonState
     final enabled = widget.onPressed != null;
     final isMobile =
         MediaQuery.sizeOf(context).width < AppSpacing.desktopBreakpoint;
-    final height = isMobile ? AppSpacing.touchTargetMobile : 32.0;
+    final height =
+        widget.height ?? (isMobile ? AppSpacing.touchTargetMobile : 32.0);
+    final iconSize = isMobile ? 20.0 : 18.0;
 
     final bg = _pressed && enabled
         ? c.selectedSurface
         : (widget.active
-              ? c.selectedSurface
+              ? (widget.compact ? c.activeFill : c.selectedSurface)
               : (_hovered && enabled ? c.hoverFill : c.controlSurface));
     final border = _focused && enabled
         ? c.accentPrimary
         : (widget.active
-              ? c.borderStrong
+              ? (widget.compact ? c.accentPrimary : c.borderStrong)
               : (_hovered && enabled ? c.borderStrong : c.borderSubtle));
     final fg = enabled
-        ? (widget.active || _hovered ? c.textPrimary : c.textSecondary)
+        ? (widget.active
+              ? (widget.compact ? c.accentPrimary : c.textPrimary)
+              : (_hovered ? c.textPrimary : c.textSecondary))
         : c.textMuted.withValues(alpha: 0.45);
 
     return Semantics(
@@ -137,7 +146,7 @@ class _QuickCaptureBatchToggleButtonState
       child: Tooltip(
         message: widget.active
             ? 'Вернуться в режим одной задачи'
-            : 'По одной задаче в строке',
+            : 'Несколько задач по строкам',
         child: MouseRegion(
           cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
           onEnter: (_) => setState(() => _hovered = true),
@@ -171,8 +180,11 @@ class _QuickCaptureBatchToggleButtonState
               child: AnimatedContainer(
                 duration: AppSpacing.anim(context),
                 curve: AppSpacing.animCurve,
+                width: widget.compact ? height : null,
                 height: height,
-                padding: EdgeInsets.symmetric(horizontal: isMobile ? 12 : 10),
+                padding: widget.compact
+                    ? EdgeInsets.zero
+                    : EdgeInsets.symmetric(horizontal: isMobile ? 12 : 10),
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
                   color: enabled ? bg : bg.withValues(alpha: 0.5),
@@ -182,16 +194,22 @@ class _QuickCaptureBatchToggleButtonState
                     width: _focused && enabled ? 1.5 : 1,
                   ),
                 ),
-                child: Text(
-                  'Несколько',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppTypography.meta(c).copyWith(
-                    color: fg,
-                    fontWeight:
-                        widget.active ? FontWeight.w600 : FontWeight.w500,
-                  ),
-                ),
+                child: widget.compact
+                    ? Icon(
+                        Icons.playlist_add_rounded,
+                        size: iconSize,
+                        color: fg,
+                      )
+                    : Text(
+                        'Несколько',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTypography.meta(c).copyWith(
+                          color: fg,
+                          fontWeight:
+                              widget.active ? FontWeight.w600 : FontWeight.w500,
+                        ),
+                      ),
               ),
             ),
           ),
@@ -222,6 +240,7 @@ class QuickCaptureEditorField extends StatefulWidget {
   final bool isBatchMode;
   final bool hasError;
   final int maxBatchLines;
+  final double? minHeight;
   final String hintText;
   final VoidCallback onSubmitSingle;
   final VoidCallback onSubmitBatch;
@@ -238,6 +257,7 @@ class QuickCaptureEditorField extends StatefulWidget {
     this.isBatchMode = false,
     this.hasError = false,
     this.maxBatchLines = 8,
+    this.minHeight,
     this.hintText = 'Название, дата, время, #тег, @проект',
     required this.onSubmitSingle,
     required this.onSubmitBatch,
@@ -334,7 +354,8 @@ class _QuickCaptureEditorFieldState extends State<QuickCaptureEditorField> {
     final baseStyle = isMobile
         ? AppTypography.bodyMobile(c)
         : AppTypography.bodyDesktop(c);
-    final minVisualHeight = isMobile ? AppSpacing.touchTargetMobile : 32.0;
+    final minVisualHeight =
+        widget.minHeight ?? (isMobile ? AppSpacing.touchTargetMobile : 32.0);
 
     final borderColor = widget.hasError
         ? c.semanticDanger
@@ -352,7 +373,7 @@ class _QuickCaptureEditorFieldState extends State<QuickCaptureEditorField> {
           constraints: BoxConstraints(minHeight: minVisualHeight),
           padding: EdgeInsets.symmetric(
             horizontal: 12,
-            vertical: widget.isBatchMode ? 8 : (isMobile ? 10 : 6),
+            vertical: widget.isBatchMode ? 8 : (isMobile ? 8 : 6),
           ),
           alignment: widget.isBatchMode
               ? Alignment.topLeft
@@ -372,12 +393,29 @@ class _QuickCaptureEditorFieldState extends State<QuickCaptureEditorField> {
             focusNode: widget.focusNode,
             autofocus: widget.autofocus,
             enabled: widget.enabled,
+            expands: false,
             minLines: widget.isBatchMode ? 3 : 1,
-            maxLines: widget.isBatchMode ? widget.maxBatchLines : null,
-            keyboardType: TextInputType.multiline,
+            maxLines: widget.isBatchMode ? widget.maxBatchLines : 1,
+            keyboardType: widget.isBatchMode
+                ? TextInputType.multiline
+                : TextInputType.text,
             textInputAction: widget.isBatchMode
                 ? TextInputAction.newline
                 : TextInputAction.done,
+            inputFormatters: widget.isBatchMode
+                ? null
+                : <TextInputFormatter>[
+                    TextInputFormatter.withFunction((oldValue, newValue) {
+                      if (newValue.text.contains('\n') ||
+                          newValue.text.contains('\r')) {
+                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                          if (!mounted) return;
+                          widget.controller.value = newValue;
+                        });
+                      }
+                      return newValue;
+                    }),
+                  ],
             cursorColor: c.accentPrimary,
             style: AppTypography.tabular(
               widget.enabled ? baseStyle : baseStyle.copyWith(color: c.textMuted),
@@ -390,7 +428,11 @@ class _QuickCaptureEditorFieldState extends State<QuickCaptureEditorField> {
               disabledBorder: InputBorder.none,
               contentPadding: EdgeInsets.zero,
               hintText: widget.hintText,
-              hintStyle: baseStyle.copyWith(color: c.textMuted),
+              hintMaxLines: 1,
+              hintStyle: baseStyle.copyWith(
+                color: c.textMuted,
+                overflow: TextOverflow.ellipsis,
+              ),
             ),
             onChanged: widget.onChanged,
             onSubmitted: (_) {
@@ -975,7 +1017,8 @@ class _QuickCaptureInputState extends ConsumerState<QuickCaptureInput> {
               ? 'Создать ${plan.totalTaskCount}'
               : (widget.submitLabel ?? 'Создать'));
     final canSubmit = widget.enabled && !_submitting && plan.canSubmit;
-    final controlHeight = isMobile ? AppSpacing.touchTargetMobile : 32.0;
+    final controlHeight = isMobile ? 40.0 : 32.0;
+    final isNarrowPhone = mq.size.width < 380;
 
     return Tooltip(
       message: !widget.enabled ? (widget.disabledReason ?? '') : '',
@@ -1100,6 +1143,7 @@ class _QuickCaptureInputState extends ConsumerState<QuickCaptureInput> {
                         hasError:
                             _submitError != null || singleLineIssues.isNotEmpty,
                         maxBatchLines: isMobile ? 4 : 6,
+                        minHeight: controlHeight,
                         hintText: effectiveHint,
                         onSubmitSingle: _submit,
                         onSubmitBatch: _submit,
@@ -1110,23 +1154,117 @@ class _QuickCaptureInputState extends ConsumerState<QuickCaptureInput> {
                     const SizedBox(width: 8),
                     QuickCaptureBatchToggleButton(
                       active: _isBatchMode,
+                      compact: true,
+                      height: controlHeight,
                       onPressed: widget.enabled && !_submitting
                           ? _toggleBatchMode
                           : null,
                     ),
                     const SizedBox(width: 8),
-                    SizedBox(
-                      height: controlHeight,
-                      child: AppButton(
-                        label: submitText,
-                        variant: widget.submitVariant,
-                        size: isMobile ? AppButtonSize.md : AppButtonSize.sm,
+                    if (isNarrowPhone)
+                      _BarCompactSubmitButton(
+                        height: controlHeight,
+                        count: plan.totalTaskCount,
+                        submitting: _submitting,
+                        enabled: canSubmit,
+                        tooltip: submitText,
                         onPressed: canSubmit ? _submit : null,
+                      )
+                    else
+                      SizedBox(
+                        height: controlHeight,
+                        child: AppButton(
+                          label: submitText,
+                          variant: widget.submitVariant,
+                          size: AppButtonSize.sm,
+                          onPressed: canSubmit ? _submit : null,
+                        ),
                       ),
-                    ),
                   ],
                 ),
               ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _BarCompactSubmitButton extends StatelessWidget {
+  final double height;
+  final int count;
+  final bool submitting;
+  final bool enabled;
+  final String tooltip;
+  final VoidCallback? onPressed;
+
+  const _BarCompactSubmitButton({
+    required this.height,
+    required this.count,
+    required this.submitting,
+    required this.enabled,
+    required this.tooltip,
+    required this.onPressed,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final bg = enabled
+        ? c.accentPrimary
+        : c.accentPrimary.withValues(alpha: 0.45);
+    final fg = enabled
+        ? c.accentForeground
+        : c.accentForeground.withValues(alpha: 0.65);
+
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      label: tooltip,
+      child: Tooltip(
+        message: tooltip,
+        child: Material(
+          color: bg,
+          borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
+          child: InkWell(
+            onTap: onPressed,
+            borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
+            child: SizedBox(
+              width: count > 1 ? null : height,
+              height: height,
+              child: Padding(
+                padding: EdgeInsets.symmetric(horizontal: count > 1 ? 10 : 0),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    if (submitting)
+                      SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: fg,
+                        ),
+                      )
+                    else
+                      Icon(Icons.arrow_upward_rounded, size: 18, color: fg),
+                    if (!submitting && count > 1) ...[
+                      const SizedBox(width: 4),
+                      Text(
+                        '$count',
+                        style: AppTypography.tabular(
+                          AppTypography.meta(c).copyWith(
+                            color: fg,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
             ),
           ),
         ),

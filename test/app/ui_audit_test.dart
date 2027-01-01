@@ -594,8 +594,8 @@ void main() {
       expect(find.byTooltip('Ещё'), findsOneWidget);
       expect(find.byIcon(Icons.delete_outline_rounded), findsNothing);
 
-      // Upgraded QuickCaptureInput exposes 'Несколько' batch toggle
-      expect(find.text('Несколько'), findsOneWidget);
+      // Upgraded QuickCaptureInput exposes compact icon-only batch toggle
+      expect(find.byTooltip('Несколько задач по строкам'), findsOneWidget);
 
       // Error preservation on QuickCaptureInput when DB is closed
       await tester.enterText(

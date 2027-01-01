@@ -982,10 +982,8 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
       ],
     ];
 
-    final controlBoxSize = isDesktop
-        ? AppSpacing.controlHeightSm
-        : AppSpacing.touchTargetMobile;
-    final controlGlyphSize = isDesktop ? 17.0 : 20.0;
+    final controlBoxSize = isDesktop ? AppSpacing.controlHeightSm : 36.0;
+    final controlGlyphSize = isDesktop ? 17.0 : 18.0;
 
     final moreMenuButton = AppPopupMenuButton<String>(
       color: c.bgSurface2,
@@ -1143,6 +1141,8 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
             activeFamilyCount: projectFilter.activeFamilyCount,
             isOpen: _isFilterPopoverOpen,
             isDesktop: isDesktop,
+            size: controlBoxSize,
+            iconSize: controlGlyphSize,
             onPressed: openProjectFilters,
           ),
           const SizedBox(width: 6),
@@ -1150,12 +1150,6 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
         moreMenuButton,
       ],
     );
-
-    final trailingWidth = activeProject != null
-        ? (isDesktop ? 108.0 : 156.0)
-        : (activeArea != null
-            ? (isDesktop ? 70.0 : 102.0)
-            : (isDesktop ? 32.0 : 48.0));
 
     final Widget? titleDot = activeProject != null
         ? ColorDot(color: c.dotColor(activeProject.colorToken), size: 8)
@@ -1172,7 +1166,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
         Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
-            // Header: mobile selection bar OR normal responsive ScreenHeader
+            // Header: mobile selection bar OR single-row ScreenHeader
             if (selectionActive && !isDesktop)
               _MobileSelectionHeader(
                 selectedCount: selectionState.selectedCount,
@@ -1183,124 +1177,16 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                 onClose: _clearSelection,
               )
             else
-              LayoutBuilder(
-                builder: (hdrCtx, hdrConstraints) {
-                  final hPad = AppSpacing.pagePadding(isDesktop);
-                  final leadingReserve = (!isDesktop &&
-                          Scaffold.maybeOf(hdrCtx)?.hasDrawer == true)
-                      ? (AppSpacing.touchTargetMobile + AppSpacing.md)
-                      : 0.0;
-                  final remainingTitleSpace = hdrConstraints.maxWidth -
-                      hPad * 2 -
-                      leadingReserve -
-                      trailingWidth -
-                      AppSpacing.sm;
-                  final shouldReflow = remainingTitleSpace < 120.0;
-
-                  if (!shouldReflow) {
-                    return ScreenHeader(
-                      title: scopeTitle,
-                      titleLeading: titleDot,
-                      onTitleTap: openScopePicker,
-                      subtitle: activeProject != null &&
-                              activeProject.isMultiwork &&
-                              !projectAccess.canCreate
-                          ? 'Задач: $activeViewCount · Только чтение'
-                          : 'Задач: $activeViewCount',
-                      trailing: trailingActions,
-                    );
-                  }
-
-                  return Container(
-                    padding: EdgeInsets.fromLTRB(
-                      hPad,
-                      isDesktop ? AppSpacing.lg : AppSpacing.md,
-                      hPad,
-                      AppSpacing.md,
-                    ),
-                    decoration: BoxDecoration(
-                      color: c.bgCanvas,
-                      border: Border(
-                        bottom: BorderSide(color: c.borderSubtle, width: 1),
-                      ),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        Row(
-                          children: <Widget>[
-                            if (!isDesktop &&
-                                Scaffold.maybeOf(hdrCtx)?.hasDrawer ==
-                                    true) ...<Widget>[
-                              AppIconButton(
-                                icon: Icons.menu_rounded,
-                                tooltip: 'Меню',
-                                onPressed: () =>
-                                    Scaffold.of(hdrCtx).openDrawer(),
-                              ),
-                              const SizedBox(width: AppSpacing.md),
-                            ],
-                            Expanded(
-                              child: Semantics(
-                                button: true,
-                                label: 'Выбрать раздел: $scopeTitle',
-                                child: InkWell(
-                                  onTap: openScopePicker,
-                                  borderRadius: BorderRadius.circular(
-                                    AppSpacing.radiusControl,
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: <Widget>[
-                                      if (titleDot != null) ...<Widget>[
-                                        titleDot,
-                                        const SizedBox(width: 8),
-                                      ],
-                                      Flexible(
-                                        child: Text(
-                                          scopeTitle,
-                                          maxLines: 2,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: AppTypography.screenTitle(c)
-                                              .copyWith(
-                                            fontSize: isDesktop ? null : 18.0,
-                                          ),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 4),
-                                      Icon(
-                                        Icons.keyboard_arrow_down_rounded,
-                                        size: 18,
-                                        color: c.textSecondary,
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
-                        Row(
-                          children: <Widget>[
-                            Expanded(
-                              child: Text(
-                                'Задач: $activeViewCount',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: AppTypography.tabular(
-                                  AppTypography.meta(c),
-                                ),
-                              ),
-                            ),
-                            trailingActions,
-                          ],
-                        ),
-                      ],
-                    ),
-                  );
-                },
+              ScreenHeader(
+                title: scopeTitle,
+                titleLeading: titleDot,
+                onTitleTap: openScopePicker,
+                subtitle: activeProject != null &&
+                        activeProject.isMultiwork &&
+                        !projectAccess.canCreate
+                    ? 'Задач: $activeViewCount · Только чтение'
+                    : 'Задач: $activeViewCount',
+                trailing: trailingActions,
               ),
             // View mode switcher bar
             Container(
@@ -2159,10 +2045,8 @@ class _SectionHeaderState extends State<_SectionHeader> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final minH = widget.isDesktop ? 40.0 : 56.0;
-    final btnSize = widget.isDesktop
-        ? AppSpacing.controlHeightSm
-        : AppSpacing.touchTargetMobile;
+    final minH = widget.isDesktop ? 36.0 : 40.0;
+    final btnSize = widget.isDesktop ? 26.0 : 28.0;
 
     return DragTarget<Task>(
       onWillAcceptWithDetails: (d) {
@@ -2278,7 +2162,7 @@ class _SectionHeaderState extends State<_SectionHeader> {
                     : Icons.lock_outline_rounded,
                 tooltip: widget.addTooltip,
                 size: btnSize,
-                iconSize: widget.isDesktop ? 17 : 20,
+                iconSize: widget.isDesktop ? 15 : 16,
                 onPressed: widget.canCreate ? widget.onAdd : null,
               ),
             ],

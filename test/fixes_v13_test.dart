@@ -309,10 +309,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(TaskEditorDialog), findsNothing);
 
-    // Clicking 'Несколько' toggles batch mode cleanly
-    await tester.tap(find.text('Несколько'));
+    // Clicking compact batch toggle enters batch mode cleanly
+    await tester.tap(find.byTooltip('Несколько задач по строкам'));
     await tester.pumpAndSettle();
-    expect(find.text('Несколько'), findsOneWidget);
+    expect(find.byTooltip('Вернуться в режим одной задачи'), findsOneWidget);
 
     await _unmountAndClose(tester, db);
   });
