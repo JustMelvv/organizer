@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/shell/quick_capture_dialog.dart';
+import '../../../app/shell/resizable_inspector_panel.dart';
 import '../../../app/state/ui_prefs_provider.dart';
 import '../../../app/theme/app_colors.dart';
 import '../../../app/theme/app_spacing.dart';
@@ -22,6 +23,7 @@ import '../../habits/presentation/habits_providers.dart';
 import '../../multiwork/multiwork_models.dart';
 import '../../multiwork/multiwork_providers.dart';
 import '../../multiwork/multiwork_repository.dart';
+import '../../multiwork/project_notification_settings_dialog.dart';
 import '../domain/task_models.dart';
 import 'tasks_providers.dart';
 import 'views/task_calendar_view.dart';
@@ -1162,6 +1164,13 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
             editAreaPrompt();
           case 'edit_project':
             editProjectPrompt();
+          case 'project_notifications':
+            if (activeProject != null) {
+              showProjectNotificationSettingsDialog(
+                context,
+                project: activeProject,
+              );
+            }
           case 'delete_area':
             deleteAreaPrompt();
           case 'delete_project':
@@ -1246,6 +1255,13 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
             value: 'edit_project',
             child: Text(
               activeProject.isMultiwork ? 'Настройки проекта…' : 'Изменить проект',
+              style: AppTypography.bodyDesktop(c),
+            ),
+          ),
+          PopupMenuItem<String>(
+            value: 'project_notifications',
+            child: Text(
+              'Уведомления…',
               style: AppTypography.bodyDesktop(c),
             ),
           ),
@@ -1758,8 +1774,8 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
               children: <Widget>[
                 Expanded(child: keyboardWrapped),
                 if (showSideInspector && isTableMode && _isBulkEditing)
-                  SizedBox(
-                    width: AppSpacing.detailPanelWidth,
+                  ResizableInspectorPanel(
+                    availableWidth: constraints.maxWidth,
                     child: BulkTaskEditor(
                       tasks: selectedTasks,
                       onClose: () => _setBulkEditing(false),
@@ -1769,8 +1785,8 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                 else if (showSideInspector &&
                     selectedTaskId != null &&
                     allTasks.any((t) => t.id == selectedTaskId))
-                  SizedBox(
-                    width: AppSpacing.detailPanelWidth,
+                  ResizableInspectorPanel(
+                    availableWidth: constraints.maxWidth,
                     child: TaskDetailPanel(
                       taskId: selectedTaskId,
                       onClose: () => ref
