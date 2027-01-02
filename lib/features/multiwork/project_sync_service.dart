@@ -17,6 +17,8 @@ import '../../data/sync/sync_event.dart';
 import '../../data/sync/sync_status.dart';
 import '../../data/sync/webdav_client.dart';
 import 'multiwork_models.dart';
+import 'project_notification_service.dart';
+import 'project_notification_settings.dart';
 import 'project_webdav_service.dart';
 
 /// Combined Multiwork sync status exposed to sidebar/drawer indicators.
@@ -46,6 +48,9 @@ class ProjectSyncCoordinator {
   final void Function(ProjectSyncStatusSnapshot snapshot)? onStatusChanged;
   final Future<Directory> Function()? spoolDirProvider;
   final WebDavClient Function(ProjectWebDavConfigModel config)? clientFactory;
+  final ProjectNotificationSettingsStore notificationSettingsStore;
+  final ProjectNotificationSink notificationSink;
+  final DateTime Function() nowProvider;
 
   static const Duration _debounceDelay = Duration(seconds: 2);
   static const Duration _pollInterval = Duration(seconds: 25);
@@ -98,7 +103,13 @@ class ProjectSyncCoordinator {
     this.onStatusChanged,
     this.spoolDirProvider,
     this.clientFactory,
-  }) {
+    ProjectNotificationSettingsStore? notificationSettingsStore,
+    ProjectNotificationSink? notificationSink,
+    DateTime Function()? nowProvider,
+  })  : notificationSettingsStore =
+            notificationSettingsStore ?? ProjectNotificationSettingsStore(db),
+        notificationSink = notificationSink ?? defaultProjectNotificationSink,
+        nowProvider = nowProvider ?? DateTime.now {
     _mergeEngine = FieldLwwMergeEngine(
       db,
       fallbackDeviceId: () => sync.deviceId ?? UuidV7.generate(),
@@ -385,7 +396,7 @@ class ProjectSyncCoordinator {
       // re-export stale local data over newer remote changes.
       await _pullAndMergeProjectEvents(
         client: client,
-        projectId: projectId,
+        project: project,
         ownDeviceId: devId,
         clock: clock,
       );
@@ -436,12 +447,16 @@ class ProjectSyncCoordinator {
 
   Future<void> _pullAndMergeProjectEvents({
     required WebDavClient client,
-    required String projectId,
+    required Project project,
     required String ownDeviceId,
     required HlcClock clock,
   }) async {
+    final projectId = project.id;
     final deviceDirs = await client.listDirectory('events');
-    if (deviceDirs.isEmpty) return;
+    if (deviceDirs.isEmpty) {
+      await _seedNotificationWatermarkIfMissing(projectId, null);
+      return;
+    }
 
     final incomingEvents = <SyncEvent>[];
     final pendingEtags = <String, String>{};
@@ -491,11 +506,170 @@ class ProjectSyncCoordinator {
 
     if (incomingEvents.isNotEmpty) {
       incomingEvents.sort(_compareEventsByHlc);
+      final notifContext = await _captureNotificationContext(
+        projectId: projectId,
+        incomingEvents: incomingEvents,
+      );
       await _mergeEngine.applyEvents(incomingEvents, clock: clock);
+      await _emitNotificationsAfterMerge(
+        project: project,
+        ownDeviceId: ownDeviceId,
+        context: notifContext,
+      );
+    } else {
+      await _seedNotificationWatermarkIfMissing(projectId, null);
     }
 
     _etagCache.addAll(pendingEtags);
     _lastPulledCursorOffset.addAll(pendingOffsets);
+  }
+
+  Future<void> _seedNotificationWatermarkIfMissing(
+    String projectId,
+    int? maxEventEpochMs,
+  ) async {
+    try {
+      final existing = await notificationSettingsStore.loadWatermark(projectId);
+      if (existing == null) {
+        await notificationSettingsStore.saveWatermark(
+          projectId,
+          maxEventEpochMs ?? nowProvider().millisecondsSinceEpoch,
+        );
+      } else if (maxEventEpochMs != null && maxEventEpochMs > existing) {
+        await notificationSettingsStore.saveWatermark(projectId, maxEventEpochMs);
+      }
+    } catch (_) {
+      // Notification baseline failures must never interrupt sync.
+    }
+  }
+
+  Future<
+      ({
+        List<SyncEvent> newEvents,
+        Map<String, Task> existingTasksById,
+        Map<String, ProjectMember> existingMembersById,
+        int? watermarkEpochMs,
+        int? maxEventEpochMs,
+      })?> _captureNotificationContext({
+    required String projectId,
+    required List<SyncEvent> incomingEvents,
+  }) async {
+    try {
+      final alreadyAppliedIds = <String>{};
+      final uniqueIds = incomingEvents.map((e) => e.id).toSet().toList();
+      const chunkSize = 400;
+      for (var i = 0; i < uniqueIds.length; i += chunkSize) {
+        final end =
+            (i + chunkSize < uniqueIds.length) ? i + chunkSize : uniqueIds.length;
+        final rows = await (db.select(db.appliedEvents)
+              ..where((t) => t.eventId.isIn(uniqueIds.sublist(i, end))))
+            .get();
+        for (final row in rows) {
+          alreadyAppliedIds.add(row.eventId);
+        }
+      }
+
+      final newEvents = incomingEvents
+          .where((e) => !alreadyAppliedIds.contains(e.id))
+          .toList(growable: false);
+      if (newEvents.isEmpty) return null;
+
+      int? maxEpochMs;
+      final taskIds = <String>{};
+      for (final ev in newEvents) {
+        final ts = HlcTimestamp.tryParse(ev.hlc);
+        if (ts != null && (maxEpochMs == null || ts.epochMs > maxEpochMs)) {
+          maxEpochMs = ts.epochMs;
+        }
+        if (ev.entityType == SyncEntityType.task) {
+          taskIds.add(ev.entityId);
+        }
+      }
+
+      final existingTasksById = <String, Task>{};
+      if (taskIds.isNotEmpty) {
+        final idList = taskIds.toList(growable: false);
+        for (var i = 0; i < idList.length; i += chunkSize) {
+          final end =
+              (i + chunkSize < idList.length) ? i + chunkSize : idList.length;
+          final rows = await (db.select(db.tasks)
+                ..where((t) => t.id.isIn(idList.sublist(i, end))))
+              .get();
+          for (final row in rows) {
+            existingTasksById[row.id] = row;
+          }
+        }
+      }
+
+      final memberRows = await (db.select(db.projectMembers)
+            ..where((m) => m.projectId.equals(projectId)))
+          .get();
+      final existingMembersById = <String, ProjectMember>{
+        for (final m in memberRows) m.id: m,
+      };
+
+      final watermark =
+          await notificationSettingsStore.loadWatermark(projectId);
+
+      return (
+        newEvents: newEvents,
+        existingTasksById: existingTasksById,
+        existingMembersById: existingMembersById,
+        watermarkEpochMs: watermark,
+        maxEventEpochMs: maxEpochMs,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _emitNotificationsAfterMerge({
+    required Project project,
+    required String ownDeviceId,
+    required ({
+      List<SyncEvent> newEvents,
+      Map<String, Task> existingTasksById,
+      Map<String, ProjectMember> existingMembersById,
+      int? watermarkEpochMs,
+      int? maxEventEpochMs,
+    })? context,
+  }) async {
+    if (context == null) return;
+    final projectId = project.id;
+    final isInitialSync = context.watermarkEpochMs == null;
+
+    try {
+      if (!isInitialSync) {
+        final settings = await notificationSettingsStore.load(projectId);
+        final currentMemberId =
+            project.currentMemberId ?? project.ownerMemberId;
+        final notifications = ProjectNotificationEvaluator.evaluate(
+          projectId: projectId,
+          projectName: project.name,
+          ownDeviceId: ownDeviceId,
+          currentMemberId: currentMemberId,
+          settings: settings,
+          newEvents: context.newEvents,
+          existingTasksById: context.existingTasksById,
+          existingMembersById: context.existingMembersById,
+          isInitialSync: false,
+          watermarkEpochMs: context.watermarkEpochMs,
+          now: nowProvider(),
+        );
+        for (final notification in notifications) {
+          try {
+            await notificationSink(notification);
+          } catch (_) {
+            // Individual notification delivery errors must never abort sync.
+          }
+        }
+      }
+    } finally {
+      await _seedNotificationWatermarkIfMissing(
+        projectId,
+        context.maxEventEpochMs,
+      );
+    }
   }
 
   Future<void> _exportAndPushProjectEvents({

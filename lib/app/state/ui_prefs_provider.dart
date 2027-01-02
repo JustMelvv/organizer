@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../../app/theme/app_colors.dart';
+import '../../app/theme/app_spacing.dart';
 import '../../data/sync/webdav_client.dart';
 import '../../features/goals/domain/goal_models.dart';
 import '../../features/goals/presentation/goals_providers.dart';
@@ -24,9 +25,14 @@ class UiPrefsState {
   /// v2: 0 Today, 1 Tasks, 2 Habits, 3 Settings, 4 Goals, 5 Archive.
   static const int currentNavSchemaVersion = 2;
 
+  static const double defaultInspectorPanelWidth = AppSpacing.detailPanelWidth;
+  static const double minInspectorPanelWidth = 320.0;
+  static const double maxInspectorPanelWidth = 760.0;
+
   final int navSchemaVersion;
   final int lastBranchIndex;
   final bool sidebarCollapsed;
+  final double inspectorPanelWidth;
   final TaskViewMode taskViewMode;
   final TaskListScope taskListScope;
   final bool showCompletedTasks;
@@ -70,6 +76,7 @@ class UiPrefsState {
     this.navSchemaVersion = currentNavSchemaVersion,
     this.lastBranchIndex = 0,
     this.sidebarCollapsed = false,
+    this.inspectorPanelWidth = defaultInspectorPanelWidth,
     this.taskViewMode = TaskViewMode.list,
     this.taskListScope = const TaskListScope.inbox(),
     this.showCompletedTasks = false,
@@ -191,6 +198,7 @@ class UiPrefsState {
     int? navSchemaVersion,
     int? lastBranchIndex,
     bool? sidebarCollapsed,
+    double? inspectorPanelWidth,
     TaskViewMode? taskViewMode,
     TaskListScope? taskListScope,
     bool? showCompletedTasks,
@@ -235,6 +243,7 @@ class UiPrefsState {
       navSchemaVersion: navSchemaVersion ?? this.navSchemaVersion,
       lastBranchIndex: lastBranchIndex ?? this.lastBranchIndex,
       sidebarCollapsed: sidebarCollapsed ?? this.sidebarCollapsed,
+      inspectorPanelWidth: inspectorPanelWidth ?? this.inspectorPanelWidth,
       taskViewMode: taskViewMode ?? this.taskViewMode,
       taskListScope: taskListScope ?? this.taskListScope,
       showCompletedTasks: showCompletedTasks ?? this.showCompletedTasks,
@@ -293,6 +302,7 @@ class UiPrefsState {
         'navSchemaVersion': navSchemaVersion,
         'lastBranchIndex': lastBranchIndex,
         'sidebarCollapsed': sidebarCollapsed,
+        'inspectorPanelWidth': inspectorPanelWidth,
         'taskViewMode': taskViewMode.name,
         'taskScopeKey': scopeKey(taskListScope.kind, taskListScope.targetId),
         'showCompletedTasks': showCompletedTasks,
@@ -421,10 +431,20 @@ class UiPrefsState {
       branch = rawBranch.clamp(0, 5);
     }
 
+    final rawInspectorWidth = map['inspectorPanelWidth'];
+    final double inspectorWidth =
+        (rawInspectorWidth is num && rawInspectorWidth.isFinite)
+            ? rawInspectorWidth
+                .toDouble()
+                .clamp(minInspectorPanelWidth, maxInspectorPanelWidth)
+                .toDouble()
+            : defaultInspectorPanelWidth;
+
     return UiPrefsState(
       navSchemaVersion: currentNavSchemaVersion,
       lastBranchIndex: branch,
       sidebarCollapsed: (map['sidebarCollapsed'] as bool?) ?? false,
+      inspectorPanelWidth: inspectorWidth,
       taskViewMode:
           parseViewMode(map['taskViewMode'] as String?) ?? TaskViewMode.list,
       taskListScope: parseScopeKey((map['taskScopeKey'] as String?) ?? '') ??
@@ -573,6 +593,18 @@ class UiPrefsNotifier extends Notifier<UiPrefsState> {
   void setSidebarCollapsed(bool collapsed) {
     if (state.sidebarCollapsed == collapsed) return;
     _commit(state.copyWith(sidebarCollapsed: collapsed));
+  }
+
+  void setInspectorPanelWidth(double width) {
+    if (!width.isFinite) return;
+    final clamped = width
+        .clamp(
+          UiPrefsState.minInspectorPanelWidth,
+          UiPrefsState.maxInspectorPanelWidth,
+        )
+        .roundToDouble();
+    if ((state.inspectorPanelWidth - clamped).abs() < 0.5) return;
+    _commit(state.copyWith(inspectorPanelWidth: clamped));
   }
 
   void setTaskViewMode(TaskViewMode mode) {

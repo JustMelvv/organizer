@@ -6,9 +6,20 @@ import '../../data/sync/sync_providers.dart';
 import '../tasks/presentation/tasks_providers.dart';
 import 'multiwork_models.dart';
 import 'multiwork_repository.dart';
+import 'project_notification_service.dart';
+import 'project_notification_settings.dart';
 import 'project_sync_service.dart';
 import 'project_webdav_service.dart';
 
+export 'project_notification_service.dart'
+    show
+        ProjectEventNotification,
+        ProjectNotificationEvaluator,
+        ProjectNotificationEventKind,
+        ProjectNotificationFormatter,
+        ProjectNotificationSink;
+export 'project_notification_settings.dart'
+    show ProjectNotificationSettings, ProjectNotificationSettingsStore;
 export 'project_sync_service.dart'
     show ProjectSyncCoordinator, ProjectSyncStatusSnapshot;
 
@@ -27,18 +38,37 @@ final projectSyncStatusProvider =
   ProjectSyncStatusNotifier.new,
 );
 
+final projectNotificationSettingsStoreProvider =
+    Provider<ProjectNotificationSettingsStore>((ref) {
+  return ProjectNotificationSettingsStore(ref.watch(databaseProvider));
+});
+
+final projectNotificationSettingsProvider =
+    StreamProvider.family<ProjectNotificationSettings, String>(
+        (ref, projectId) {
+  return ref.watch(projectNotificationSettingsStoreProvider).watch(projectId);
+});
+
+final projectNotificationSinkProvider = Provider<ProjectNotificationSink>((ref) {
+  return defaultProjectNotificationSink;
+});
+
 /// Auto-started isolated Multiwork WebDAV CRDT sync coordinator.
 final projectSyncCoordinatorProvider = Provider<ProjectSyncCoordinator>((ref) {
   final db = ref.watch(databaseProvider);
   final sync = ref.watch(syncCoordinatorProvider);
   final webDavService = ref.watch(projectWebDavServiceProvider);
   final statusNotifier = ref.read(projectSyncStatusProvider.notifier);
+  final notifStore = ref.watch(projectNotificationSettingsStoreProvider);
+  final notifSink = ref.watch(projectNotificationSinkProvider);
 
   final coordinator = ProjectSyncCoordinator(
     db: db,
     sync: sync,
     webDavService: webDavService,
     onStatusChanged: statusNotifier.update,
+    notificationSettingsStore: notifStore,
+    notificationSink: notifSink,
   );
   coordinator.start();
   ref.onDispose(() {

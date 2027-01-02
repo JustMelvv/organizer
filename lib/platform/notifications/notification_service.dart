@@ -577,6 +577,48 @@ class NotificationService {
     }
   }
 
+  /// Shows an immediate local notification (e.g. Multiwork project events).
+  Future<bool> showInstantNotification({
+    required int id,
+    required String title,
+    required String body,
+    String? payload,
+    String channelId = 'project_events_v1',
+    String channelName = 'События проектов',
+    String channelDescription = 'Уведомления об изменениях в общих проектах',
+  }) async {
+    if (!_isSupportedRuntime) return false;
+    try {
+      await initialize();
+      if (!_initialized) return false;
+      final details = NotificationDetails(
+        android: AndroidNotificationDetails(
+          channelId,
+          channelName,
+          channelDescription: channelDescription,
+          icon: 'ic_stat_organizer',
+          importance: Importance.high,
+          priority: Priority.high,
+          visibility: NotificationVisibility.public,
+        ),
+        windows: const WindowsNotificationDetails(),
+      );
+      await _plugin.show(
+        id: id,
+        title: title,
+        body: body,
+        notificationDetails: details,
+        payload: payload,
+      );
+      lastError = null;
+      return true;
+    } catch (error) {
+      lastError = 'Не удалось отправить уведомление: $error';
+      debugPrint(lastError);
+      return false;
+    }
+  }
+
   /// Shows an immediate test notification (useful on Windows desktop settings).
   Future<bool> showTestNotification() async {
     if (!_isSupportedRuntime) return false;
