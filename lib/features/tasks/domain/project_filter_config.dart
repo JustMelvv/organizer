@@ -43,9 +43,14 @@ class ProjectFilterConfig {
   final bool isImportant;
   final bool isUrgent;
   final Set<String> tagIds;
+  final Set<String> areaIds;
+  final bool includeUnassignedArea;
+  final Set<String> projectIds;
   final ProjectDatePreset? datePreset;
   final bool groupBySections;
   final bool showEmptySections;
+  final bool groupByDate;
+  final bool showCompleted;
 
   const ProjectFilterConfig({
     this.sectionIds = const <String>{},
@@ -58,9 +63,14 @@ class ProjectFilterConfig {
     this.isImportant = false,
     this.isUrgent = false,
     this.tagIds = const <String>{},
+    this.areaIds = const <String>{},
+    this.includeUnassignedArea = false,
+    this.projectIds = const <String>{},
     this.datePreset,
     this.groupBySections = true,
     this.showEmptySections = true,
+    this.groupByDate = true,
+    this.showCompleted = false,
   });
 
   static const ProjectFilterConfig empty = ProjectFilterConfig();
@@ -72,6 +82,8 @@ class ProjectFilterConfig {
   bool get hasStatusFamily => statuses.isNotEmpty;
   bool get hasPriorityFamily => isImportant || isUrgent;
   bool get hasTagFamily => tagIds.isNotEmpty;
+  bool get hasAreaFamily => areaIds.isNotEmpty || includeUnassignedArea;
+  bool get hasProjectFamily => projectIds.isNotEmpty;
   bool get hasDateFamily => datePreset != null;
 
   /// Number of nonempty filter families (used for the active badge dot & label).
@@ -83,6 +95,8 @@ class ProjectFilterConfig {
     if (hasStatusFamily) count++;
     if (hasPriorityFamily) count++;
     if (hasTagFamily) count++;
+    if (hasAreaFamily) count++;
+    if (hasProjectFamily) count++;
     if (hasDateFamily) count++;
     return count;
   }
@@ -90,7 +104,8 @@ class ProjectFilterConfig {
   bool get hasActiveFilters => activeFamilyCount > 0;
 
   /// Whether display toggles differ from their defaults.
-  bool get hasDisplayOverrides => !groupBySections || !showEmptySections;
+  bool get hasDisplayOverrides =>
+      !groupBySections || !showEmptySections || !groupByDate || showCompleted;
 
   /// Whether both filter families and display toggles are at default values.
   bool get isDefault => !hasActiveFilters && !hasDisplayOverrides;
@@ -108,10 +123,15 @@ class ProjectFilterConfig {
     bool? isImportant,
     bool? isUrgent,
     Set<String>? tagIds,
+    Set<String>? areaIds,
+    bool? includeUnassignedArea,
+    Set<String>? projectIds,
     ProjectDatePreset? datePreset,
     bool clearDatePreset = false,
     bool? groupBySections,
     bool? showEmptySections,
+    bool? groupByDate,
+    bool? showCompleted,
   }) {
     return ProjectFilterConfig(
       sectionIds: sectionIds ?? this.sectionIds,
@@ -126,9 +146,15 @@ class ProjectFilterConfig {
       isImportant: isImportant ?? this.isImportant,
       isUrgent: isUrgent ?? this.isUrgent,
       tagIds: tagIds ?? this.tagIds,
+      areaIds: areaIds ?? this.areaIds,
+      includeUnassignedArea:
+          includeUnassignedArea ?? this.includeUnassignedArea,
+      projectIds: projectIds ?? this.projectIds,
       datePreset: clearDatePreset ? null : (datePreset ?? this.datePreset),
       groupBySections: groupBySections ?? this.groupBySections,
       showEmptySections: showEmptySections ?? this.showEmptySections,
+      groupByDate: groupByDate ?? this.groupByDate,
+      showCompleted: showCompleted ?? this.showCompleted,
     );
   }
 
@@ -137,6 +163,8 @@ class ProjectFilterConfig {
     Set<String>? validSectionIds,
     Set<String>? validMemberIds,
     Set<String>? validTagIds,
+    Set<String>? validAreaIds,
+    Set<String>? validProjectIds,
   }) {
     return copyWith(
       sectionIds: validSectionIds == null
@@ -149,6 +177,11 @@ class ProjectFilterConfig {
           ? creatorIds
           : creatorIds.intersection(validMemberIds),
       tagIds: validTagIds == null ? tagIds : tagIds.intersection(validTagIds),
+      areaIds:
+          validAreaIds == null ? areaIds : areaIds.intersection(validAreaIds),
+      projectIds: validProjectIds == null
+          ? projectIds
+          : projectIds.intersection(validProjectIds),
     );
   }
 
@@ -163,9 +196,14 @@ class ProjectFilterConfig {
         'isImportant': isImportant,
         'isUrgent': isUrgent,
         'tagIds': tagIds.toList()..sort(),
+        'areaIds': areaIds.toList()..sort(),
+        'includeUnassignedArea': includeUnassignedArea,
+        'projectIds': projectIds.toList()..sort(),
         'datePreset': datePreset?.value,
         'groupBySections': groupBySections,
         'showEmptySections': showEmptySections,
+        'groupByDate': groupByDate,
+        'showCompleted': showCompleted,
       };
 
   String toJsonString() => jsonEncode(toJson());
@@ -200,9 +238,14 @@ class ProjectFilterConfig {
       isImportant: (json['isImportant'] as bool?) ?? false,
       isUrgent: (json['isUrgent'] as bool?) ?? false,
       tagIds: readStringSet('tagIds'),
+      areaIds: readStringSet('areaIds'),
+      includeUnassignedArea: (json['includeUnassignedArea'] as bool?) ?? false,
+      projectIds: readStringSet('projectIds'),
       datePreset: ProjectDatePreset.fromValue(json['datePreset'] as String?),
       groupBySections: (json['groupBySections'] as bool?) ?? true,
       showEmptySections: (json['showEmptySections'] as bool?) ?? true,
+      groupByDate: (json['groupByDate'] as bool?) ?? true,
+      showCompleted: (json['showCompleted'] as bool?) ?? false,
     );
   }
 
@@ -227,18 +270,19 @@ class ProjectFilterConfig {
     required LocalDate today,
     required int autoUrgentDays,
     String? currentMemberId,
-    bool showCompleted = false,
+    bool? showCompleted,
     DateTime? now,
     Set<String>? validSectionIds,
     String? Function(Task task)? sectionIdResolver,
   }) {
     if (task.deletedAt != null) return false;
     final status = TaskStatus.fromValue(task.status);
+    final effectiveShowCompleted = showCompleted ?? this.showCompleted;
 
     // 1. Status family (overrides default hide-closed gate)
     if (hasStatusFamily) {
       if (!statuses.contains(status)) return false;
-    } else if (!showCompleted && status.isClosed) {
+    } else if (!effectiveShowCompleted && status.isClosed) {
       return false;
     }
 
@@ -298,6 +342,20 @@ class ProjectFilterConfig {
       if (!taskTags.any(tagIds.contains)) return false;
     }
 
+    // 6b. Areas family (OR within family; used in general scopes)
+    if (hasAreaFamily) {
+      final areaPass = (task.areaId == null && includeUnassignedArea) ||
+          (task.areaId != null && areaIds.contains(task.areaId));
+      if (!areaPass) return false;
+    }
+
+    // 6c. Projects family (OR within family; used in general scopes)
+    if (hasProjectFamily) {
+      if (task.projectId == null || !projectIds.contains(task.projectId)) {
+        return false;
+      }
+    }
+
     // 7. Date preset family
     if (datePreset != null) {
       final scheduled = LocalDate.tryParse(task.scheduledDate);
@@ -333,7 +391,7 @@ class ProjectFilterConfig {
     required LocalDate today,
     required int autoUrgentDays,
     String? currentMemberId,
-    bool showCompleted = false,
+    bool? showCompleted,
     DateTime? now,
     Set<String>? validSectionIds,
     String? Function(Task task)? sectionIdResolver,
@@ -369,13 +427,18 @@ class ProjectFilterConfig {
         isImportant == other.isImportant &&
         isUrgent == other.isUrgent &&
         setEquals(tagIds, other.tagIds) &&
+        setEquals(areaIds, other.areaIds) &&
+        includeUnassignedArea == other.includeUnassignedArea &&
+        setEquals(projectIds, other.projectIds) &&
         datePreset == other.datePreset &&
         groupBySections == other.groupBySections &&
-        showEmptySections == other.showEmptySections;
+        showEmptySections == other.showEmptySections &&
+        groupByDate == other.groupByDate &&
+        showCompleted == other.showCompleted;
   }
 
   @override
-  int get hashCode => Object.hash(
+  int get hashCode => Object.hashAll(<Object?>[
         Object.hashAllUnordered(sectionIds),
         includeUnassignedSection,
         Object.hashAllUnordered(assigneeIds),
@@ -386,8 +449,13 @@ class ProjectFilterConfig {
         isImportant,
         isUrgent,
         Object.hashAllUnordered(tagIds),
+        Object.hashAllUnordered(areaIds),
+        includeUnassignedArea,
+        Object.hashAllUnordered(projectIds),
         datePreset,
         groupBySections,
         showEmptySections,
-      );
+        groupByDate,
+        showCompleted,
+      ]);
 }

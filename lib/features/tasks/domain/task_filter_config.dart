@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import '../../../core/date/local_date.dart';
 import '../../../data/db/app_database.dart';
+import 'project_filter_config.dart';
 import 'task_models.dart';
 
 /// Grouping axis for the Linear-style Task Table view.
@@ -64,6 +65,7 @@ class TaskFilterConfig {
   final TaskSortBy sortBy;
   final bool sortAscending;
   final bool showCompleted;
+  final ProjectFilterConfig? unifiedFilter;
 
   const TaskFilterConfig({
     this.statuses = const <TaskStatus>{},
@@ -80,6 +82,7 @@ class TaskFilterConfig {
     this.sortBy = TaskSortBy.sortOrder,
     this.sortAscending = true,
     this.showCompleted = false,
+    this.unifiedFilter,
   });
 
   bool get hasActiveFilters =>
@@ -93,7 +96,24 @@ class TaskFilterConfig {
       dateFrom != null ||
       dateTo != null ||
       searchQuery.trim().isNotEmpty ||
-      showCompleted;
+      showCompleted ||
+      (unifiedFilter?.hasActiveFilters ?? false);
+
+  /// Extracts the unified top-right filter config stored in a saved preset,
+  /// converting legacy table-only filter fields when absent.
+  ProjectFilterConfig toUnifiedFilter() {
+    if (unifiedFilter != null) return unifiedFilter!;
+    return ProjectFilterConfig(
+      statuses: statuses,
+      areaIds: areaIds,
+      includeUnassignedArea: includeUnassignedArea,
+      projectIds: projectIds,
+      tagIds: tagIds,
+      isImportant: isImportant == true,
+      isUrgent: isEffectiveUrgent == true,
+      showCompleted: showCompleted,
+    );
+  }
 
   TaskFilterConfig copyWith({
     Set<TaskStatus>? statuses,
@@ -114,6 +134,8 @@ class TaskFilterConfig {
     TaskSortBy? sortBy,
     bool? sortAscending,
     bool? showCompleted,
+    ProjectFilterConfig? unifiedFilter,
+    bool clearUnifiedFilter = false,
   }) {
     return TaskFilterConfig(
       statuses: statuses ?? this.statuses,
@@ -133,6 +155,8 @@ class TaskFilterConfig {
       sortBy: sortBy ?? this.sortBy,
       sortAscending: sortAscending ?? this.sortAscending,
       showCompleted: showCompleted ?? this.showCompleted,
+      unifiedFilter:
+          clearUnifiedFilter ? null : (unifiedFilter ?? this.unifiedFilter),
     );
   }
 
@@ -151,6 +175,7 @@ class TaskFilterConfig {
         'sortBy': sortBy.value,
         'sortAscending': sortAscending,
         'showCompleted': showCompleted,
+        if (unifiedFilter != null) 'unifiedFilter': unifiedFilter!.toJson(),
       };
 
   String toJsonString() => jsonEncode(toJson());
@@ -177,6 +202,11 @@ class TaskFilterConfig {
             if (item is String) TaskStatus.fromValue(item),
       };
 
+      final unifiedRaw = decoded['unifiedFilter'];
+      final unified = unifiedRaw is Map<String, dynamic>
+          ? ProjectFilterConfig.fromJson(unifiedRaw)
+          : null;
+
       return TaskFilterConfig(
         statuses: statuses,
         areaIds: readStringSet('areaIds'),
@@ -193,6 +223,7 @@ class TaskFilterConfig {
         sortBy: TaskSortBy.fromValue(decoded['sortBy'] as String?),
         sortAscending: (decoded['sortAscending'] as bool?) ?? true,
         showCompleted: (decoded['showCompleted'] as bool?) ?? false,
+        unifiedFilter: unified,
       );
     } on FormatException {
       return const TaskFilterConfig();

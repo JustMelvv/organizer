@@ -20,8 +20,8 @@ import '../widgets/project_area_dialogs.dart';
 import '../widgets/task_selection_region.dart';
 import 'task_view_shared.dart';
 
-/// Linear-style dense Task Table with inline cell editing, combinable filters,
-/// grouping, sorting, multi-selection, and CRDT-synced saved filter presets.
+/// Linear-style dense Task Table with inline cell editing, unified top-right
+/// filters, grouping, sorting, multi-selection, and CRDT-synced saved presets.
 class TaskTableView extends ConsumerStatefulWidget {
   final List<Task> allTasks;
   final List<Area> areas;
@@ -36,6 +36,7 @@ class TaskTableView extends ConsumerStatefulWidget {
   final String? selectedTaskId;
   final String? projectScopeId;
   final String? areaScopeId;
+  final String? generalScopeKey;
   final List<Section> sections;
   final bool preserveSectionOrder;
   final bool isDesktop;
@@ -57,6 +58,7 @@ class TaskTableView extends ConsumerStatefulWidget {
     required this.selectedTaskId,
     this.projectScopeId,
     this.areaScopeId,
+    this.generalScopeKey,
     this.sections = const <Section>[],
     this.preserveSectionOrder = false,
     required this.isDesktop,
@@ -71,11 +73,42 @@ class TaskTableView extends ConsumerStatefulWidget {
 class _TaskTableViewState extends ConsumerState<TaskTableView> {
   late TaskFilterConfig _config;
   String? _activeSavedFilterId;
-  bool _filtersExpanded = false;
   final _searchController = TextEditingController();
   final _horizontalController = ScrollController();
-  final _filterScrollController = ScrollController();
   List<String> _lastReportedVisibleIds = const <String>[];
+
+  String get _effectiveGeneralScopeKey => widget.generalScopeKey ?? 'all';
+
+  ProjectFilterConfig _readActiveScopeFilter() {
+    final projectScopeId = widget.projectScopeId;
+    if (projectScopeId != null) {
+      return ref.read(projectFilterForProvider(projectScopeId));
+    }
+    final areaScopeId = widget.areaScopeId;
+    if (areaScopeId != null) {
+      return ref.read(areaFilterForProvider(areaScopeId));
+    }
+    return ref.read(generalScopeFilterForProvider(_effectiveGeneralScopeKey));
+  }
+
+  Future<void> _applyScopeFilter(ProjectFilterConfig next) {
+    final projectScopeId = widget.projectScopeId;
+    if (projectScopeId != null) {
+      return ref
+          .read(projectFiltersProvider.notifier)
+          .setFor(projectScopeId, next);
+    }
+    final areaScopeId = widget.areaScopeId;
+    if (areaScopeId != null) {
+      return ref.read(areaFiltersProvider.notifier).setFor(areaScopeId, next);
+    }
+    return ref
+        .read(generalScopeFiltersProvider.notifier)
+        .setFor(_effectiveGeneralScopeKey, next);
+  }
+
+  Future<void> _resetScopeFilter() =>
+      _applyScopeFilter(ProjectFilterConfig.empty);
 
   void _reportVisibleIds(List<(String, List<Task>)> grouped) {
     final ids = <String>[
@@ -99,7 +132,6 @@ class _TaskTableViewState extends ConsumerState<TaskTableView> {
     final prefs = ref.read(uiPrefsProvider);
     _config = prefs.tableFilterConfig;
     _activeSavedFilterId = prefs.activeSavedFilterId;
-    _filtersExpanded = prefs.tableFiltersExpanded;
     _searchController.text = _config.searchQuery;
   }
 
@@ -107,7 +139,6 @@ class _TaskTableViewState extends ConsumerState<TaskTableView> {
   void dispose() {
     _searchController.dispose();
     _horizontalController.dispose();
-    _filterScrollController.dispose();
     super.dispose();
   }
 
@@ -119,161 +150,37 @@ class _TaskTableViewState extends ConsumerState<TaskTableView> {
     ref.read(uiPrefsProvider.notifier).setTableFilterState(
           config: next,
           activeSavedFilterId: null,
-          filtersExpanded: _filtersExpanded,
+          filtersExpanded: false,
         );
   }
 
   Future<void> _saveFilterPresetDialog() async {
-    final nameController = TextEditingController();
     final name = await showDialog<String>(
       context: context,
-      builder: (ctx) => Dialog(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 340),
-          child: Padding(
-            padding: const EdgeInsets.all(AppSpacing.xl),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                Text(
-                  'Сохранить фильтр',
-                  style: TextStyle(
-                    fontFamily: AppTypography.fontFamily,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                    color: ctx.colors.textPrimary,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                AppInput(
-                  controller: nameController,
-                  autofocus: true,
-                  hintText: 'Например: Важные на этой неделе',
-                  onSubmitted: (v) => Navigator.of(ctx).pop(v.trim()),
-                ),
-                const SizedBox(height: 16),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: <Widget>[
-                    AppButton(
-                      label: 'Отмена',
-                      variant: AppButtonVariant.ghost,
-                      size: AppButtonSize.sm,
-                      onPressed: () => Navigator.of(ctx).pop(),
-                    ),
-                    const SizedBox(width: 8),
-                    AppButton(
-                      label: 'Сохранить',
-                      variant: AppButtonVariant.primary,
-                      size: AppButtonSize.sm,
-                      onPressed: () =>
-                          Navigator.of(ctx).pop(nameController.text.trim()),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
+      builder: (_) => const _SaveFilterPresetDialog(),
     );
-    nameController.dispose();
     if (name == null || name.isEmpty) return;
 
+    final scopeFilter = _readActiveScopeFilter();
+    final presetConfig = TaskFilterConfig(
+      searchQuery: _config.searchQuery,
+      groupBy: _config.groupBy,
+      sortBy: _config.sortBy,
+      sortAscending: _config.sortAscending,
+      showCompleted: scopeFilter.showCompleted,
+      unifiedFilter: scopeFilter,
+    );
     final id = await ref
         .read(taskRepositoryProvider)
-        .createSavedFilter(name: name, config: _config);
+        .createSavedFilter(name: name, config: presetConfig);
     if (mounted) {
       setState(() => _activeSavedFilterId = id);
       ref.read(uiPrefsProvider.notifier).setTableFilterState(
-            config: _config,
+            config: presetConfig,
             activeSavedFilterId: id,
-            filtersExpanded: _filtersExpanded,
+            filtersExpanded: false,
           );
     }
-  }
-
-  Future<void> _openMobileFilterSheet() async {
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: context.colors.bgSurface2,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
-      ),
-      builder: (sheetCtx) {
-        return StatefulBuilder(
-          builder: (ctx, setSheetState) {
-            final dc = ctx.colors;
-            return SafeArea(
-              top: false,
-              child: Padding(
-                padding: EdgeInsets.fromLTRB(
-                  16,
-                  14,
-                  16,
-                  16 + MediaQuery.viewInsetsOf(ctx).bottom,
-                ),
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxHeight: MediaQuery.sizeOf(ctx).height * 0.78,
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: <Widget>[
-                      Row(
-                        children: <Widget>[
-                          Text(
-                            'Фильтры таблицы',
-                            style: AppTypography.sectionTitle(dc)
-                                .copyWith(fontSize: 16),
-                          ),
-                          const Spacer(),
-                          if (_config.hasActiveFilters)
-                            AppButton(
-                              label: 'Сбросить',
-                              variant: AppButtonVariant.ghost,
-                              size: AppButtonSize.sm,
-                              onPressed: () {
-                                _searchController.clear();
-                                _updateConfig(const TaskFilterConfig());
-                                setSheetState(() {});
-                              },
-                            ),
-                          const SizedBox(width: 6),
-                          AppButton(
-                            label: 'Готово',
-                            size: AppButtonSize.sm,
-                            onPressed: () => Navigator.of(ctx).pop(),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      Flexible(
-                        child: SingleChildScrollView(
-                          child: _FilterBuilderPanel(
-                            config: _config,
-                            areas: widget.areas,
-                            projects: widget.projects,
-                            tags: widget.tags,
-                            onChanged: (next) {
-                              _updateConfig(next);
-                              setSheetState(() {});
-                            },
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            );
-          },
-        );
-      },
-    );
   }
 
   List<(String, List<Task>)> _groupTasks(
@@ -440,43 +347,47 @@ class _TaskTableViewState extends ConsumerState<TaskTableView> {
     final c = context.colors;
     final savedFilters =
         ref.watch(savedFiltersProvider).asData?.value ?? const <SavedFilter>[];
-    final showCompleted = ref.watch(
-      uiPrefsProvider.select((prefs) => prefs.showCompletedTasks),
-    );
     final selectionState = ref.watch(taskSelectionControllerProvider);
     final selectionActive = selectionState.isActive;
 
-    // Unified filtering: in project/area scopes, the scope's ProjectFilterConfig
-    // is the single source of truth (no divergent table filter facets stacked on top).
+    // Unified filtering across ALL scopes (project, area, inbox, upcoming, all):
+    // the top-right ProjectFilterConfig is the single source of truth — table
+    // never applies divergent filter facets of its own.
     final projectScopeId = widget.projectScopeId;
     final areaScopeId = widget.areaScopeId;
-    final isUnifiedScope = projectScopeId != null || areaScopeId != null;
+    final isProjectOrAreaScope = projectScopeId != null || areaScopeId != null;
+
+    final ProjectFilterConfig scopeFilter = projectScopeId != null
+        ? ref.watch(projectFilterForProvider(projectScopeId))
+        : (areaScopeId != null
+            ? ref.watch(areaFilterForProvider(areaScopeId))
+            : ref.watch(
+                generalScopeFilterForProvider(_effectiveGeneralScopeKey),
+              ));
 
     final baseTasks = projectScopeId != null
         ? ref.watch(authorizedFilteredProjectTasksProvider(projectScopeId))
         : (areaScopeId != null
             ? ref.watch(filteredAreaTasksProvider(areaScopeId))
-            : widget.allTasks);
-    final ProjectFilterConfig? scopeFilter = projectScopeId != null
-        ? ref.watch(projectFilterForProvider(projectScopeId))
-        : (areaScopeId != null
-            ? ref.watch(areaFilterForProvider(areaScopeId))
-            : null);
+            : scopeFilter.apply(
+                widget.allTasks,
+                tagIdsByTask: widget.tagIdsByTask,
+                today: widget.today,
+                autoUrgentDays: widget.autoUrgentDays,
+                showCompleted: scopeFilter.hasStatusFamily
+                    ? true
+                    : scopeFilter.showCompleted,
+              ));
 
-    final effectiveShowCompleted = (scopeFilter?.hasStatusFamily ?? false)
-        ? true
-        : showCompleted;
-    final effectiveConfig = isUnifiedScope
-        ? TaskFilterConfig(
-            searchQuery: _config.searchQuery,
-            groupBy: _config.groupBy,
-            sortBy: _config.sortBy,
-            sortAscending: _config.sortAscending,
-            showCompleted: effectiveShowCompleted,
-          )
-        : _config.copyWith(
-            showCompleted: effectiveShowCompleted,
-          );
+    // Only table-local search query and sorting run here; showCompleted is true
+    // so we never re-hide closed tasks allowed by the unified scopeFilter.
+    final effectiveConfig = TaskFilterConfig(
+      searchQuery: _config.searchQuery,
+      groupBy: _config.groupBy,
+      sortBy: _config.sortBy,
+      sortAscending: _config.sortAscending,
+      showCompleted: true,
+    );
 
     final filteredTasks = effectiveConfig.apply(
       baseTasks,
@@ -485,10 +396,10 @@ class _TaskTableViewState extends ConsumerState<TaskTableView> {
       autoUrgentDays: widget.autoUrgentDays,
     );
 
-    final effectiveGroupBy = isUnifiedScope &&
+    final effectiveGroupBy = isProjectOrAreaScope &&
             (_config.groupBy == TaskGroupBy.none ||
                 _config.groupBy == TaskGroupBy.section)
-        ? (scopeFilter!.groupBySections
+        ? (scopeFilter.groupBySections
             ? TaskGroupBy.section
             : TaskGroupBy.none)
         : _config.groupBy;
@@ -501,9 +412,6 @@ class _TaskTableViewState extends ConsumerState<TaskTableView> {
     _reportVisibleIds(grouped);
 
     final hasSearchQuery = _config.searchQuery.trim().isNotEmpty;
-    final canResetToolbar = isUnifiedScope
-        ? hasSearchQuery
-        : _config.hasActiveFilters;
 
     final bottomPadding = selectionActive
         ? (widget.isDesktop ? 84.0 : 124.0)
@@ -542,33 +450,6 @@ class _TaskTableViewState extends ConsumerState<TaskTableView> {
                           _updateConfig(_config.copyWith(searchQuery: v)),
                     ),
                   ),
-                  if (!isUnifiedScope) ...<Widget>[
-                    const SizedBox(width: 6),
-                    _CompactToolbarIconButton(
-                      icon: Icons.filter_list_rounded,
-                      tooltip: widget.isDesktop
-                          ? (_filtersExpanded
-                              ? 'Скрыть фильтры'
-                              : 'Показать фильтры')
-                          : 'Фильтры таблицы',
-                      active: (widget.isDesktop && _filtersExpanded) ||
-                          _config.hasActiveFilters,
-                      showDot: _config.hasActiveFilters,
-                      onTap: () {
-                        if (!widget.isDesktop) {
-                          _openMobileFilterSheet();
-                          return;
-                        }
-                        final nextExpanded = !_filtersExpanded;
-                        setState(() => _filtersExpanded = nextExpanded);
-                        ref.read(uiPrefsProvider.notifier).setTableFilterState(
-                              config: _config,
-                              activeSavedFilterId: _activeSavedFilterId,
-                              filtersExpanded: nextExpanded,
-                            );
-                      },
-                    ),
-                  ],
                   const SizedBox(width: 4),
                   _GroupingSortMenu(
                     config: _config.copyWith(groupBy: effectiveGroupBy),
@@ -600,17 +481,28 @@ class _TaskTableViewState extends ConsumerState<TaskTableView> {
                             final parsed = TaskFilterConfig.fromJsonString(
                               sf.filterConfigJson,
                             );
-                            _searchController.text = parsed.searchQuery;
+                            final unified = parsed.toUnifiedFilter();
+                            await _applyScopeFilter(unified);
+                            final nextLocal = TaskFilterConfig(
+                              searchQuery: parsed.searchQuery,
+                              groupBy: parsed.groupBy,
+                              sortBy: parsed.sortBy,
+                              sortAscending: parsed.sortAscending,
+                              showCompleted: unified.showCompleted,
+                              unifiedFilter: unified,
+                            );
+                            _searchController.text = nextLocal.searchQuery;
+                            if (!mounted) return;
                             setState(() {
-                              _config = parsed;
+                              _config = nextLocal;
                               _activeSavedFilterId = sf.id;
                             });
                             ref
                                 .read(uiPrefsProvider.notifier)
                                 .setTableFilterState(
-                                  config: parsed,
+                                  config: nextLocal,
                                   activeSavedFilterId: sf.id,
-                                  filtersExpanded: _filtersExpanded,
+                                  filtersExpanded: false,
                                 );
                           } else if (choice.startsWith('delete:')) {
                             final id = choice.substring(7);
@@ -645,9 +537,13 @@ class _TaskTableViewState extends ConsumerState<TaskTableView> {
                                   color: c.accentPrimary,
                                 ),
                                 const SizedBox(width: 8),
-                                Text(
-                                  'Сохранить текущий вид…',
-                                  style: AppTypography.bodyDesktop(c),
+                                Flexible(
+                                  child: Text(
+                                    'Сохранить текущий вид…',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: AppTypography.bodyDesktop(c),
+                                  ),
                                 ),
                               ],
                             ),
@@ -755,53 +651,20 @@ class _TaskTableViewState extends ConsumerState<TaskTableView> {
                       );
                     },
                   ),
-                  if (canResetToolbar) ...<Widget>[
+                  if (hasSearchQuery) ...<Widget>[
                     const SizedBox(width: 4),
                     _CompactToolbarIconButton(
                       icon: Icons.restart_alt_rounded,
-                      tooltip: isUnifiedScope
-                          ? 'Очистить поиск'
-                          : 'Сбросить фильтры',
+                      tooltip: 'Очистить поиск',
                       active: true,
                       onTap: () {
                         _searchController.clear();
-                        _updateConfig(
-                          isUnifiedScope
-                              ? _config.copyWith(searchQuery: '')
-                              : const TaskFilterConfig(),
-                        );
+                        _updateConfig(_config.copyWith(searchQuery: ''));
                       },
                     ),
                   ],
                 ],
               ),
-              if (!isUnifiedScope &&
-                  widget.isDesktop &&
-                  _filtersExpanded) ...<Widget>[
-                const SizedBox(height: 10),
-                ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxHeight: (MediaQuery.sizeOf(context).height *
-                            (widget.isDesktop ? 0.42 : 0.46))
-                        .clamp(170.0, 420.0),
-                  ),
-                  child: Scrollbar(
-                    controller: _filterScrollController,
-                    thumbVisibility: !widget.isDesktop,
-                    child: SingleChildScrollView(
-                      controller: _filterScrollController,
-                      primary: false,
-                      child: _FilterBuilderPanel(
-                        config: _config,
-                        areas: widget.areas,
-                        projects: widget.projects,
-                        tags: widget.tags,
-                        onChanged: _updateConfig,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
             ],
           ),
         ),
@@ -812,43 +675,24 @@ class _TaskTableViewState extends ConsumerState<TaskTableView> {
                   title: 'Нет задач по выбранным фильтрам',
                   description:
                       'Измените критерии фильтрации или сбросьте параметры.',
-                  action: !isUnifiedScope && _config.hasActiveFilters
+                  action: hasSearchQuery
                       ? AppButton(
-                          label: 'Сбросить фильтры таблицы',
+                          label: 'Сбросить поиск',
                           onPressed: () {
                             _searchController.clear();
-                            _updateConfig(const TaskFilterConfig());
+                            _updateConfig(_config.copyWith(searchQuery: ''));
                           },
                         )
-                      : (hasSearchQuery
+                      : (scopeFilter.hasActiveFilters
                           ? AppButton(
-                              label: 'Сбросить поиск',
-                              onPressed: () {
-                                _searchController.clear();
-                                _updateConfig(
-                                  _config.copyWith(searchQuery: ''),
-                                );
-                              },
+                              label: projectScopeId != null
+                                  ? 'Сбросить фильтры проекта'
+                                  : (areaScopeId != null
+                                      ? 'Сбросить фильтры сферы'
+                                      : 'Сбросить фильтры'),
+                              onPressed: () => _resetScopeFilter(),
                             )
-                          : (isUnifiedScope &&
-                                  (scopeFilter?.hasActiveFilters ?? false)
-                              ? AppButton(
-                                  label: projectScopeId != null
-                                      ? 'Сбросить фильтры проекта'
-                                      : 'Сбросить фильтры сферы',
-                                  onPressed: () {
-                                    if (projectScopeId != null) {
-                                      ref
-                                          .read(projectFiltersProvider.notifier)
-                                          .resetFor(projectScopeId);
-                                    } else if (areaScopeId != null) {
-                                      ref
-                                          .read(areaFiltersProvider.notifier)
-                                          .resetFor(areaScopeId);
-                                    }
-                                  },
-                                )
-                              : null)),
+                          : null),
                 )
               : widget.isDesktop
                   ? LayoutBuilder(
@@ -1888,19 +1732,90 @@ class _InlineDateCell extends StatelessWidget {
   }
 }
 
+class _SaveFilterPresetDialog extends StatefulWidget {
+  const _SaveFilterPresetDialog();
+
+  @override
+  State<_SaveFilterPresetDialog> createState() =>
+      _SaveFilterPresetDialogState();
+}
+
+class _SaveFilterPresetDialogState extends State<_SaveFilterPresetDialog> {
+  final _nameController = TextEditingController();
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 360),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(AppSpacing.xl),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Text(
+                'Сохранить фильтр',
+                style: TextStyle(
+                  fontFamily: AppTypography.fontFamily,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                  color: context.colors.textPrimary,
+                ),
+              ),
+              const SizedBox(height: 12),
+              AppInput(
+                controller: _nameController,
+                autofocus: true,
+                hintText: 'Например: Важные на этой неделе',
+                onSubmitted: (v) => Navigator.of(context).pop(v.trim()),
+              ),
+              const SizedBox(height: 16),
+              Wrap(
+                alignment: WrapAlignment.end,
+                spacing: 8,
+                runSpacing: 8,
+                children: <Widget>[
+                  AppButton(
+                    label: 'Отмена',
+                    variant: AppButtonVariant.ghost,
+                    size: AppButtonSize.sm,
+                    onPressed: () => Navigator.of(context).pop(),
+                  ),
+                  AppButton(
+                    label: 'Сохранить',
+                    variant: AppButtonVariant.primary,
+                    size: AppButtonSize.sm,
+                    onPressed: () =>
+                        Navigator.of(context).pop(_nameController.text.trim()),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _CompactToolbarIconButton extends StatelessWidget {
   final IconData icon;
   final String tooltip;
   final VoidCallback onTap;
   final bool active;
-  final bool showDot;
 
   const _CompactToolbarIconButton({
     required this.icon,
     required this.tooltip,
     required this.onTap,
     this.active = false,
-    this.showDot = false,
   });
 
   @override
@@ -1928,28 +1843,11 @@ class _CompactToolbarIconButton extends StatelessWidget {
               width: 1,
             ),
           ),
-          child: Stack(
-            alignment: Alignment.center,
-            children: <Widget>[
-              Icon(
-                icon,
-                size: isMobile ? 18 : 16,
-                color: active ? c.accentPrimary : c.textSecondary,
-              ),
-              if (showDot)
-                Positioned(
-                  top: 6,
-                  right: 6,
-                  child: Container(
-                    width: 6,
-                    height: 6,
-                    decoration: BoxDecoration(
-                      color: c.accentPrimary,
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-                ),
-            ],
+          alignment: Alignment.center,
+          child: Icon(
+            icon,
+            size: isMobile ? 18 : 16,
+            color: active ? c.accentPrimary : c.textSecondary,
           ),
         ),
       ),
@@ -2058,199 +1956,6 @@ class _GroupingSortMenu extends StatelessWidget {
           ),
         ),
       ],
-    );
-  }
-}
-
-class _FilterBuilderPanel extends StatelessWidget {
-  final TaskFilterConfig config;
-  final List<Area> areas;
-  final List<Project> projects;
-  final List<Tag> tags;
-  final ValueChanged<TaskFilterConfig> onChanged;
-
-  const _FilterBuilderPanel({
-    required this.config,
-    required this.areas,
-    required this.projects,
-    required this.tags,
-    required this.onChanged,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    final sectionLabelStyle = AppTypography.meta(c).copyWith(
-      fontSize: 11,
-      color: c.textMuted,
-    );
-    return AppSurface(
-      level: AppSurfaceLevel.surface1,
-      padding: const EdgeInsets.all(8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Wrap(
-            spacing: 4,
-            runSpacing: 4,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: <Widget>[
-              Text('Статусы:', style: sectionLabelStyle),
-              for (final s in TaskStatus.values)
-                ViewTogglePill(
-                  compact: true,
-                  label: s.label,
-                  selected: config.statuses.contains(s),
-                  onTap: () {
-                    final next = Set<TaskStatus>.from(config.statuses);
-                    if (!next.add(s)) next.remove(s);
-                    onChanged(config.copyWith(statuses: next));
-                  },
-                ),
-            ],
-          ),
-          const SizedBox(height: 5),
-          Wrap(
-            spacing: 4,
-            runSpacing: 4,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: <Widget>[
-              Text('Флаги:', style: sectionLabelStyle),
-              ViewTogglePill(
-                compact: true,
-                label: 'Важно',
-                selected: config.isImportant == true,
-                onTap: () => onChanged(
-                  config.isImportant == true
-                      ? config.copyWith(clearIsImportant: true)
-                      : config.copyWith(isImportant: true),
-                ),
-              ),
-              ViewTogglePill(
-                compact: true,
-                label: 'Срочно',
-                selected: config.isEffectiveUrgent == true,
-                onTap: () => onChanged(
-                  config.isEffectiveUrgent == true
-                      ? config.copyWith(clearIsEffectiveUrgent: true)
-                      : config.copyWith(isEffectiveUrgent: true),
-                ),
-              ),
-              const SizedBox(width: 4),
-              Text('Даты:', style: sectionLabelStyle),
-              ViewTogglePill(
-                compact: true,
-                label: config.dateFrom == null
-                    ? 'От: любая'
-                    : 'От: ${config.dateFrom!.formatShortRussian()}',
-                selected: config.dateFrom != null,
-                onTap: () async {
-                  if (config.dateFrom != null) {
-                    onChanged(config.copyWith(clearDateFrom: true));
-                    return;
-                  }
-                  final picked = await TaskViewHelpers.pickLocalDate(context);
-                  if (picked != null) {
-                    onChanged(config.copyWith(dateFrom: picked));
-                  }
-                },
-              ),
-              ViewTogglePill(
-                compact: true,
-                label: config.dateTo == null
-                    ? 'До: любая'
-                    : 'До: ${config.dateTo!.formatShortRussian()}',
-                selected: config.dateTo != null,
-                onTap: () async {
-                  if (config.dateTo != null) {
-                    onChanged(config.copyWith(clearDateTo: true));
-                    return;
-                  }
-                  final picked = await TaskViewHelpers.pickLocalDate(context);
-                  if (picked != null) {
-                    onChanged(config.copyWith(dateTo: picked));
-                  }
-                },
-              ),
-            ],
-          ),
-          const SizedBox(height: 5),
-          // Spec §4: ALWAYS show `Сферы:` with `Без сферы` pill FIRST, even when 0 areas exist!
-          Wrap(
-            spacing: 4,
-            runSpacing: 4,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: <Widget>[
-              Text('Сферы:', style: sectionLabelStyle),
-              ViewTogglePill(
-                compact: true,
-                label: 'Без сферы',
-                selected: config.includeUnassignedArea,
-                onTap: () => onChanged(
-                  config.copyWith(
-                    includeUnassignedArea: !config.includeUnassignedArea,
-                  ),
-                ),
-              ),
-              for (final a in areas)
-                ViewTogglePill(
-                  compact: true,
-                  label: a.name,
-                  selected: config.areaIds.contains(a.id),
-                  onTap: () {
-                    final next = Set<String>.from(config.areaIds);
-                    if (!next.add(a.id)) next.remove(a.id);
-                    onChanged(config.copyWith(areaIds: next));
-                  },
-                ),
-            ],
-          ),
-          if (projects.isNotEmpty) ...<Widget>[
-            const SizedBox(height: 5),
-            Wrap(
-              spacing: 4,
-              runSpacing: 4,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: <Widget>[
-                Text('Проекты:', style: sectionLabelStyle),
-                for (final p in projects)
-                  ViewTogglePill(
-                    compact: true,
-                    label: p.name,
-                    selected: config.projectIds.contains(p.id),
-                    onTap: () {
-                      final next = Set<String>.from(config.projectIds);
-                      if (!next.add(p.id)) next.remove(p.id);
-                      onChanged(config.copyWith(projectIds: next));
-                    },
-                  ),
-              ],
-            ),
-          ],
-          if (tags.isNotEmpty) ...<Widget>[
-            const SizedBox(height: 5),
-            Wrap(
-              spacing: 4,
-              runSpacing: 4,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: <Widget>[
-                Text('Теги:', style: sectionLabelStyle),
-                for (final tag in tags)
-                  ViewTogglePill(
-                    compact: true,
-                    label: '#${tag.name}',
-                    selected: config.tagIds.contains(tag.id),
-                    onTap: () {
-                      final next = Set<String>.from(config.tagIds);
-                      if (!next.add(tag.id)) next.remove(tag.id);
-                      onChanged(config.copyWith(tagIds: next));
-                    },
-                  ),
-              ],
-            ),
-          ],
-        ],
-      ),
     );
   }
 }

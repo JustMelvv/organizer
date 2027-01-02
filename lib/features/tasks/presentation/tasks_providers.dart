@@ -110,6 +110,15 @@ class TaskListScope {
   const TaskListScope.project(String projectId)
       : this._(TaskScopeKind.project, projectId);
 
+  /// Stable key for per-scope filter storage.
+  String get filterKey => switch (kind) {
+        TaskScopeKind.inbox => 'inbox',
+        TaskScopeKind.upcoming => 'upcoming',
+        TaskScopeKind.all => 'all',
+        TaskScopeKind.area => 'area:${targetId ?? ''}',
+        TaskScopeKind.project => 'project:${targetId ?? ''}',
+      };
+
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -301,8 +310,92 @@ final filteredProjectTasksProvider =
     today: LocalDate.today(),
     autoUrgentDays: autoUrgentDays,
     currentMemberId: project?.currentMemberId ?? project?.ownerMemberId,
+    showCompleted: filter.hasStatusFamily ? true : filter.showCompleted,
     validSectionIds: validSectionIds,
   );
+});
+
+/// Persisted per-scope filters for general scopes (`inbox`, `upcoming`, `all`)
+/// backed by `local_prefs`.
+class GeneralScopeFiltersNotifier
+    extends Notifier<Map<String, ProjectFilterConfig>> {
+  static const String _keyPrefix = 'scope_filter:';
+  final Set<String> _mutatedInSession = <String>{};
+
+  @override
+  Map<String, ProjectFilterConfig> build() {
+    _hydrate();
+    return const <String, ProjectFilterConfig>{};
+  }
+
+  Future<void> _hydrate() async {
+    try {
+      final db = ref.read(databaseProvider);
+      final rows = await (db.select(db.localPrefs)
+            ..where((p) => p.key.like('$_keyPrefix%')))
+          .get();
+      if (!ref.mounted) return;
+      final merged = Map<String, ProjectFilterConfig>.from(state);
+      var changed = false;
+      for (final row in rows) {
+        final scopeKey = row.key.substring(_keyPrefix.length);
+        if (scopeKey.isEmpty || _mutatedInSession.contains(scopeKey)) continue;
+        final cfg = ProjectFilterConfig.fromJsonString(row.valueJson);
+        if (!cfg.isDefault) {
+          merged[scopeKey] = cfg;
+          changed = true;
+        }
+      }
+      if (changed) {
+        state = merged;
+      }
+    } catch (_) {
+      // Ignore read errors (e.g. closed test database).
+    }
+  }
+
+  ProjectFilterConfig getFor(String scopeKey) =>
+      state[scopeKey] ?? ProjectFilterConfig.empty;
+
+  Future<void> setFor(String scopeKey, ProjectFilterConfig config) async {
+    _mutatedInSession.add(scopeKey);
+    final next = Map<String, ProjectFilterConfig>.from(state);
+    if (config.isDefault) {
+      next.remove(scopeKey);
+    } else {
+      next[scopeKey] = config;
+    }
+    state = next;
+
+    final db = ref.read(databaseProvider);
+    final storageKey = '$_keyPrefix$scopeKey';
+    if (config.isDefault) {
+      await (db.delete(db.localPrefs)..where((p) => p.key.equals(storageKey)))
+          .go();
+    } else {
+      await db.into(db.localPrefs).insertOnConflictUpdate(
+            LocalPrefsCompanion.insert(
+              key: storageKey,
+              valueJson: config.toJsonString(),
+              updatedAt: DateTime.now().millisecondsSinceEpoch,
+            ),
+          );
+    }
+  }
+
+  Future<void> resetFor(String scopeKey) =>
+      setFor(scopeKey, ProjectFilterConfig.empty);
+}
+
+final generalScopeFiltersProvider = NotifierProvider<
+    GeneralScopeFiltersNotifier, Map<String, ProjectFilterConfig>>(
+  GeneralScopeFiltersNotifier.new,
+);
+
+final generalScopeFilterForProvider =
+    Provider.family<ProjectFilterConfig, String>((ref, scopeKey) {
+  return ref.watch(generalScopeFiltersProvider)[scopeKey] ??
+      ProjectFilterConfig.empty;
 });
 
 /// Persisted per-area filters & section display preferences backed by `local_prefs`.
@@ -435,9 +528,6 @@ final filteredAreaTasksProvider =
       ref.watch(allSectionsProvider).asData?.value ?? const <Section>[];
   final tagIdsByTask = ref.watch(tagIdsByTaskProvider);
   final filter = ref.watch(areaFilterForProvider(areaId));
-  final showCompleted = ref.watch(
-    uiPrefsProvider.select((prefs) => prefs.showCompletedTasks),
-  );
   final autoUrgentDays =
       ref.watch(appSettingsProvider).asData?.value?.autoUrgentDays ?? 2;
 
@@ -460,7 +550,7 @@ final filteredAreaTasksProvider =
       .toList(growable: false);
 
   final effectiveShowCompleted =
-      filter.hasStatusFamily ? true : showCompleted;
+      filter.hasStatusFamily ? true : filter.showCompleted;
 
   return filter.apply(
     areaTasks,

@@ -224,7 +224,6 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
     final viewMode = ref.watch(taskViewModeProvider);
     final selectedTaskId = ref.watch(selectedTaskIdProvider);
     final uiPrefs = ref.watch(uiPrefsProvider);
-    final showCompleted = uiPrefs.showCompletedTasks;
     final isDesktop =
         MediaQuery.sizeOf(context).width >= AppSpacing.desktopBreakpoint;
     final selectionState = ref.watch(taskSelectionControllerProvider);
@@ -334,7 +333,15 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
     final areaFilter = activeArea != null
         ? ref.watch(areaFilterForProvider(activeArea.id))
         : ProjectFilterConfig.empty;
-    final scopeFilter = activeProject != null ? projectFilter : areaFilter;
+    final generalScopeFilter = (activeProject == null && activeArea == null)
+        ? ref.watch(generalScopeFilterForProvider(scope.filterKey))
+        : ProjectFilterConfig.empty;
+    final scopeFilter = activeProject != null
+        ? projectFilter
+        : (activeArea != null ? areaFilter : generalScopeFilter);
+    final effectiveShowCompleted = scopeFilter.hasStatusFamily
+        ? true
+        : scopeFilter.showCompleted;
     final projectAccess = activeProject != null
         ? ref.watch(projectAccessEvaluatorProvider(activeProject.id))
         : const MultiworkAccessEvaluator.solo();
@@ -375,68 +382,89 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
           }))
         : const <Section>[];
 
-    // Canonical authorized + project/area-filtered tasks (§4).
+    // Canonical authorized + unified scope-filtered tasks (§4).
     final authorizedProjectTasks = activeProject != null
         ? ref.watch(authorizedFilteredProjectTasksProvider(activeProject.id))
         : const <Task>[];
     final filteredAreaTasks = activeArea != null
         ? ref.watch(filteredAreaTasksProvider(activeArea.id))
         : const <Task>[];
+    final generalScopeOrgTasks = (activeProject == null && activeArea == null)
+        ? _filterByOrgScope(
+            allTasks,
+            scope,
+            projectById: projectById,
+            today: today,
+          )
+        : const <Task>[];
+    final filteredGeneralTasks = (activeProject == null && activeArea == null)
+        ? generalScopeFilter.apply(
+            generalScopeOrgTasks,
+            tagIdsByTask: tagIdsByTask,
+            today: today,
+            autoUrgentDays: autoUrgentDays,
+            showCompleted: effectiveShowCompleted,
+          )
+        : const <Task>[];
+
+    List<Task> sortGeneralListTasks(List<Task> items) {
+      final sorted = items
+          .where(
+            (t) =>
+                effectiveShowCompleted ||
+                !(t.isEvent && TaskViewPredicates.isEventExpired(t)),
+          )
+          .toList();
+      sorted.sort((a, b) {
+        final aClosed = TaskStatus.fromValue(a.status).isClosed;
+        final bClosed = TaskStatus.fromValue(b.status).isClosed;
+        if (aClosed != bClosed) return aClosed ? 1 : -1;
+        if (!aClosed) {
+          final aRisk = TaskViewPredicates.isOverdue(a, today) ||
+              TaskUrgencyHelper.isAutoUrgent(
+                a,
+                today,
+                thresholdDays: autoUrgentDays,
+              );
+          final bRisk = TaskViewPredicates.isOverdue(b, today) ||
+              TaskUrgencyHelper.isAutoUrgent(
+                b,
+                today,
+                thresholdDays: autoUrgentDays,
+              );
+          if (aRisk != bRisk) return aRisk ? -1 : 1;
+        }
+        return a.sortOrder.compareTo(b.sortOrder);
+      });
+      return sorted;
+    }
 
     final scopedTasks = activeProject != null
         ? authorizedProjectTasks
         : (activeArea != null
             ? filteredAreaTasks
-            : _filterByScope(
-                allTasks: allTasks,
-                scope: scope,
-                projectById: projectById,
-                today: today,
-                showCompleted: showCompleted,
-                autoUrgentDays: autoUrgentDays,
-              ));
+            : sortGeneralListTasks(filteredGeneralTasks));
 
     final kanbanTasks = activeProject != null
         ? authorizedProjectTasks
         : (activeArea != null
             ? filteredAreaTasks
-            : _filterByScope(
-                allTasks: allTasks,
-                scope: scope,
-                projectById: projectById,
-                today: today,
-                showCompleted: showCompleted,
-                autoUrgentDays: autoUrgentDays,
-              ))
+            : sortGeneralListTasks(filteredGeneralTasks))
             .where(
               (t) =>
                   (TaskStatus.fromValue(t.status) != TaskStatus.cancelled ||
                       (projectVisibleStatuses?.contains(TaskStatus.cancelled) ??
                           false) ||
-                      areaFilter.statuses.contains(TaskStatus.cancelled)) &&
-                  (showCompleted ||
-                      areaFilter.hasStatusFamily ||
+                      scopeFilter.statuses.contains(TaskStatus.cancelled)) &&
+                  (effectiveShowCompleted ||
+                      scopeFilter.hasStatusFamily ||
                       !(t.isEvent && TaskViewPredicates.isEventExpired(t))),
             )
             .toList();
 
     final globalOrOrgTasks = activeProject != null
         ? authorizedProjectTasks
-        : (activeArea != null
-            ? filteredAreaTasks
-            : _filterByOrgScope(
-                allTasks,
-                scope,
-                projectById: projectById,
-                today: today,
-              )
-                .where(
-                  (task) =>
-                      task.deletedAt == null &&
-                      (showCompleted ||
-                          !TaskStatus.fromValue(task.status).isClosed),
-                )
-                .toList());
+        : (activeArea != null ? filteredAreaTasks : filteredGeneralTasks);
 
     final isKanbanBySection =
         activeProject != null && uiPrefs.kanbanGrouping == 'bySection';
@@ -455,28 +483,17 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
         : kanbanTasks.length;
 
     final calendarVisibleCount = globalOrOrgTasks.length;
-    final isUnifiedFilterScope = activeProject != null || activeArea != null;
-    final tableVisibleCount = isUnifiedFilterScope
-        ? (() {
-            final q = uiPrefs.tableFilterConfig.searchQuery.trim().toLowerCase();
-            if (q.isEmpty) return globalOrOrgTasks.length;
-            return globalOrOrgTasks
-                .where(
-                  (t) =>
-                      t.title.toLowerCase().contains(q) ||
-                      (t.descriptionMd ?? '').toLowerCase().contains(q),
-                )
-                .length;
-          })()
-        : uiPrefs.tableFilterConfig
-            .copyWith(showCompleted: showCompleted)
-            .apply(
-              globalOrOrgTasks,
-              tagIdsByTask: tagIdsByTask,
-              today: today,
-              autoUrgentDays: autoUrgentDays,
-            )
-            .length;
+    final tableVisibleCount = (() {
+      final q = uiPrefs.tableFilterConfig.searchQuery.trim().toLowerCase();
+      if (q.isEmpty) return globalOrOrgTasks.length;
+      return globalOrOrgTasks
+          .where(
+            (t) =>
+                t.title.toLowerCase().contains(q) ||
+                (t.descriptionMd ?? '').toLowerCase().contains(q),
+          )
+          .length;
+    })();
 
     final activeViewCount = switch (viewMode) {
       TaskViewMode.list => scopedTasks.length,
@@ -730,7 +747,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
             scope.kind == TaskScopeKind.project ? scope.targetId : null,
         hideAreaId: scope.kind == TaskScopeKind.area ? scope.targetId : null,
         hideScheduledDateIf: scope.kind != TaskScopeKind.inbox &&
-                scope.kind != TaskScopeKind.project
+                scopeFilter.groupByDate
             ? LocalDate.tryParse(t.scheduledDate)
             : null,
         onToggleComplete: () {
@@ -958,7 +975,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
           tagIdsByTask: tagIdsByTask,
           today: today,
           autoUrgentDays: autoUrgentDays,
-          showCompleted: showCompleted,
+          showCompleted: scopeFilter.showCompleted,
           isMultiwork: activeProject.isMultiwork,
           members: projectMembers,
           accessEvaluator: projectAccess,
@@ -997,7 +1014,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
           tagIdsByTask: tagIdsByTask,
           today: today,
           autoUrgentDays: autoUrgentDays,
-          showCompleted: showCompleted,
+          showCompleted: scopeFilter.showCompleted,
           isMultiwork: false,
           members: const <ProjectMemberModel>[],
           accessEvaluator: const MultiworkAccessEvaluator.solo(),
@@ -1015,20 +1032,43 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
               .read(areaFiltersProvider.notifier)
               .setFor(activeArea.id, result);
         }
+        return;
+      }
+
+      // General scopes (inbox / upcoming / all) share the exact same top-right filter panel.
+      setState(() => _isFilterPopoverOpen = true);
+      final result = await showProjectFilterPanel(
+        context: context,
+        layerLink: _filterLayerLink,
+        isDesktop: isDesktop,
+        initialConfig: generalScopeFilter,
+        projectSections: const <Section>[],
+        tags: tags,
+        areas: areas,
+        projects: projects,
+        showScopeFilters: true,
+        showSectionDisplayToggles: false,
+        showDateGroupingToggle: scope.kind != TaskScopeKind.inbox,
+        projectTasks: generalScopeOrgTasks,
+        tagIdsByTask: tagIdsByTask,
+        today: today,
+        autoUrgentDays: autoUrgentDays,
+        showCompleted: generalScopeFilter.showCompleted,
+        isMultiwork: false,
+        members: const <ProjectMemberModel>[],
+        accessEvaluator: const MultiworkAccessEvaluator.solo(),
+      );
+      if (!mounted) return;
+      setState(() => _isFilterPopoverOpen = false);
+      if (result != null) {
+        ref
+            .read(generalScopeFiltersProvider.notifier)
+            .setFor(scope.filterKey, result);
       }
     }
 
     void handleViewAction(String value) {
-      if (value == 'toggle_completed') {
-        ref
-            .read(uiPrefsProvider.notifier)
-            .setShowCompletedTasks(!showCompleted);
-        ref.read(uiPrefsProvider.notifier).setTableFilterState(
-              config: uiPrefs.tableFilterConfig.copyWith(
-                showCompleted: !showCompleted,
-              ),
-            );
-      } else if (value == 'toggle_kanban_sections' && activeProject != null) {
+      if (value == 'toggle_kanban_sections' && activeProject != null) {
         ref
             .read(uiPrefsProvider.notifier)
             .setKanbanGrouping(isKanbanBySection ? 'byStatus' : 'bySection');
@@ -1054,25 +1094,9 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
       }
     }
 
-    // Notice: "Секции по статусам" is COMPLETELY removed from List view (§4)!
+    // Notice: "Показывать готовые" moved to Filters panel; "Секции по статусам"
+    // is removed from List view (§4).
     final viewMenuItems = <PopupMenuEntry<String>>[
-      PopupMenuItem<String>(
-        value: 'toggle_completed',
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            Icon(
-              showCompleted
-                  ? Icons.check_box_rounded
-                  : Icons.check_box_outline_blank_rounded,
-              size: 16,
-              color: showCompleted ? c.accentPrimary : c.textSecondary,
-            ),
-            const SizedBox(width: 8),
-            Text('Показывать готовые', style: AppTypography.bodyDesktop(c)),
-          ],
-        ),
-      ),
       if (activeProject != null && viewMode == TaskViewMode.kanban)
         PopupMenuItem<String>(
           value: 'toggle_kanban_sections',
@@ -1145,8 +1169,11 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
         }
       },
       itemBuilder: (_) => <PopupMenuEntry<String>>[
-        ...viewMenuItems,
-        const PopupMenuDivider(),
+        if (viewMenuItems.isNotEmpty) ...<PopupMenuEntry<String>>[
+          ...viewMenuItems,
+          if (activeProject != null || activeArea != null)
+            const PopupMenuDivider(),
+        ],
         if (activeProject != null)
           PopupMenuItem<String>(
             value: 'add_section',
@@ -1268,19 +1295,22 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
           ),
           const SizedBox(width: 6),
         ],
+        ProjectFilterButton(
+          layerLink: _filterLayerLink,
+          activeFamilyCount: scopeFilter.activeFamilyCount,
+          isOpen: _isFilterPopoverOpen,
+          isDesktop: isDesktop,
+          size: controlBoxSize,
+          iconSize: controlGlyphSize,
+          onPressed: openScopeFilters,
+        ),
         if (activeProject != null || activeArea != null) ...<Widget>[
-          ProjectFilterButton(
-            layerLink: _filterLayerLink,
-            activeFamilyCount: scopeFilter.activeFamilyCount,
-            isOpen: _isFilterPopoverOpen,
-            isDesktop: isDesktop,
-            size: controlBoxSize,
-            iconSize: controlGlyphSize,
-            onPressed: openScopeFilters,
-          ),
           const SizedBox(width: 6),
+          moreMenuButton,
+        ] else if (viewMenuItems.isNotEmpty) ...<Widget>[
+          const SizedBox(width: 6),
+          moreMenuButton,
         ],
-        moreMenuButton,
       ],
     );
 
@@ -1506,24 +1536,40 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                                 tileBuilder: (t) => buildTaskTile(t),
                               ))
                         : (scopedTasks.isEmpty
-                            ? EmptyState(
-                                icon: Icons.check_box_outlined,
-                                title: 'Нет задач в разделе «$scopeTitle»',
-                                description: 'Нажмите «Новая задача».',
-                                action: AppButton(
-                                  label: 'Новая задача',
-                                  variant: AppButtonVariant.primary,
-                                  onPressed: () => _openScopedQuickCapture(
-                                    scope: scope,
-                                    areaById: areaById,
-                                    projectById: projectById,
-                                    today: today,
-                                  ),
-                                ),
-                              )
+                            ? (generalScopeFilter.hasActiveFilters
+                                ? EmptyState(
+                                    icon: Icons.filter_list_off_rounded,
+                                    title: 'Нет задач по этим фильтрам',
+                                    description:
+                                        'Измените или сбросьте фильтры раздела.',
+                                    action: AppButton(
+                                      label: 'Сбросить',
+                                      onPressed: () => ref
+                                          .read(
+                                            generalScopeFiltersProvider.notifier,
+                                          )
+                                          .resetFor(scope.filterKey),
+                                    ),
+                                  )
+                                : EmptyState(
+                                    icon: Icons.check_box_outlined,
+                                    title: 'Нет задач в разделе «$scopeTitle»',
+                                    description: 'Нажмите «Новая задача».',
+                                    action: AppButton(
+                                      label: 'Новая задача',
+                                      variant: AppButtonVariant.primary,
+                                      onPressed: () => _openScopedQuickCapture(
+                                        scope: scope,
+                                        areaById: areaById,
+                                        projectById: projectById,
+                                        today: today,
+                                      ),
+                                    ),
+                                  ))
                             : _buildGroupedList(
                                 scope: scope,
                                 tasks: scopedTasks,
+                                groupByDate: generalScopeFilter.groupByDate,
                                 today: today,
                                 isDesktop: isDesktop,
                                 bottomPadding: bottomListReserve,
@@ -1549,7 +1595,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                         : null,
                   ),
                 TaskViewMode.calendar => TaskCalendarView(
-                    showCompleted: showCompleted,
+                    showCompleted: effectiveShowCompleted,
                     tasks: globalOrOrgTasks,
                     areaById: areaById,
                     projectById: projectById,
@@ -1588,6 +1634,10 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                     selectedTaskId: selectedTaskId,
                     projectScopeId: activeProject?.id,
                     areaScopeId: activeArea?.id,
+                    generalScopeKey:
+                        (activeProject == null && activeArea == null)
+                            ? scope.filterKey
+                            : null,
                     sections: activeProject != null
                         ? projectSections
                         : (activeArea != null ? areaSections : sections),
@@ -1739,6 +1789,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
   Widget _buildGroupedList({
     required TaskListScope scope,
     required List<Task> tasks,
+    required bool groupByDate,
     required LocalDate today,
     required bool isDesktop,
     required double bottomPadding,
@@ -1751,21 +1802,15 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
       bottomPadding,
     );
 
-    if (scope.kind != TaskScopeKind.inbox) {
-      final byDate = <String, List<Task>>{};
-      for (final t in tasks) {
-        final key = t.scheduledDate ?? t.deadline ?? '9999-12-31';
-        byDate.putIfAbsent(key, () => <Task>[]).add(t);
-      }
-      final sortedKeys = byDate.keys.toList()..sort();
+    if (scope.kind != TaskScopeKind.inbox && groupByDate) {
+      final dateGroups = _groupTasksByDate(tasks);
       final itemBuilders = <Widget Function()>[
-        for (final key in sortedKeys) ...<Widget Function()>[
+        for (final group in dateGroups) ...<Widget Function()>[
           () => _GroupHeader(
-                title:
-                    LocalDate.tryParse(key)?.formatFullRussian() ?? 'Без даты',
-                count: byDate[key]!.length,
+                title: group.title,
+                count: group.tasks.length,
               ),
-          for (final t in byDate[key]!) () => tileBuilder(t),
+          for (final t in group.tasks) () => tileBuilder(t),
           () => const SizedBox(height: 12),
         ],
       ];
@@ -1811,57 +1856,6 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
         allTasks.where((t) => t.projectId == scope.targetId).toList(),
       TaskScopeKind.all => allTasks,
     };
-  }
-
-  List<Task> _filterByScope({
-    required List<Task> allTasks,
-    required TaskListScope scope,
-    required Map<String, Project> projectById,
-    required LocalDate today,
-    required bool showCompleted,
-    required int autoUrgentDays,
-  }) {
-    final filtered = allTasks.where((t) {
-      final closed = TaskStatus.fromValue(t.status).isClosed;
-      if (!showCompleted && closed) return false;
-      if (!showCompleted && t.isEvent && TaskViewPredicates.isEventExpired(t)) {
-        return false;
-      }
-
-      return switch (scope.kind) {
-        TaskScopeKind.inbox => TaskViewPredicates.isInbox(t),
-        TaskScopeKind.upcoming => TaskViewPredicates.isOverdue(t, today) ||
-            TaskViewPredicates.isUpcoming(t, today),
-        TaskScopeKind.all => true,
-        TaskScopeKind.area => t.areaId == scope.targetId ||
-            (t.projectId != null &&
-                projectById[t.projectId]?.areaId == scope.targetId),
-        TaskScopeKind.project => t.projectId == scope.targetId,
-      };
-    }).toList();
-
-    filtered.sort((a, b) {
-      final aClosed = TaskStatus.fromValue(a.status).isClosed;
-      final bClosed = TaskStatus.fromValue(b.status).isClosed;
-      if (aClosed != bClosed) return aClosed ? 1 : -1;
-      if (!aClosed) {
-        final aRisk = TaskViewPredicates.isOverdue(a, today) ||
-            TaskUrgencyHelper.isAutoUrgent(
-              a,
-              today,
-              thresholdDays: autoUrgentDays,
-            );
-        final bRisk = TaskViewPredicates.isOverdue(b, today) ||
-            TaskUrgencyHelper.isAutoUrgent(
-              b,
-              today,
-              thresholdDays: autoUrgentDays,
-            );
-        if (aRisk != bRisk) return aRisk ? -1 : 1;
-      }
-      return a.sortOrder.compareTo(b.sortOrder);
-    });
-    return filtered;
   }
 
   String _scopeTitle(
@@ -1998,7 +1992,7 @@ class _ProjectSectionList extends StatelessWidget {
     final hPad = AppSpacing.pagePadding(isDesktop);
     final validSectionIds = sections.map((s) => s.id).toSet();
 
-    // When grouping by sections is disabled, render all tasks flat sorted by nearest date.
+    // When grouping by sections is disabled, render all tasks flat or grouped by date.
     if (!filter.groupBySections) {
       final flat = _sorted(tasks);
       if (flat.isEmpty) {
@@ -2008,6 +2002,25 @@ class _ProjectSectionList extends StatelessWidget {
           description: 'Добавьте новую задачу в этот проект.',
         );
       }
+      if (filter.groupByDate) {
+        final dateGroups = _groupTasksByDate(flat);
+        final flatIndexById = <String, int>{
+          for (var i = 0; i < flat.length; i++) flat[i].id: i,
+        };
+        final items = <Widget Function()>[
+          for (final dg in dateGroups) ...<Widget Function()>[
+            () => _GroupHeader(title: dg.title, count: dg.tasks.length),
+            for (final t in dg.tasks)
+              () => tileBuilder(t, flat, flatIndexById[t.id] ?? 0),
+            () => const SizedBox(height: 12),
+          ],
+        ];
+        return ListView.builder(
+          padding: EdgeInsets.fromLTRB(hPad, 14, hPad, bottomPadding),
+          itemCount: items.length,
+          itemBuilder: (_, idx) => items[idx](),
+        );
+      }
       return ListView.builder(
         padding: EdgeInsets.fromLTRB(hPad, 12, hPad, bottomPadding),
         itemCount: flat.length,
@@ -2015,8 +2028,114 @@ class _ProjectSectionList extends StatelessWidget {
       );
     }
 
-    final slivers = <Widget>[];
     final canDrag = access.canEdit;
+
+    Widget buildSectionItemsSliver({
+      required List<Task> sectionTasks,
+      required String? targetSectionId,
+      required bool compactHeaders,
+    }) {
+      final flatIndexById = <String, int>{
+        for (var i = 0; i < sectionTasks.length; i++) sectionTasks[i].id: i,
+      };
+      final entries = <Widget Function()>[];
+      if (filter.groupByDate) {
+        final dateGroups = _groupTasksByDate(sectionTasks);
+        for (final dg in dateGroups) {
+          entries.add(
+            () => _GroupHeader(
+              title: dg.title,
+              count: dg.tasks.length,
+              compact: compactHeaders,
+            ),
+          );
+          for (final task in dg.tasks) {
+            final idx = flatIndexById[task.id] ?? 0;
+            entries.add(() {
+              final tile = tileBuilder(task, sectionTasks, idx);
+              final draggable = canDrag && isDesktop
+                  ? TaskDraggableWrapper(
+                      task: task,
+                      feedbackWidth: 360,
+                      child: tile,
+                    )
+                  : tile;
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  _SectionDropLine(
+                    height: 4,
+                    enabled: canDrag,
+                    projectId: project.id,
+                    excludeTaskId: task.id,
+                    onAccept: (dragged) => onDropTask(
+                      dragged: dragged,
+                      targetSectionId: targetSectionId,
+                      targetList: sectionTasks,
+                      insertIndex: idx,
+                    ),
+                  ),
+                  draggable,
+                ],
+              );
+            });
+          }
+        }
+      } else {
+        for (var idx = 0; idx < sectionTasks.length; idx++) {
+          final task = sectionTasks[idx];
+          entries.add(() {
+            final tile = tileBuilder(task, sectionTasks, idx);
+            final draggable = canDrag && isDesktop
+                ? TaskDraggableWrapper(
+                    task: task,
+                    feedbackWidth: 360,
+                    child: tile,
+                  )
+                : tile;
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                _SectionDropLine(
+                  height: 4,
+                  enabled: canDrag,
+                  projectId: project.id,
+                  excludeTaskId: task.id,
+                  onAccept: (dragged) => onDropTask(
+                    dragged: dragged,
+                    targetSectionId: targetSectionId,
+                    targetList: sectionTasks,
+                    insertIndex: idx,
+                  ),
+                ),
+                draggable,
+              ],
+            );
+          });
+        }
+      }
+      entries.add(
+        () => _SectionDropLine(
+          height: 8,
+          enabled: canDrag,
+          projectId: project.id,
+          onAccept: (dragged) => onDropTask(
+            dragged: dragged,
+            targetSectionId: targetSectionId,
+            targetList: sectionTasks,
+            insertIndex: sectionTasks.length,
+          ),
+        ),
+      );
+      return SliverList.builder(
+        itemCount: entries.length,
+        itemBuilder: (ctx, idx) => entries[idx](),
+      );
+    }
+
+    final slivers = <Widget>[];
 
     // 1. Unsectioned tasks FIRST with NO "Без секции" header/label.
     if (!filter.hasSectionFamily || filter.includeUnassignedSection) {
@@ -2029,51 +2148,10 @@ class _ProjectSectionList extends StatelessWidget {
         slivers.add(
           SliverPadding(
             padding: EdgeInsets.fromLTRB(hPad, 12, hPad, 0),
-            sliver: SliverList.builder(
-              itemCount: unsec.length + 1,
-              itemBuilder: (ctx, idx) {
-                if (idx == unsec.length) {
-                  return _SectionDropLine(
-                    height: 8,
-                    enabled: canDrag,
-                    projectId: project.id,
-                    onAccept: (dragged) => onDropTask(
-                      dragged: dragged,
-                      targetSectionId: null,
-                      targetList: unsec,
-                      insertIndex: unsec.length,
-                    ),
-                  );
-                }
-                final task = unsec[idx];
-                final tile = tileBuilder(task, unsec, idx);
-                final draggable = canDrag && isDesktop
-                    ? TaskDraggableWrapper(
-                        task: task,
-                        feedbackWidth: 360,
-                        child: tile,
-                      )
-                    : tile;
-                return Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: <Widget>[
-                    _SectionDropLine(
-                      height: 4,
-                      enabled: canDrag,
-                      projectId: project.id,
-                      excludeTaskId: task.id,
-                      onAccept: (dragged) => onDropTask(
-                        dragged: dragged,
-                        targetSectionId: null,
-                        targetList: unsec,
-                        insertIndex: idx,
-                      ),
-                    ),
-                    draggable,
-                  ],
-                );
-              },
+            sliver: buildSectionItemsSliver(
+              sectionTasks: unsec,
+              targetSectionId: null,
+              compactHeaders: false,
             ),
           ),
         );
@@ -2194,52 +2272,10 @@ class _ProjectSectionList extends StatelessWidget {
           slivers.add(
             SliverPadding(
               padding: EdgeInsets.symmetric(horizontal: hPad),
-              sliver: SliverList.builder(
-                itemCount: group.tasks.length + 1,
-                itemBuilder: (ctx, idx) {
-                  if (idx == group.tasks.length) {
-                    return _SectionDropLine(
-                      height: 8,
-                      enabled: canDrag,
-                      projectId: project.id,
-                      onAccept: (dragged) => onDropTask(
-                        dragged: dragged,
-                        targetSectionId: group.sectionId,
-                        targetList: group.tasks,
-                        insertIndex: group.tasks.length,
-                      ),
-                    );
-                  }
-                  final task = group.tasks[idx];
-                  final tile = tileBuilder(task, group.tasks, idx);
-                  final draggable = canDrag && isDesktop
-                      ? TaskDraggableWrapper(
-                          task: task,
-                          feedbackWidth: 360,
-                          child: tile,
-                        )
-                      : tile;
-
-                  return Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: <Widget>[
-                      _SectionDropLine(
-                        height: 4,
-                        enabled: canDrag,
-                        projectId: project.id,
-                        excludeTaskId: task.id,
-                        onAccept: (dragged) => onDropTask(
-                          dragged: dragged,
-                          targetSectionId: group.sectionId,
-                          targetList: group.tasks,
-                          insertIndex: idx,
-                        ),
-                      ),
-                      draggable,
-                    ],
-                  );
-                },
+              sliver: buildSectionItemsSliver(
+                sectionTasks: group.tasks,
+                targetSectionId: group.sectionId,
+                compactHeaders: true,
               ),
             ),
           );
@@ -2328,10 +2364,134 @@ class _AreaSectionList extends StatelessWidget {
           description: 'Добавьте новую задачу в эту сферу.',
         );
       }
+      if (filter.groupByDate) {
+        final dateGroups = _groupTasksByDate(flat);
+        final items = <Widget Function()>[
+          for (final dg in dateGroups) ...<Widget Function()>[
+            () => _GroupHeader(title: dg.title, count: dg.tasks.length),
+            for (final t in dg.tasks) () => tileBuilder(t),
+            () => const SizedBox(height: 12),
+          ],
+        ];
+        return ListView.builder(
+          padding: EdgeInsets.fromLTRB(hPad, 14, hPad, bottomPadding),
+          itemCount: items.length,
+          itemBuilder: (_, idx) => items[idx](),
+        );
+      }
       return ListView.builder(
         padding: EdgeInsets.fromLTRB(hPad, 12, hPad, bottomPadding),
         itemCount: flat.length,
         itemBuilder: (_, idx) => tileBuilder(flat[idx]),
+      );
+    }
+
+    Widget buildAreaItemsSliver({
+      required List<Task> sectionTasks,
+      required String? targetProjectId,
+      required String? targetCustomSectionId,
+      required bool compactHeaders,
+    }) {
+      final flatIndexById = <String, int>{
+        for (var i = 0; i < sectionTasks.length; i++) sectionTasks[i].id: i,
+      };
+      final entries = <Widget Function()>[];
+      if (filter.groupByDate) {
+        final dateGroups = _groupTasksByDate(sectionTasks);
+        for (final dg in dateGroups) {
+          entries.add(
+            () => _GroupHeader(
+              title: dg.title,
+              count: dg.tasks.length,
+              compact: compactHeaders,
+            ),
+          );
+          for (final task in dg.tasks) {
+            final idx = flatIndexById[task.id] ?? 0;
+            entries.add(() {
+              final tile = tileBuilder(task);
+              final draggable = isDesktop
+                  ? TaskDraggableWrapper(
+                      task: task,
+                      feedbackWidth: 360,
+                      child: tile,
+                    )
+                  : tile;
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  _SectionDropLine(
+                    height: 4,
+                    enabled: true,
+                    excludeTaskId: task.id,
+                    canAcceptTask: (_) => true,
+                    onAccept: (dragged) => onDropTask(
+                      dragged: dragged,
+                      targetProjectId: targetProjectId,
+                      targetCustomSectionId: targetCustomSectionId,
+                      targetList: sectionTasks,
+                      insertIndex: idx,
+                    ),
+                  ),
+                  draggable,
+                ],
+              );
+            });
+          }
+        }
+      } else {
+        for (var idx = 0; idx < sectionTasks.length; idx++) {
+          final task = sectionTasks[idx];
+          entries.add(() {
+            final tile = tileBuilder(task);
+            final draggable = isDesktop
+                ? TaskDraggableWrapper(
+                    task: task,
+                    feedbackWidth: 360,
+                    child: tile,
+                  )
+                : tile;
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                _SectionDropLine(
+                  height: 4,
+                  enabled: true,
+                  excludeTaskId: task.id,
+                  canAcceptTask: (_) => true,
+                  onAccept: (dragged) => onDropTask(
+                    dragged: dragged,
+                    targetProjectId: targetProjectId,
+                    targetCustomSectionId: targetCustomSectionId,
+                    targetList: sectionTasks,
+                    insertIndex: idx,
+                  ),
+                ),
+                draggable,
+              ],
+            );
+          });
+        }
+      }
+      entries.add(
+        () => _SectionDropLine(
+          height: 8,
+          enabled: true,
+          canAcceptTask: (_) => true,
+          onAccept: (dragged) => onDropTask(
+            dragged: dragged,
+            targetProjectId: targetProjectId,
+            targetCustomSectionId: targetCustomSectionId,
+            targetList: sectionTasks,
+            insertIndex: sectionTasks.length,
+          ),
+        ),
+      );
+      return SliverList.builder(
+        itemCount: entries.length,
+        itemBuilder: (ctx, idx) => entries[idx](),
       );
     }
 
@@ -2354,53 +2514,11 @@ class _AreaSectionList extends StatelessWidget {
         slivers.add(
           SliverPadding(
             padding: EdgeInsets.fromLTRB(hPad, 12, hPad, 0),
-            sliver: SliverList.builder(
-              itemCount: unsec.length + 1,
-              itemBuilder: (ctx, idx) {
-                if (idx == unsec.length) {
-                  return _SectionDropLine(
-                    height: 8,
-                    enabled: true,
-                    canAcceptTask: (_) => true,
-                    onAccept: (dragged) => onDropTask(
-                      dragged: dragged,
-                      targetProjectId: null,
-                      targetCustomSectionId: null,
-                      targetList: unsec,
-                      insertIndex: unsec.length,
-                    ),
-                  );
-                }
-                final task = unsec[idx];
-                final tile = tileBuilder(task);
-                final draggable = isDesktop
-                    ? TaskDraggableWrapper(
-                        task: task,
-                        feedbackWidth: 360,
-                        child: tile,
-                      )
-                    : tile;
-                return Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: <Widget>[
-                    _SectionDropLine(
-                      height: 4,
-                      enabled: true,
-                      excludeTaskId: task.id,
-                      canAcceptTask: (_) => true,
-                      onAccept: (dragged) => onDropTask(
-                        dragged: dragged,
-                        targetProjectId: null,
-                        targetCustomSectionId: null,
-                        targetList: unsec,
-                        insertIndex: idx,
-                      ),
-                    ),
-                    draggable,
-                  ],
-                );
-              },
+            sliver: buildAreaItemsSliver(
+              sectionTasks: unsec,
+              targetProjectId: null,
+              targetCustomSectionId: null,
+              compactHeaders: false,
             ),
           ),
         );
@@ -2555,54 +2673,11 @@ class _AreaSectionList extends StatelessWidget {
           slivers.add(
             SliverPadding(
               padding: EdgeInsets.symmetric(horizontal: hPad),
-              sliver: SliverList.builder(
-                itemCount: group.tasks.length + 1,
-                itemBuilder: (ctx, idx) {
-                  if (idx == group.tasks.length) {
-                    return _SectionDropLine(
-                      height: 8,
-                      enabled: true,
-                      canAcceptTask: (_) => true,
-                      onAccept: (dragged) => onDropTask(
-                        dragged: dragged,
-                        targetProjectId: group.targetProjectId,
-                        targetCustomSectionId: group.targetCustomSectionId,
-                        targetList: group.tasks,
-                        insertIndex: group.tasks.length,
-                      ),
-                    );
-                  }
-                  final task = group.tasks[idx];
-                  final tile = tileBuilder(task);
-                  final draggable = isDesktop
-                      ? TaskDraggableWrapper(
-                          task: task,
-                          feedbackWidth: 360,
-                          child: tile,
-                        )
-                      : tile;
-
-                  return Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: <Widget>[
-                      _SectionDropLine(
-                        height: 4,
-                        enabled: true,
-                        excludeTaskId: task.id,
-                        canAcceptTask: (_) => true,
-                        onAccept: (dragged) => onDropTask(
-                          dragged: dragged,
-                          targetProjectId: group.targetProjectId,
-                          targetCustomSectionId: group.targetCustomSectionId,
-                          targetList: group.tasks,
-                          insertIndex: idx,
-                        ),
-                      ),
-                      draggable,
-                    ],
-                  );
-                },
+              sliver: buildAreaItemsSliver(
+                sectionTasks: group.tasks,
+                targetProjectId: group.targetProjectId,
+                targetCustomSectionId: group.targetCustomSectionId,
+                compactHeaders: true,
               ),
             ),
           );
@@ -3253,20 +3328,64 @@ class _ScopeReorderDialog extends ConsumerWidget {
   }
 }
 
+const String _noDateGroupKey = '__no_date__';
+
+List<({String key, String title, List<Task> tasks})> _groupTasksByDate(
+  List<Task> tasks,
+) {
+  final byDate = <String, List<Task>>{};
+  for (final t in tasks) {
+    final key = t.scheduledDate ?? t.deadline ?? _noDateGroupKey;
+    byDate.putIfAbsent(key, () => <Task>[]).add(t);
+  }
+  final sortedKeys = byDate.keys.toList()
+    ..sort((a, b) {
+      if (a == _noDateGroupKey && b == _noDateGroupKey) return 0;
+      if (a == _noDateGroupKey) return 1;
+      if (b == _noDateGroupKey) return -1;
+      return a.compareTo(b);
+    });
+  return <({String key, String title, List<Task> tasks})>[
+    for (final key in sortedKeys)
+      (
+        key: key,
+        title: key == _noDateGroupKey
+            ? 'Без даты'
+            : (LocalDate.tryParse(key)?.formatFullRussian() ?? 'Без даты'),
+        tasks: byDate[key]!,
+      ),
+  ];
+}
+
 class _GroupHeader extends StatelessWidget {
   final String title;
   final int count;
+  final bool compact;
 
-  const _GroupHeader({required this.title, required this.count});
+  const _GroupHeader({
+    required this.title,
+    required this.count,
+    this.compact = false,
+  });
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(6, 4, 6, 6),
+      padding: compact
+          ? const EdgeInsets.fromLTRB(12, 8, 6, 4)
+          : const EdgeInsets.fromLTRB(6, 4, 6, 6),
       child: Row(
         children: <Widget>[
-          Text(title, style: AppTypography.sectionTitle(c)),
+          Text(
+            title,
+            style: compact
+                ? AppTypography.meta(c).copyWith(
+                    color: c.textSecondary,
+                    fontWeight: FontWeight.w600,
+                  )
+                : AppTypography.sectionTitle(c),
+          ),
           const SizedBox(width: 6),
           Text(
             '$count',

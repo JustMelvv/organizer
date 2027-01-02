@@ -259,6 +259,11 @@ void main() {
 
   group('ProjectFilterPanel display toggles', () {
     testWidgets('toggles groupBySections and showEmptySections, hides empty Секции chips', (tester) async {
+      tester.view.physicalSize = const Size(600, 1000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
       ProjectFilterConfig? applied;
       await tester.pumpWidget(
         MaterialApp(
@@ -291,13 +296,17 @@ void main() {
       expect(find.text('Секции'), findsNothing);
       expect(find.text('Без секции'), findsNothing);
 
-      await tester.tap(
-        find.byKey(const ValueKey<String>('filter_toggle_show_empty_sections')),
+      final showEmptyFinder = find.byKey(
+        const ValueKey<String>('filter_toggle_show_empty_sections'),
       );
+      await tester.scrollUntilVisible(showEmptyFinder, 120);
+      await tester.tap(showEmptyFinder);
       await tester.pump();
-      await tester.tap(
-        find.byKey(const ValueKey<String>('filter_toggle_group_by_sections')),
+      final groupBySecFinder = find.byKey(
+        const ValueKey<String>('filter_toggle_group_by_sections'),
       );
+      await tester.ensureVisible(groupBySecFinder);
+      await tester.tap(groupBySecFinder);
       await tester.pump();
       await tester.tap(find.text('Показать 0'));
       await tester.pump();

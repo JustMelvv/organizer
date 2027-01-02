@@ -126,77 +126,125 @@ Future<ProjectFilterConfig?> showProjectFilterPanel({
   required Map<String, Set<String>> tagIdsByTask,
   required LocalDate today,
   required int autoUrgentDays,
-  required bool showCompleted,
+  bool? showCompleted,
   required bool isMultiwork,
   required List<ProjectMemberModel> members,
   required MultiworkAccessEvaluator accessEvaluator,
+  List<Area> areas = const <Area>[],
+  List<Project> projects = const <Project>[],
+  bool showScopeFilters = false,
+  bool showSectionDisplayToggles = true,
+  bool showDateGroupingToggle = true,
   String? Function(Task task)? sectionIdResolver,
   bool preserveSectionOrder = false,
 }) async {
   final validSectionIds = projectSections.map((s) => s.id).toSet();
   final validMemberIds = members.where((m) => !m.isRemoved).map((m) => m.id).toSet();
   final validTagIds = tags.map((t) => t.id).toSet();
+  final validAreaIds = showScopeFilters ? areas.map((a) => a.id).toSet() : null;
+  final validProjectIds =
+      showScopeFilters ? projects.map((p) => p.id).toSet() : null;
   final reconciledInitial = initialConfig.reconcile(
-    validSectionIds: validSectionIds,
+    validSectionIds: showSectionDisplayToggles ? validSectionIds : null,
     validMemberIds: isMultiwork ? validMemberIds : null,
     validTagIds: validTagIds,
+    validAreaIds: validAreaIds,
+    validProjectIds: validProjectIds,
   );
 
   if (!isDesktop) {
+    final rootNavCtx = Navigator.of(context, rootNavigator: true).context;
+    final rootMedia = MediaQuery.maybeOf(rootNavCtx);
+    final callerMedia = MediaQuery.maybeOf(context);
+    final platformView = View.maybeOf(context);
+    final rootTopInset = rootMedia != null
+        ? math.max(rootMedia.padding.top, rootMedia.viewPadding.top)
+        : 0.0;
+    final callerTopInset = callerMedia != null
+        ? math.max(callerMedia.padding.top, callerMedia.viewPadding.top)
+        : 0.0;
+    final platformTopInset = (platformView != null &&
+            platformView.devicePixelRatio > 0)
+        ? platformView.viewPadding.top / platformView.devicePixelRatio
+        : 0.0;
+    final precomputedTopInset = math.max(
+      math.max(rootTopInset, callerTopInset),
+      platformTopInset,
+    );
+
     return showModalBottomSheet<ProjectFilterConfig>(
       context: context,
       useRootNavigator: true,
       isScrollControlled: true,
-      useSafeArea: true,
+      useSafeArea: false,
       backgroundColor: Colors.transparent,
       builder: (sheetCtx) {
         final c = sheetCtx.colors;
         final media = MediaQuery.of(sheetCtx);
-        final topInset = math.max(media.padding.top, media.viewPadding.top);
+        final sheetTopInset = math.max(media.padding.top, media.viewPadding.top);
+        final rawTopInset = math.max(precomputedTopInset, sheetTopInset);
+        // Always leave explicit clearance below the status bar / notch ("шторка")
+        // regardless of whether an ancestor stripped MediaQuery.padding.top.
+        final topClearance = rawTopInset + 16.0;
+        final keyboardBottom = media.viewInsets.bottom;
+        final safeBottom = keyboardBottom > 0
+            ? 0.0
+            : math.max(media.padding.bottom, media.viewPadding.bottom);
         final usableHeight = math.max(
-          200.0,
-          media.size.height - topInset - media.viewInsets.bottom,
+          220.0,
+          media.size.height - topClearance - keyboardBottom,
         );
-        return Padding(
-          padding: EdgeInsets.only(bottom: media.viewInsets.bottom),
-          child: Container(
-            constraints: BoxConstraints(
-              maxHeight: usableHeight * 0.88,
+        return Align(
+          alignment: Alignment.bottomCenter,
+          child: Padding(
+            padding: EdgeInsets.only(
+              top: topClearance,
+              bottom: keyboardBottom,
             ),
-            decoration: BoxDecoration(
-              color: c.isLight ? c.bgCanvas : c.bgSurface1,
-              borderRadius: const BorderRadius.vertical(
-                top: Radius.circular(AppSpacing.radiusModal),
+            child: Container(
+              constraints: BoxConstraints(
+                maxHeight: usableHeight * 0.92,
               ),
-              border: Border(
-                top: BorderSide(color: c.borderSubtle, width: 1),
-                left: BorderSide(color: c.borderSubtle, width: 1),
-                right: BorderSide(color: c.borderSubtle, width: 1),
-              ),
-            ),
-            child: SafeArea(
-              top: true,
-              bottom: true,
-              child: ProjectFilterPanel(
-                isSheet: true,
-                initialConfig: reconciledInitial,
-                projectSections: projectSections,
-                tags: tags,
-                projectTasks: projectTasks,
-                tagIdsByTask: tagIdsByTask,
-                today: today,
-                autoUrgentDays: autoUrgentDays,
-                showCompleted: showCompleted,
-                isMultiwork: isMultiwork,
-                members: members,
-                accessEvaluator: accessEvaluator,
-                sectionIdResolver: sectionIdResolver,
-                preserveSectionOrder: preserveSectionOrder,
-                onApply: (next) => safePopModalRoute<ProjectFilterConfig>(
-                  sheetCtx,
-                  next,
+              decoration: BoxDecoration(
+                color: c.isLight ? c.bgCanvas : c.bgSurface1,
+                borderRadius: const BorderRadius.vertical(
+                  top: Radius.circular(AppSpacing.radiusModal),
                 ),
-                onCancel: () => safePopModalRoute<ProjectFilterConfig>(sheetCtx),
+                border: Border(
+                  top: BorderSide(color: c.borderSubtle, width: 1),
+                  left: BorderSide(color: c.borderSubtle, width: 1),
+                  right: BorderSide(color: c.borderSubtle, width: 1),
+                ),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: Padding(
+                padding: EdgeInsets.only(bottom: safeBottom),
+                child: ProjectFilterPanel(
+                  isSheet: true,
+                  initialConfig: reconciledInitial,
+                  projectSections: projectSections,
+                  tags: tags,
+                  areas: areas,
+                  projects: projects,
+                  showScopeFilters: showScopeFilters,
+                  showSectionDisplayToggles: showSectionDisplayToggles,
+                  showDateGroupingToggle: showDateGroupingToggle,
+                  projectTasks: projectTasks,
+                  tagIdsByTask: tagIdsByTask,
+                  today: today,
+                  autoUrgentDays: autoUrgentDays,
+                  showCompleted: showCompleted,
+                  isMultiwork: isMultiwork,
+                  members: members,
+                  accessEvaluator: accessEvaluator,
+                  sectionIdResolver: sectionIdResolver,
+                  preserveSectionOrder: preserveSectionOrder,
+                  onApply: (next) => safePopModalRoute<ProjectFilterConfig>(
+                    sheetCtx,
+                    next,
+                  ),
+                  onCancel: () => safePopModalRoute<ProjectFilterConfig>(sheetCtx),
+                ),
               ),
             ),
           ),
@@ -301,6 +349,11 @@ Future<ProjectFilterConfig?> showProjectFilterPanel({
                           initialConfig: reconciledInitial,
                           projectSections: projectSections,
                           tags: tags,
+                          areas: areas,
+                          projects: projects,
+                          showScopeFilters: showScopeFilters,
+                          showSectionDisplayToggles: showSectionDisplayToggles,
+                          showDateGroupingToggle: showDateGroupingToggle,
                           projectTasks: projectTasks,
                           tagIdsByTask: tagIdsByTask,
                           today: today,
@@ -340,11 +393,16 @@ class ProjectFilterPanel extends StatefulWidget {
   final ProjectFilterConfig initialConfig;
   final List<Section> projectSections;
   final List<Tag> tags;
+  final List<Area> areas;
+  final List<Project> projects;
+  final bool showScopeFilters;
+  final bool showSectionDisplayToggles;
+  final bool showDateGroupingToggle;
   final List<Task> projectTasks;
   final Map<String, Set<String>> tagIdsByTask;
   final LocalDate today;
   final int autoUrgentDays;
-  final bool showCompleted;
+  final bool? showCompleted;
   final bool isMultiwork;
   final List<ProjectMemberModel> members;
   final MultiworkAccessEvaluator accessEvaluator;
@@ -359,11 +417,16 @@ class ProjectFilterPanel extends StatefulWidget {
     required this.initialConfig,
     required this.projectSections,
     required this.tags,
+    this.areas = const <Area>[],
+    this.projects = const <Project>[],
+    this.showScopeFilters = false,
+    this.showSectionDisplayToggles = true,
+    this.showDateGroupingToggle = true,
     required this.projectTasks,
     required this.tagIdsByTask,
     required this.today,
     required this.autoUrgentDays,
-    required this.showCompleted,
+    this.showCompleted,
     required this.isMultiwork,
     required this.members,
     required this.accessEvaluator,
@@ -436,11 +499,24 @@ class _ProjectFilterPanelState extends State<ProjectFilterPanel> {
           today: widget.today,
           autoUrgentDays: widget.autoUrgentDays,
           currentMemberId: widget.accessEvaluator.currentMemberId,
-          showCompleted: widget.showCompleted,
-          validSectionIds: _validSectionIds,
+          showCompleted: _draft.hasStatusFamily ? true : _draft.showCompleted,
+          validSectionIds:
+              widget.showSectionDisplayToggles ? _validSectionIds : null,
           sectionIdResolver: widget.sectionIdResolver,
         )
         .length;
+  }
+
+  void _toggleArea(String areaId) {
+    final next = Set<String>.from(_draft.areaIds);
+    if (!next.add(areaId)) next.remove(areaId);
+    setState(() => _draft = _draft.copyWith(areaIds: next));
+  }
+
+  void _toggleProject(String projectId) {
+    final next = Set<String>.from(_draft.projectIds);
+    if (!next.add(projectId)) next.remove(projectId);
+    setState(() => _draft = _draft.copyWith(projectIds: next));
   }
 
   void _toggleSection(String sectionId) {
@@ -716,7 +792,57 @@ class _ProjectFilterPanelState extends State<ProjectFilterPanel> {
           ],
         ),
       ),
-      // 6. Создатель (Multiwork only)
+      // 6. Сферы (general scopes only)
+      if (widget.showScopeFilters)
+        _buildFamily(
+          c: c,
+          title: 'Сферы',
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: <Widget>[
+              AppChoiceChip(
+                label: 'Без сферы',
+                selected: _draft.includeUnassignedArea,
+                activeBorderColor: c.accentPrimary,
+                onTap: () => setState(
+                  () => _draft = _draft.copyWith(
+                    includeUnassignedArea: !_draft.includeUnassignedArea,
+                  ),
+                ),
+              ),
+              for (final area in widget.areas)
+                AppChoiceChip(
+                  label: area.name,
+                  dotToken: area.colorToken,
+                  selected: _draft.areaIds.contains(area.id),
+                  activeBorderColor: c.accentPrimary,
+                  onTap: () => _toggleArea(area.id),
+                ),
+            ],
+          ),
+        ),
+      // 7. Проекты (general scopes only)
+      if (widget.showScopeFilters && widget.projects.isNotEmpty)
+        _buildFamily(
+          c: c,
+          title: 'Проекты',
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: <Widget>[
+              for (final project in widget.projects)
+                AppChoiceChip(
+                  label: project.name,
+                  dotToken: project.colorToken,
+                  selected: _draft.projectIds.contains(project.id),
+                  activeBorderColor: c.accentPrimary,
+                  onTap: () => _toggleProject(project.id),
+                ),
+            ],
+          ),
+        ),
+      // 8. Создатель (Multiwork only)
       if (widget.isMultiwork)
         _buildFamily(
           c: c,
@@ -759,8 +885,9 @@ class _ProjectFilterPanelState extends State<ProjectFilterPanel> {
             ],
           ),
         ),
-      // 7. Секции
-      if (sections.isNotEmpty || _draft.hasSectionFamily)
+      // 9. Секции (near the end, right before Отображение)
+      if (widget.showSectionDisplayToggles &&
+          (sections.isNotEmpty || _draft.hasSectionFamily))
         _buildFamily(
           c: c,
           title: 'Секции',
@@ -788,7 +915,7 @@ class _ProjectFilterPanelState extends State<ProjectFilterPanel> {
             ],
           ),
         ),
-      // 8. Отображение
+      // 10. Отображение
       _buildFamily(
         c: c,
         title: 'Отображение',
@@ -796,31 +923,53 @@ class _ProjectFilterPanelState extends State<ProjectFilterPanel> {
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
             _FilterSwitchRow(
-              key: const ValueKey<String>(
-                'filter_toggle_group_by_sections',
-              ),
-              label: 'Отображать по секциям',
-              value: _draft.groupBySections,
+              key: const ValueKey<String>('filter_toggle_show_completed'),
+              label: 'Показывать готовые',
+              value: _draft.showCompleted,
               onChanged: (v) => setState(
-                () => _draft = _draft.copyWith(
-                  groupBySections: v,
-                ),
+                () => _draft = _draft.copyWith(showCompleted: v),
               ),
             ),
-            const SizedBox(height: 6),
-            _FilterSwitchRow(
-              key: const ValueKey<String>(
-                'filter_toggle_show_empty_sections',
-              ),
-              label: 'Показывать пустые секции',
-              value: _draft.showEmptySections,
-              enabled: _draft.groupBySections,
-              onChanged: (v) => setState(
-                () => _draft = _draft.copyWith(
-                  showEmptySections: v,
+            if (widget.showDateGroupingToggle) ...<Widget>[
+              const SizedBox(height: 6),
+              _FilterSwitchRow(
+                key: const ValueKey<String>('filter_toggle_group_by_date'),
+                label: 'Группировать по датам',
+                value: _draft.groupByDate,
+                onChanged: (v) => setState(
+                  () => _draft = _draft.copyWith(groupByDate: v),
                 ),
               ),
-            ),
+            ],
+            if (widget.showSectionDisplayToggles) ...<Widget>[
+              const SizedBox(height: 6),
+              _FilterSwitchRow(
+                key: const ValueKey<String>(
+                  'filter_toggle_group_by_sections',
+                ),
+                label: 'Отображать по секциям',
+                value: _draft.groupBySections,
+                onChanged: (v) => setState(
+                  () => _draft = _draft.copyWith(
+                    groupBySections: v,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 6),
+              _FilterSwitchRow(
+                key: const ValueKey<String>(
+                  'filter_toggle_show_empty_sections',
+                ),
+                label: 'Показывать пустые секции',
+                value: _draft.showEmptySections,
+                enabled: _draft.groupBySections,
+                onChanged: (v) => setState(
+                  () => _draft = _draft.copyWith(
+                    showEmptySections: v,
+                  ),
+                ),
+              ),
+            ],
           ],
         ),
       ),
@@ -861,7 +1010,7 @@ class _ProjectFilterPanelState extends State<ProjectFilterPanel> {
                   child: Container(
                     width: 36,
                     height: 4,
-                    margin: const EdgeInsets.only(top: 10, bottom: 2),
+                    margin: const EdgeInsets.only(top: 12, bottom: 4),
                     decoration: BoxDecoration(
                       color: c.borderStrong,
                       borderRadius: BorderRadius.circular(2),
@@ -872,9 +1021,9 @@ class _ProjectFilterPanelState extends State<ProjectFilterPanel> {
               Padding(
                 padding: EdgeInsets.fromLTRB(
                   hPad,
-                  16,
+                  widget.isSheet ? 14 : 16,
                   hPad - 4,
-                  12,
+                  widget.isSheet ? 14 : 12,
                 ),
                 child: Row(
                   children: <Widget>[
