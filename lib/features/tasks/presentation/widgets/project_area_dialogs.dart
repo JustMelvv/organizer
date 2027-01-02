@@ -16,6 +16,7 @@ import '../../../../data/sync/webdav_client.dart';
 import '../../../multiwork/multiwork_models.dart';
 import '../../../multiwork/multiwork_providers.dart';
 import '../../../multiwork/multiwork_repository.dart';
+import '../../../multiwork/project_notification_settings_dialog.dart';
 import '../tasks_providers.dart';
 
 void _announce(BuildContext context, String message) {
@@ -2495,6 +2496,59 @@ class _ProjectSettingsDialogState extends ConsumerState<ProjectSettingsDialog> {
         _DotColorPicker(
           selectedToken: _selectedColor,
           onSelected: (token) => setState(() => _selectedColor = token),
+        ),
+        const SizedBox(height: AppSpacing.xl),
+        Divider(color: c.borderSubtle, height: 1),
+        const SizedBox(height: AppSpacing.lg),
+        Builder(
+          builder: (ctx) {
+            final notifSettings = ref
+                    .watch(
+                      projectNotificationSettingsProvider(widget.project.id),
+                    )
+                    .asData
+                    ?.value ??
+                ProjectNotificationSettings.defaults;
+            return Row(
+              children: <Widget>[
+                Icon(
+                  notifSettings.enabled
+                      ? Icons.notifications_outlined
+                      : Icons.notifications_off_outlined,
+                  size: 18,
+                  color: notifSettings.enabled ? c.textSecondary : c.textMuted,
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        'Уведомления проекта',
+                        style: AppTypography.sectionTitle(c)
+                            .copyWith(color: c.textPrimary),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        notifSettings.summaryRu(),
+                        style:
+                            AppTypography.meta(c).copyWith(color: c.textMuted),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: AppSpacing.md),
+                AppButton(
+                  label: 'Настроить',
+                  variant: AppButtonVariant.secondary,
+                  onPressed: () => showProjectNotificationSettingsDialog(
+                    context,
+                    project: widget.project,
+                  ),
+                ),
+              ],
+            );
+          },
         ),
         if (widget.onDelete != null && isOwnerOrSolo) ...<Widget>[
           const SizedBox(height: AppSpacing.xl),
