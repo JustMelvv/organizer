@@ -60,10 +60,6 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
   /// Active Dynamics overlay scope; null means normal Tasks workspace.
   DynamicsScopeKey? _activeDynamicsScope;
 
-  /// Collapsed section keys per projectId (`'__none__'` for unsectioned).
-  final Map<String, Set<String>> _collapsedSectionsByProject =
-      <String, Set<String>>{};
-
   /// Tracks scope/view changes so selection resets cleanly.
   TaskListScope? _lastScope;
   TaskViewMode? _lastViewMode;
@@ -120,35 +116,18 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
     ref.read(taskSelectionControllerProvider.notifier).clear();
   }
 
-  void _toggleSectionCollapsed(String projectId, String sectionKey) {
-    setState(() {
-      final set = _collapsedSectionsByProject.putIfAbsent(
-        projectId,
-        () => <String>{},
-      );
-      if (!set.add(sectionKey)) set.remove(sectionKey);
-    });
+  void _toggleSectionCollapsed(String scopeKey, String sectionKey) {
+    ref.read(collapsedSectionsProvider.notifier).toggle(scopeKey, sectionKey);
   }
 
   void _setSectionCollapsed(
-    String projectId,
+    String scopeKey,
     String sectionKey,
     bool collapsed,
   ) {
-    final current =
-        _collapsedSectionsByProject[projectId]?.contains(sectionKey) ?? false;
-    if (current == collapsed) return;
-    setState(() {
-      final set = _collapsedSectionsByProject.putIfAbsent(
-        projectId,
-        () => <String>{},
-      );
-      if (collapsed) {
-        set.add(sectionKey);
-      } else {
-        set.remove(sectionKey);
-      }
-    });
+    ref
+        .read(collapsedSectionsProvider.notifier)
+        .setCollapsed(scopeKey, sectionKey, collapsed);
   }
 
   void _openTask(String taskId, bool canShowSideInspector) {
@@ -384,6 +363,21 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
             return cmp != 0 ? cmp : a.id.compareTo(b.id);
           }))
         : const <Section>[];
+    final collapseScopeKey = activeProject != null
+        ? activeProject.id
+        : (activeArea != null ? 'area:${activeArea.id}' : null);
+    final activeCollapsedKeys = collapseScopeKey != null
+        ? ref.watch(collapsedSectionsForProvider(collapseScopeKey))
+        : const <String>{};
+    final availableSectionKeys = activeProject != null
+        ? projectSections.map((s) => s.id).toSet()
+        : (activeArea != null
+            ? areaSections.map((s) => s.id).toSet()
+            : const <String>{});
+    final allSectionsCollapsed = availableSectionKeys.isNotEmpty &&
+        availableSectionKeys.every(activeCollapsedKeys.contains);
+    final anySectionCollapsed =
+        availableSectionKeys.any(activeCollapsedKeys.contains);
 
     // Canonical authorized + unified scope-filtered tasks (§4).
     final authorizedProjectTasks = activeProject != null
@@ -798,15 +792,50 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
       );
     }
 
-    Future<void> createSectionPrompt() => showCreateSectionDialog(
-          context,
-          onSubmit: (name) async {
-            final targetKey = activeArea != null
-                ? AreaSectionHelper.scopeKeyForArea(activeArea.id)
-                : scope.targetId!;
-            await repo.createSection(projectId: targetKey, name: name);
-          },
-        );
+    Future<void> createSectionPrompt() {
+      if (activeProject != null && !projectAccess.canManageSections) {
+        return Future<void>.value();
+      }
+      return showCreateSectionDialog(
+        context,
+        onSubmit: (name) async {
+          final targetKey = activeArea != null
+              ? AreaSectionHelper.scopeKeyForArea(activeArea.id)
+              : scope.targetId!;
+          await repo.createSection(projectId: targetKey, name: name);
+        },
+      );
+    }
+
+    Future<void> renameSectionPrompt(Section section) {
+      if (activeProject != null && !projectAccess.canManageSections) {
+        return Future<void>.value();
+      }
+      return showRenameSectionDialog(
+        context,
+        initialName: section.name,
+        onSubmit: (newName) => repo.renameSection(section.id, newName),
+      );
+    }
+
+    Future<void> deleteSectionPrompt(Section section) async {
+      if (activeProject != null && !projectAccess.canManageSections) return;
+      final deleteMsg = activeArea != null
+          ? 'Задачи останутся в сфере без секции'
+          : 'Задачи останутся в проекте без секции';
+      final confirmed = await showConfirmDeleteDialog(
+        context,
+        title: 'Удалить секцию «${section.name}»?',
+        message: deleteMsg,
+      );
+      if (!confirmed || !mounted) return;
+      await repo.deleteSection(section.id);
+      if (collapseScopeKey != null) {
+        ref
+            .read(collapsedSectionsProvider.notifier)
+            .setCollapsed(collapseScopeKey, section.id, false);
+      }
+    }
 
     Future<void> editAreaPrompt() async {
       final area = areaById[scope.targetId];
@@ -824,6 +853,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
           ? AreaSectionHelper.scopeKeyForArea(activeArea.id)
           : scope.targetId;
       if (targetKey == null) return;
+      final canManage = activeArea != null || projectAccess.canManageSections;
       final localSections =
           sections.where((s) => s.projectId == targetKey).toList();
       final dialogTitle =
@@ -831,47 +861,29 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
       final deleteMsg = activeArea != null
           ? 'Задачи останутся в сфере без секции'
           : 'Задачи останутся в проекте без секции';
-      await showDialog<void>(
-        context: context,
-        builder: (ctx) => StatefulBuilder(
-          builder: (ctx, updateDialog) => AlertDialog(
-            title: Text(dialogTitle),
-            content: SizedBox(
-              width: 360,
-              child: ListView(
-                shrinkWrap: true,
-                children: <Widget>[
-                  for (final section in localSections)
-                    ListTile(
-                      title: Text(section.name),
-                      trailing: AppIconButton(
-                        icon: Icons.delete_outline_rounded,
-                        tooltip: 'Удалить секцию ${section.name}',
-                        onPressed: () async {
-                          final confirmed = await showConfirmDeleteDialog(
-                            ctx,
-                            title: 'Удалить секцию «${section.name}»?',
-                            message: deleteMsg,
-                          );
-                          if (!confirmed) return;
-                          await repo.deleteSection(section.id);
-                          if (ctx.mounted) {
-                            updateDialog(() => localSections.remove(section));
-                          }
-                        },
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            actions: <Widget>[
-              AppButton(
-                label: 'Закрыть',
-                onPressed: () => Navigator.of(ctx).pop(),
-              ),
-            ],
-          ),
-        ),
+      await showManageSectionsDialog(
+        context,
+        title: dialogTitle,
+        deleteMessage: deleteMsg,
+        initialSections: localSections,
+        canManage: canManage,
+        onRename: (sectionId, newName) async {
+          if (activeProject != null && !projectAccess.canManageSections) return;
+          await repo.renameSection(sectionId, newName);
+        },
+        onReorder: (orderedIds) async {
+          if (activeProject != null && !projectAccess.canManageSections) return;
+          await repo.reorderSections(orderedIds);
+        },
+        onDelete: (sectionId) async {
+          if (activeProject != null && !projectAccess.canManageSections) return;
+          await repo.deleteSection(sectionId);
+          if (collapseScopeKey != null) {
+            ref
+                .read(collapsedSectionsProvider.notifier)
+                .setCollapsed(collapseScopeKey, sectionId, false);
+          }
+        },
       );
     }
 
@@ -917,6 +929,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
           .read(taskListScopeProvider.notifier)
           .setScope(const TaskListScope.inbox());
       ref.read(uiPrefsProvider.notifier).removeScopeKey('area:$areaId');
+      ref.read(collapsedSectionsProvider.notifier).expandAll('area:$areaId');
       await repo.deleteArea(areaId);
     }
 
@@ -940,6 +953,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
           .read(taskListScopeProvider.notifier)
           .setScope(const TaskListScope.inbox());
       ref.read(uiPrefsProvider.notifier).removeScopeKey('project:$projectId');
+      ref.read(collapsedSectionsProvider.notifier).expandAll(projectId);
       if (isMemberOnly) {
         await ref
             .read(multiworkRepositoryProvider)
@@ -1154,6 +1168,18 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
             createSectionPrompt();
           case 'manage_sections':
             manageSections();
+          case 'collapse_all_sections':
+            if (collapseScopeKey != null && availableSectionKeys.isNotEmpty) {
+              ref
+                  .read(collapsedSectionsProvider.notifier)
+                  .collapseAll(collapseScopeKey, availableSectionKeys);
+            }
+          case 'expand_all_sections':
+            if (collapseScopeKey != null) {
+              ref
+                  .read(collapsedSectionsProvider.notifier)
+                  .expandAll(collapseScopeKey);
+            }
           case 'edit_area':
             editAreaPrompt();
           case 'edit_project':
@@ -1206,7 +1232,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
               ],
             ),
           ),
-        if (activeProject != null && projectSections.isNotEmpty)
+        if (activeProject != null && projectSections.isNotEmpty) ...<PopupMenuEntry<String>>[
           PopupMenuItem<String>(
             value: 'manage_sections',
             enabled: projectAccess.canManageSections,
@@ -1219,6 +1245,57 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
               ),
             ),
           ),
+          PopupMenuItem<String>(
+            value: 'collapse_all_sections',
+            enabled: !allSectionsCollapsed,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Icon(
+                  Icons.unfold_less_rounded,
+                  size: 16,
+                  color: !allSectionsCollapsed ? c.textSecondary : c.textMuted,
+                ),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    'Свернуть все секции',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTypography.bodyDesktop(c).copyWith(
+                      color: !allSectionsCollapsed ? c.textPrimary : c.textMuted,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          PopupMenuItem<String>(
+            value: 'expand_all_sections',
+            enabled: anySectionCollapsed,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Icon(
+                  Icons.unfold_more_rounded,
+                  size: 16,
+                  color: anySectionCollapsed ? c.textSecondary : c.textMuted,
+                ),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    'Развернуть все секции',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTypography.bodyDesktop(c).copyWith(
+                      color: anySectionCollapsed ? c.textPrimary : c.textMuted,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
         if (activeArea != null) ...<PopupMenuEntry<String>>[
           PopupMenuItem<String>(
             value: 'add_section',
@@ -1229,6 +1306,58 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
               value: 'manage_sections',
               child: Text('Секции сферы…', style: AppTypography.bodyDesktop(c)),
             ),
+          if (areaSections.isNotEmpty) ...<PopupMenuEntry<String>>[
+            PopupMenuItem<String>(
+              value: 'collapse_all_sections',
+              enabled: !allSectionsCollapsed,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Icon(
+                    Icons.unfold_less_rounded,
+                    size: 16,
+                    color: !allSectionsCollapsed ? c.textSecondary : c.textMuted,
+                  ),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      'Свернуть все секции',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTypography.bodyDesktop(c).copyWith(
+                        color: !allSectionsCollapsed ? c.textPrimary : c.textMuted,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            PopupMenuItem<String>(
+              value: 'expand_all_sections',
+              enabled: anySectionCollapsed,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Icon(
+                    Icons.unfold_more_rounded,
+                    size: 16,
+                    color: anySectionCollapsed ? c.textSecondary : c.textMuted,
+                  ),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      'Развернуть все секции',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTypography.bodyDesktop(c).copyWith(
+                        color: anySectionCollapsed ? c.textPrimary : c.textMuted,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
           const PopupMenuDivider(),
           PopupMenuItem<String>(
             value: 'edit_area',
@@ -1432,9 +1561,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                             tasks: scopedTasks,
                             filter: projectFilter,
                             access: projectAccess,
-                            collapsedKeys:
-                                _collapsedSectionsByProject[activeProject.id] ??
-                                    const <String>{},
+                            collapsedKeys: activeCollapsedKeys,
                             isDesktop: isDesktop,
                             bottomPadding: bottomListReserve,
                             onToggleSection: (secKey) =>
@@ -1447,6 +1574,15 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                               secKey,
                               false,
                             ),
+                            onRenameSection: projectAccess.canManageSections
+                                ? renameSectionPrompt
+                                : null,
+                            onManageSections: projectAccess.canManageSections
+                                ? manageSections
+                                : null,
+                            onDeleteSection: projectAccess.canManageSections
+                                ? deleteSectionPrompt
+                                : null,
                             onQuickCreateInSection: (secId, secName) =>
                                 _openScopedQuickCapture(
                               scope: scope,
@@ -1496,9 +1632,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                                 customSections: customAreaSections,
                                 tasks: scopedTasks,
                                 filter: areaFilter,
-                                collapsedKeys: _collapsedSectionsByProject[
-                                        'area:${activeArea.id}'] ??
-                                    const <String>{},
+                                collapsedKeys: activeCollapsedKeys,
                                 isDesktop: isDesktop,
                                 bottomPadding: bottomListReserve,
                                 onToggleSection: (secKey) =>
@@ -1512,6 +1646,9 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                                   secKey,
                                   false,
                                 ),
+                                onRenameCustomSection: renameSectionPrompt,
+                                onManageSections: manageSections,
+                                onDeleteCustomSection: deleteSectionPrompt,
                                 onQuickCreateInProject: (projId) =>
                                     _openScopedQuickCapture(
                                   scope: scope,
@@ -1973,6 +2110,9 @@ class _ProjectSectionList extends StatelessWidget {
   final double bottomPadding;
   final ValueChanged<String> onToggleSection;
   final ValueChanged<String> onExpandSection;
+  final ValueChanged<Section>? onRenameSection;
+  final VoidCallback? onManageSections;
+  final ValueChanged<Section>? onDeleteSection;
   final void Function(String? sectionId, String? sectionName)
       onQuickCreateInSection;
   final Future<void> Function({
@@ -1995,6 +2135,9 @@ class _ProjectSectionList extends StatelessWidget {
     required this.bottomPadding,
     required this.onToggleSection,
     required this.onExpandSection,
+    this.onRenameSection,
+    this.onManageSections,
+    this.onDeleteSection,
     required this.onQuickCreateInSection,
     required this.onDropTask,
     required this.tileBuilder,
@@ -2191,7 +2334,7 @@ class _ProjectSectionList extends StatelessWidget {
     // 2. Authorized project sections ordered by sortOrder then id.
     final groups = <({
       String key,
-      String sectionId,
+      Section section,
       String title,
       List<Task> tasks,
     })>[];
@@ -2205,7 +2348,7 @@ class _ProjectSectionList extends StatelessWidget {
       }
       groups.add((
         key: sec.id,
-        sectionId: sec.id,
+        section: sec,
         title: sec.name,
         tasks: secTasks,
       ));
@@ -2238,13 +2381,22 @@ class _ProjectSectionList extends StatelessWidget {
                   : 'Нет права «Создаёт»',
               onToggle: () => onToggleSection(group.key),
               onExpand: () => onExpandSection(group.key),
+              onRename: onRenameSection != null
+                  ? () => onRenameSection!(group.section)
+                  : null,
+              onManageSections: onManageSections,
+              manageSectionsLabel: 'Секции проекта…',
+              onDelete: onDeleteSection != null
+                  ? () => onDeleteSection!(group.section)
+                  : null,
+              menuKey: ValueKey<String>('sec_menu_${project.id}_${group.key}'),
               onAdd: () => onQuickCreateInSection(
-                group.sectionId,
+                group.section.id,
                 group.title,
               ),
               onDropTask: (dragged) => onDropTask(
                 dragged: dragged,
-                targetSectionId: group.sectionId,
+                targetSectionId: group.section.id,
                 targetList: group.tasks,
                 insertIndex: group.tasks.length,
               ),
@@ -2264,7 +2416,7 @@ class _ProjectSectionList extends StatelessWidget {
                       canDrag && d.data.projectId == project.id,
                   onAcceptWithDetails: (d) => onDropTask(
                     dragged: d.data,
-                    targetSectionId: group.sectionId,
+                    targetSectionId: group.section.id,
                     targetList: group.tasks,
                     insertIndex: 0,
                   ),
@@ -2304,7 +2456,7 @@ class _ProjectSectionList extends StatelessWidget {
               padding: EdgeInsets.symmetric(horizontal: hPad),
               sliver: buildSectionItemsSliver(
                 sectionTasks: group.tasks,
-                targetSectionId: group.sectionId,
+                targetSectionId: group.section.id,
                 compactHeaders: true,
               ),
             ),
@@ -2343,6 +2495,9 @@ class _AreaSectionList extends StatelessWidget {
   final double bottomPadding;
   final ValueChanged<String> onToggleSection;
   final ValueChanged<String> onExpandSection;
+  final ValueChanged<Section>? onRenameCustomSection;
+  final VoidCallback? onManageSections;
+  final ValueChanged<Section>? onDeleteCustomSection;
   final ValueChanged<String> onQuickCreateInProject;
   final void Function(String sectionId, String sectionName)
       onQuickCreateInCustomSection;
@@ -2366,6 +2521,9 @@ class _AreaSectionList extends StatelessWidget {
     required this.bottomPadding,
     required this.onToggleSection,
     required this.onExpandSection,
+    this.onRenameCustomSection,
+    this.onManageSections,
+    this.onDeleteCustomSection,
     required this.onQuickCreateInProject,
     required this.onQuickCreateInCustomSection,
     required this.onDropTask,
@@ -2570,7 +2728,7 @@ class _AreaSectionList extends StatelessWidget {
       String key,
       String title,
       String? targetProjectId,
-      String? targetCustomSectionId,
+      Section? customSection,
       String? dotColorToken,
       List<Task> tasks,
     })>[];
@@ -2586,7 +2744,7 @@ class _AreaSectionList extends StatelessWidget {
         key: secId,
         title: proj.name,
         targetProjectId: proj.id,
-        targetCustomSectionId: null,
+        customSection: null,
         dotColorToken: proj.colorToken,
         tasks: projTasks,
       ));
@@ -2608,7 +2766,7 @@ class _AreaSectionList extends StatelessWidget {
         key: sec.id,
         title: sec.name,
         targetProjectId: null,
-        targetCustomSectionId: sec.id,
+        customSection: sec,
         dotColorToken: null,
         tasks: secTasks,
       ));
@@ -2617,6 +2775,7 @@ class _AreaSectionList extends StatelessWidget {
     for (final group in groups) {
       final collapsed = collapsedKeys.contains(group.key);
       final isProjectSec = group.targetProjectId != null;
+      final customSec = group.customSection;
 
       slivers.add(
         SliverPadding(
@@ -2642,12 +2801,23 @@ class _AreaSectionList extends StatelessWidget {
                   : 'Новая задача в секции «${group.title}»',
               onToggle: () => onToggleSection(group.key),
               onExpand: () => onExpandSection(group.key),
+              onRename: customSec != null && onRenameCustomSection != null
+                  ? () => onRenameCustomSection!(customSec)
+                  : null,
+              onManageSections: customSec != null ? onManageSections : null,
+              manageSectionsLabel: 'Секции сферы…',
+              onDelete: customSec != null && onDeleteCustomSection != null
+                  ? () => onDeleteCustomSection!(customSec)
+                  : null,
+              menuKey: customSec != null
+                  ? ValueKey<String>('area_sec_menu_${area.id}_${customSec.id}')
+                  : null,
               onAdd: () {
                 if (isProjectSec) {
                   onQuickCreateInProject(group.targetProjectId!);
                 } else {
                   onQuickCreateInCustomSection(
-                    group.targetCustomSectionId!,
+                    customSec!.id,
                     group.title,
                   );
                 }
@@ -2655,7 +2825,7 @@ class _AreaSectionList extends StatelessWidget {
               onDropTask: (dragged) => onDropTask(
                 dragged: dragged,
                 targetProjectId: group.targetProjectId,
-                targetCustomSectionId: group.targetCustomSectionId,
+                targetCustomSectionId: customSec?.id,
                 targetList: group.tasks,
                 insertIndex: group.tasks.length,
               ),
@@ -2675,7 +2845,7 @@ class _AreaSectionList extends StatelessWidget {
                   onAcceptWithDetails: (d) => onDropTask(
                     dragged: d.data,
                     targetProjectId: group.targetProjectId,
-                    targetCustomSectionId: group.targetCustomSectionId,
+                    targetCustomSectionId: customSec?.id,
                     targetList: group.tasks,
                     insertIndex: 0,
                   ),
@@ -2716,7 +2886,7 @@ class _AreaSectionList extends StatelessWidget {
               sliver: buildAreaItemsSliver(
                 sectionTasks: group.tasks,
                 targetProjectId: group.targetProjectId,
-                targetCustomSectionId: group.targetCustomSectionId,
+                targetCustomSectionId: customSec?.id,
                 compactHeaders: true,
               ),
             ),
@@ -2756,6 +2926,11 @@ class _SectionHeader extends StatefulWidget {
   final VoidCallback onToggle;
   final VoidCallback onExpand;
   final VoidCallback onAdd;
+  final VoidCallback? onRename;
+  final VoidCallback? onManageSections;
+  final String? manageSectionsLabel;
+  final VoidCallback? onDelete;
+  final Key? menuKey;
   final ValueChanged<Task> onDropTask;
 
   const _SectionHeader({
@@ -2773,6 +2948,11 @@ class _SectionHeader extends StatefulWidget {
     required this.onToggle,
     required this.onExpand,
     required this.onAdd,
+    this.onRename,
+    this.onManageSections,
+    this.manageSectionsLabel,
+    this.onDelete,
+    this.menuKey,
     required this.onDropTask,
   });
 
@@ -2933,6 +3113,69 @@ class _SectionHeaderState extends State<_SectionHeader> {
                 iconSize: widget.isDesktop ? 15 : 16,
                 onPressed: widget.canCreate ? widget.onAdd : null,
               ),
+              if (widget.onRename != null ||
+                  widget.onManageSections != null ||
+                  widget.onDelete != null)
+                AppPopupMenuButton<String>(
+                  key: widget.menuKey,
+                  color: c.bgSurface2,
+                  tooltip: 'Действия с секцией «${widget.title}»',
+                  padding: EdgeInsets.zero,
+                  onSelected: (action) {
+                    switch (action) {
+                      case 'rename':
+                        widget.onRename?.call();
+                      case 'manage':
+                        widget.onManageSections?.call();
+                      case 'delete':
+                        widget.onDelete?.call();
+                    }
+                  },
+                  itemBuilder: (_) => <PopupMenuEntry<String>>[
+                    if (widget.onRename != null)
+                      PopupMenuItem<String>(
+                        value: 'rename',
+                        child: Text(
+                          'Переименовать',
+                          style: AppTypography.bodyDesktop(c),
+                        ),
+                      ),
+                    if (widget.onManageSections != null)
+                      PopupMenuItem<String>(
+                        value: 'manage',
+                        child: Text(
+                          widget.manageSectionsLabel ?? 'Секции…',
+                          style: AppTypography.bodyDesktop(c),
+                        ),
+                      ),
+                    if (widget.onDelete != null) ...<PopupMenuEntry<String>>[
+                      if (widget.onRename != null ||
+                          widget.onManageSections != null)
+                        const PopupMenuDivider(),
+                      PopupMenuItem<String>(
+                        value: 'delete',
+                        child: Text(
+                          'Удалить секцию',
+                          style: AppTypography.bodyDesktop(c)
+                              .copyWith(color: c.semanticDanger),
+                        ),
+                      ),
+                    ],
+                  ],
+                  child: Semantics(
+                    button: true,
+                    label: 'Действия с секцией «${widget.title}»',
+                    child: SizedBox(
+                      width: btnSize,
+                      height: btnSize,
+                      child: Icon(
+                        Icons.more_horiz_rounded,
+                        size: widget.isDesktop ? 15 : 16,
+                        color: c.textSecondary,
+                      ),
+                    ),
+                  ),
+                ),
             ],
           ),
         );

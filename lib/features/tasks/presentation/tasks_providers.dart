@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -476,6 +478,136 @@ final areaFiltersProvider =
 final areaFilterForProvider =
     Provider.family<ProjectFilterConfig, String>((ref, areaId) {
   return ref.watch(areaFiltersProvider)[areaId] ?? ProjectFilterConfig.empty;
+});
+
+/// Persisted collapsed section IDs per scope (`<projectId>` or `area:<areaId>`)
+/// backed by `local_prefs`.
+class CollapsedSectionsNotifier extends Notifier<Map<String, Set<String>>> {
+  static const String _keyPrefix = 'collapsed_sections:';
+  final Set<String> _mutatedInSession = <String>{};
+
+  @override
+  Map<String, Set<String>> build() {
+    _hydrate();
+    return const <String, Set<String>>{};
+  }
+
+  Future<void> _hydrate() async {
+    try {
+      final db = ref.read(databaseProvider);
+      final rows = await (db.select(db.localPrefs)
+            ..where((p) => p.key.like('$_keyPrefix%')))
+          .get();
+      if (!ref.mounted) return;
+      final merged = Map<String, Set<String>>.from(state);
+      var changed = false;
+      for (final row in rows) {
+        final scopeKey = row.key.substring(_keyPrefix.length);
+        if (scopeKey.isEmpty || _mutatedInSession.contains(scopeKey)) continue;
+        final parsed = _decodeSet(row.valueJson);
+        if (parsed.isNotEmpty) {
+          merged[scopeKey] = parsed;
+          changed = true;
+        }
+      }
+      if (changed) {
+        state = merged;
+      }
+    } catch (_) {
+      // Ignore read errors (e.g. closed test database).
+    }
+  }
+
+  static Set<String> _decodeSet(String raw) {
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is List) {
+        return <String>{
+          for (final item in decoded)
+            if (item is String && item.isNotEmpty) item,
+        };
+      }
+    } catch (_) {
+      // Malformed preference payload.
+    }
+    return const <String>{};
+  }
+
+  Set<String> getFor(String scopeKey) => state[scopeKey] ?? const <String>{};
+
+  Future<void> toggle(String scopeKey, String sectionKey) {
+    final current = state[scopeKey] ?? const <String>{};
+    return setCollapsed(scopeKey, sectionKey, !current.contains(sectionKey));
+  }
+
+  Future<void> setCollapsed(
+    String scopeKey,
+    String sectionKey,
+    bool collapsed,
+  ) {
+    final current = state[scopeKey] ?? const <String>{};
+    if (current.contains(sectionKey) == collapsed) {
+      return Future<void>.value();
+    }
+    final nextSet = Set<String>.from(current);
+    if (collapsed) {
+      nextSet.add(sectionKey);
+    } else {
+      nextSet.remove(sectionKey);
+    }
+    return _save(scopeKey, nextSet);
+  }
+
+  Future<void> collapseAll(String scopeKey, Iterable<String> sectionKeys) {
+    final nextSet = <String>{
+      for (final key in sectionKeys)
+        if (key.isNotEmpty) key,
+    };
+    return _save(scopeKey, nextSet);
+  }
+
+  Future<void> expandAll(String scopeKey) => _save(scopeKey, const <String>{});
+
+  Future<void> _save(String scopeKey, Set<String> keys) async {
+    _mutatedInSession.add(scopeKey);
+    final next = Map<String, Set<String>>.from(state);
+    if (keys.isEmpty) {
+      next.remove(scopeKey);
+    } else {
+      next[scopeKey] = Set<String>.unmodifiable(keys);
+    }
+    state = next;
+
+    try {
+      final db = ref.read(databaseProvider);
+      final storageKey = '$_keyPrefix$scopeKey';
+      if (keys.isEmpty) {
+        await (db.delete(db.localPrefs)..where((p) => p.key.equals(storageKey)))
+            .go();
+      } else {
+        final sorted = keys.toList()..sort();
+        await db.into(db.localPrefs).insertOnConflictUpdate(
+              LocalPrefsCompanion.insert(
+                key: storageKey,
+                valueJson: jsonEncode(sorted),
+                updatedAt: DateTime.now().millisecondsSinceEpoch,
+              ),
+            );
+      }
+    } catch (_) {
+      // Ignore write errors (e.g. closed test database).
+    }
+  }
+}
+
+final collapsedSectionsProvider =
+    NotifierProvider<CollapsedSectionsNotifier, Map<String, Set<String>>>(
+  CollapsedSectionsNotifier.new,
+);
+
+final collapsedSectionsForProvider =
+    Provider.family<Set<String>, String>((ref, scopeKey) {
+  return ref.watch(collapsedSectionsProvider)[scopeKey] ?? const <String>{};
 });
 
 /// Combined ordered sections for an area: nested projects (virtual sections,

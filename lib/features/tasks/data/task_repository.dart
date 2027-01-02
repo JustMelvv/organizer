@@ -526,6 +526,70 @@ class TaskRepository {
     return id;
   }
 
+  /// Renames a project section or custom area section and emits a sync patch.
+  Future<void> renameSection(String sectionId, String name) async {
+    final clean = name.trim();
+    if (clean.isEmpty) return;
+    final existing = await (db.select(db.sections)
+          ..where((s) => s.id.equals(sectionId)))
+        .getSingleOrNull();
+    if (existing == null ||
+        existing.deletedAt != null ||
+        existing.name == clean) {
+      return;
+    }
+    await sync.mutate(
+      module: SyncModule.tasks,
+      entityType: SyncEntityType.section,
+      entityId: sectionId,
+      op: SyncOp.patch,
+      fields: <String, Object?>{
+        'name': clean,
+      },
+    );
+  }
+
+  /// Persists the explicit display order of [orderedSectionIds] using evenly
+  /// spaced fractional index keys and emits sync patches for changed sections.
+  Future<void> reorderSections(List<String> orderedSectionIds) async {
+    if (orderedSectionIds.isEmpty) return;
+    final seen = <String>{};
+    final uniqueIds = <String>[
+      for (final id in orderedSectionIds)
+        if (seen.add(id)) id,
+    ];
+    final rows = await (db.select(db.sections)
+          ..where((s) => s.id.isIn(uniqueIds) & s.deletedAt.isNull()))
+        .get();
+    final byId = <String, Section>{for (final r in rows) r.id: r};
+    final validSections = <Section>[
+      for (final id in uniqueIds)
+        if (byId.containsKey(id)) byId[id]!,
+    ];
+    if (validSections.length < 2) return;
+
+    final keys = FractionalIndex.generateN(validSections.length);
+    final specs = <MutationSpec>[];
+    for (var i = 0; i < validSections.length; i++) {
+      final sec = validSections[i];
+      if (sec.sortOrder == keys[i]) continue;
+      specs.add(
+        MutationSpec(
+          module: SyncModule.tasks,
+          entityType: SyncEntityType.section,
+          entityId: sec.id,
+          op: SyncOp.patch,
+          fields: <String, Object?>{
+            'sortOrder': keys[i],
+          },
+        ),
+      );
+    }
+    if (specs.isNotEmpty) {
+      await sync.mutateBatch(specs);
+    }
+  }
+
   Future<void> deleteSection(
     String sectionId, {
     String? actorMemberId,

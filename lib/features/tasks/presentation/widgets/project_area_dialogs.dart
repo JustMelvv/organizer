@@ -125,6 +125,51 @@ Future<void> showCreateSectionDialog(
   );
 }
 
+/// Minimalist dialog for renaming an existing Project or Area Section.
+Future<void> showRenameSectionDialog(
+  BuildContext context, {
+  required String initialName,
+  required Future<void> Function(String name) onSubmit,
+}) {
+  return showDialog<void>(
+    context: context,
+    builder: (ctx) => _CreateNamedEntityDialog(
+      title: 'Переименовать секцию',
+      hintText: 'Название секции',
+      submitLabel: 'Сохранить',
+      showColorPicker: false,
+      initialName: initialName,
+      onSubmit: (name, _, _) => onSubmit(name),
+    ),
+  );
+}
+
+/// Dialog for managing sections: inline renaming, drag-and-drop or button
+/// reordering, and deletion with confirmation.
+Future<void> showManageSectionsDialog(
+  BuildContext context, {
+  required String title,
+  required String deleteMessage,
+  required List<Section> initialSections,
+  required Future<void> Function(String sectionId, String newName) onRename,
+  required Future<void> Function(List<String> orderedSectionIds) onReorder,
+  required Future<void> Function(String sectionId) onDelete,
+  bool canManage = true,
+}) {
+  return showDialog<void>(
+    context: context,
+    builder: (ctx) => _ManageSectionsDialog(
+      title: title,
+      deleteMessage: deleteMessage,
+      initialSections: initialSections,
+      onRename: onRename,
+      onReorder: onReorder,
+      onDelete: onDelete,
+      canManage: canManage,
+    ),
+  );
+}
+
 /// Shows a confirmation dialog before deleting an Area, Project, Member, or Section.
 Future<bool> showConfirmDeleteDialog(
   BuildContext context, {
@@ -3344,6 +3389,473 @@ class _InlineErrorRow extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+// =============================================================================
+// Manage Sections dialog (rename, reorder via drag or arrows, delete)
+// =============================================================================
+
+class _ManageSectionsDialog extends StatefulWidget {
+  final String title;
+  final String deleteMessage;
+  final List<Section> initialSections;
+  final Future<void> Function(String sectionId, String newName) onRename;
+  final Future<void> Function(List<String> orderedSectionIds) onReorder;
+  final Future<void> Function(String sectionId) onDelete;
+  final bool canManage;
+
+  const _ManageSectionsDialog({
+    required this.title,
+    required this.deleteMessage,
+    required this.initialSections,
+    required this.onRename,
+    required this.onReorder,
+    required this.onDelete,
+    required this.canManage,
+  });
+
+  @override
+  State<_ManageSectionsDialog> createState() => _ManageSectionsDialogState();
+}
+
+class _ManageSectionsDialogState extends State<_ManageSectionsDialog> {
+  late List<Section> _sections;
+  final TextEditingController _editController = TextEditingController();
+  final FocusNode _editFocusNode = FocusNode();
+  String? _editingSectionId;
+  String? _editError;
+  String? _actionError;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _sections = List<Section>.from(widget.initialSections)
+      ..sort((a, b) {
+        final cmp = a.sortOrder.compareTo(b.sortOrder);
+        return cmp != 0 ? cmp : a.id.compareTo(b.id);
+      });
+  }
+
+  @override
+  void dispose() {
+    _editController.dispose();
+    _editFocusNode.dispose();
+    super.dispose();
+  }
+
+  void _startEdit(Section section) {
+    if (!widget.canManage || _busy) return;
+    setState(() {
+      _editingSectionId = section.id;
+      _editController.text = section.name;
+      _editController.selection = TextSelection(
+        baseOffset: 0,
+        extentOffset: section.name.length,
+      );
+      _editError = null;
+      _actionError = null;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _editingSectionId == section.id) {
+        _editFocusNode.requestFocus();
+      }
+    });
+  }
+
+  void _cancelEdit() {
+    if (_busy) return;
+    setState(() {
+      _editingSectionId = null;
+      _editError = null;
+    });
+  }
+
+  Future<void> _saveEdit(Section section) async {
+    if (!widget.canManage || _busy) return;
+    final clean = _editController.text.trim();
+    if (clean.isEmpty) {
+      setState(() => _editError = 'Введите название');
+      return;
+    }
+    if (clean == section.name) {
+      setState(() {
+        _editingSectionId = null;
+        _editError = null;
+      });
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _editError = null;
+      _actionError = null;
+    });
+    try {
+      await widget.onRename(section.id, clean);
+      if (!mounted) return;
+      final idx = _sections.indexWhere((s) => s.id == section.id);
+      setState(() {
+        if (idx >= 0) {
+          _sections[idx] = _sections[idx].copyWith(name: clean);
+        }
+        _editingSectionId = null;
+        _busy = false;
+      });
+      _announce(context, 'Секция переименована в «$clean»');
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _editError = 'Не удалось переименовать';
+      });
+    }
+  }
+
+  Future<void> _reorder(int oldIndex, int newIndex) async {
+    if (!widget.canManage || _busy) return;
+    if (oldIndex == newIndex ||
+        oldIndex < 0 ||
+        oldIndex >= _sections.length ||
+        newIndex < 0 ||
+        newIndex >= _sections.length) {
+      return;
+    }
+    final previous = List<Section>.from(_sections);
+    final moved = _sections.removeAt(oldIndex);
+    _sections.insert(newIndex, moved);
+    setState(() {
+      _busy = true;
+      _actionError = null;
+    });
+    try {
+      await widget.onReorder(_sections.map((s) => s.id).toList());
+      if (!mounted) return;
+      setState(() => _busy = false);
+      _announce(
+        context,
+        'Секция «${moved.name}» перемещена на позицию ${newIndex + 1}',
+      );
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _sections = previous;
+        _busy = false;
+        _actionError = 'Не удалось изменить порядок секций';
+      });
+    }
+  }
+
+  Future<void> _deleteSection(Section section) async {
+    if (!widget.canManage || _busy) return;
+    final confirmed = await showConfirmDeleteDialog(
+      context,
+      title: 'Удалить секцию «${section.name}»?',
+      message: widget.deleteMessage,
+    );
+    if (!confirmed || !mounted) return;
+    setState(() {
+      _busy = true;
+      _actionError = null;
+    });
+    try {
+      await widget.onDelete(section.id);
+      if (!mounted) return;
+      setState(() {
+        _sections.removeWhere((s) => s.id == section.id);
+        if (_editingSectionId == section.id) {
+          _editingSectionId = null;
+          _editError = null;
+        }
+        _busy = false;
+      });
+      _announce(context, 'Секция «${section.name}» удалена');
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _actionError = 'Не удалось удалить секцию';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final isMobile =
+        MediaQuery.sizeOf(context).width < AppSpacing.desktopBreakpoint;
+    final canReorder = widget.canManage &&
+        !_busy &&
+        _editingSectionId == null &&
+        _sections.length > 1;
+    final btnSize = isMobile ? 32.0 : 28.0;
+
+    return Dialog(
+      insetPadding: isMobile
+          ? const EdgeInsets.symmetric(horizontal: 12, vertical: 16)
+          : const EdgeInsets.symmetric(horizontal: 40, vertical: 24),
+      backgroundColor: c.cardSurface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppSpacing.radiusModal),
+        side: BorderSide(color: c.borderStrong, width: 1),
+      ),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxWidth: isMobile ? double.infinity : 480,
+          maxHeight: 540,
+        ),
+        child: Padding(
+          padding: EdgeInsets.all(isMobile ? AppSpacing.lg : AppSpacing.xl),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          widget.title,
+                          style: AppTypography.screenTitle(c)
+                              .copyWith(fontSize: 16),
+                        ),
+                        if (_sections.length > 1 && widget.canManage) ...<Widget>[
+                          const SizedBox(height: 2),
+                          Text(
+                            'Перетащите за иконку или используйте стрелки',
+                            style: AppTypography.meta(c).copyWith(
+                              fontSize: 11.5,
+                              color: c.textMuted,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  AppIconButton(
+                    icon: Icons.close_rounded,
+                    tooltip: 'Закрыть',
+                    onPressed: _busy
+                        ? null
+                        : () => safePopModalRoute<void>(context),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              if (_sections.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 20),
+                  child: Center(
+                    child: Text(
+                      'Нет секций',
+                      style: AppTypography.meta(c).copyWith(color: c.textMuted),
+                    ),
+                  ),
+                )
+              else
+                Flexible(
+                  child: ReorderableListView.builder(
+                    shrinkWrap: true,
+                    buildDefaultDragHandles: false,
+                    itemCount: _sections.length,
+                    onReorderItem: (oldIndex, newIndex) {
+                      _reorder(oldIndex, newIndex);
+                    },
+                    itemBuilder: (ctx, idx) {
+                      final section = _sections[idx];
+                      final isEditing = _editingSectionId == section.id;
+
+                      return Container(
+                        key: ValueKey<String>('manage_sec_row_${section.id}'),
+                        margin: const EdgeInsets.only(bottom: 4),
+                        padding: EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: isEditing ? 6 : 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: isEditing ? c.selectedSurface : c.controlSurface,
+                          borderRadius:
+                              BorderRadius.circular(AppSpacing.radiusControl),
+                          border: Border.all(
+                            color: isEditing ? c.accentPrimary : c.borderSubtle,
+                            width: 1,
+                          ),
+                        ),
+                        child: isEditing
+                            ? CallbackShortcuts(
+                                bindings: <ShortcutActivator, VoidCallback>{
+                                  const SingleActivator(
+                                    LogicalKeyboardKey.escape,
+                                  ): _cancelEdit,
+                                },
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: <Widget>[
+                                    Expanded(
+                                      child: AppInput(
+                                        key: ValueKey<String>(
+                                          'manage_sec_input_${section.id}',
+                                        ),
+                                        controller: _editController,
+                                        focusNode: _editFocusNode,
+                                        hintText: 'Название секции',
+                                        errorText: _editError,
+                                        onChanged: (_) {
+                                          if (_editError != null) {
+                                            setState(() => _editError = null);
+                                          }
+                                        },
+                                        onSubmitted: (_) => _saveEdit(section),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 4),
+                                    AppIconButton(
+                                      key: ValueKey<String>(
+                                        'manage_sec_save_${section.id}',
+                                      ),
+                                      icon: Icons.check_rounded,
+                                      tooltip: 'Сохранить',
+                                      size: btnSize,
+                                      iconSize: 16,
+                                      onPressed: _busy
+                                          ? null
+                                          : () => _saveEdit(section),
+                                    ),
+                                    const SizedBox(width: 2),
+                                    AppIconButton(
+                                      key: ValueKey<String>(
+                                        'manage_sec_cancel_${section.id}',
+                                      ),
+                                      icon: Icons.close_rounded,
+                                      tooltip: 'Отмена',
+                                      size: btnSize,
+                                      iconSize: 16,
+                                      onPressed: _busy ? null : _cancelEdit,
+                                    ),
+                                  ],
+                                ),
+                              )
+                            : ConstrainedBox(
+                                constraints: BoxConstraints(
+                                  minHeight: isMobile ? 40 : 34,
+                                ),
+                                child: Row(
+                                  children: <Widget>[
+                                    if (widget.canManage &&
+                                        _sections.length > 1) ...<Widget>[
+                                      ReorderableDragStartListener(
+                                        index: idx,
+                                        enabled: canReorder,
+                                        child: Tooltip(
+                                          message: 'Перетащить для изменения порядка',
+                                          child: SizedBox(
+                                            width: 22,
+                                            height: 28,
+                                            child: Icon(
+                                              Icons.drag_indicator_rounded,
+                                              size: 16,
+                                              color: canReorder
+                                                  ? c.textMuted
+                                                  : c.borderStrong,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 4),
+                                    ],
+                                    Expanded(
+                                      child: Text(
+                                        section.name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: AppTypography.bodyDesktop(c),
+                                      ),
+                                    ),
+                                    if (widget.canManage) ...<Widget>[
+                                      if (_sections.length > 1) ...<Widget>[
+                                        AppIconButton(
+                                          key: ValueKey<String>(
+                                            'manage_sec_up_${section.id}',
+                                          ),
+                                          icon: Icons.keyboard_arrow_up_rounded,
+                                          tooltip: 'Переместить выше',
+                                          size: btnSize,
+                                          iconSize: 16,
+                                          onPressed: canReorder && idx > 0
+                                              ? () => _reorder(idx, idx - 1)
+                                              : null,
+                                        ),
+                                        AppIconButton(
+                                          key: ValueKey<String>(
+                                            'manage_sec_down_${section.id}',
+                                          ),
+                                          icon: Icons.keyboard_arrow_down_rounded,
+                                          tooltip: 'Переместить ниже',
+                                          size: btnSize,
+                                          iconSize: 16,
+                                          onPressed: canReorder &&
+                                                  idx + 1 < _sections.length
+                                              ? () => _reorder(idx, idx + 1)
+                                              : null,
+                                        ),
+                                      ],
+                                      AppIconButton(
+                                        key: ValueKey<String>(
+                                          'manage_sec_edit_${section.id}',
+                                        ),
+                                        icon: Icons.edit_outlined,
+                                        tooltip:
+                                            'Переименовать секцию ${section.name}',
+                                        size: btnSize,
+                                        iconSize: 15,
+                                        onPressed: _busy
+                                            ? null
+                                            : () => _startEdit(section),
+                                      ),
+                                      AppIconButton(
+                                        key: ValueKey<String>(
+                                          'manage_sec_delete_${section.id}',
+                                        ),
+                                        icon: Icons.delete_outline_rounded,
+                                        tooltip:
+                                            'Удалить секцию ${section.name}',
+                                        size: btnSize,
+                                        iconSize: 16,
+                                        onPressed: _busy
+                                            ? null
+                                            : () => _deleteSection(section),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                      );
+                    },
+                  ),
+                ),
+              if (_actionError != null) ...<Widget>[
+                const SizedBox(height: 10),
+                _InlineErrorRow(message: _actionError!),
+              ],
+              const SizedBox(height: 16),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: <Widget>[
+                  AppButton(
+                    label: 'Закрыть',
+                    onPressed: _busy
+                        ? null
+                        : () => safePopModalRoute<void>(context),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
