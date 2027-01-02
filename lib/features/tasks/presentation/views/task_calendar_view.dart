@@ -13,6 +13,7 @@ import '../../../../core/date/local_date.dart';
 import '../../../../core/widgets/widgets.dart';
 import '../../../../data/db/app_database.dart';
 import '../../../../platform/platform_info.dart';
+import '../../../multiwork/multiwork_providers.dart';
 import '../../domain/task_models.dart';
 import '../tasks_providers.dart';
 import '../widgets/task_editor_dialog.dart';
@@ -34,6 +35,7 @@ class TaskCalendarView extends ConsumerStatefulWidget {
   final String? selectedTaskId;
   final bool isDesktop;
   final bool showCompleted;
+  final bool canCreate;
   final ValueChanged<String> onOpenTask;
   final ValueChanged<String>? onOpenTaskFullScreen;
   final void Function(LocalDate date)? onQuickCreateForDate;
@@ -50,6 +52,7 @@ class TaskCalendarView extends ConsumerStatefulWidget {
     required this.selectedTaskId,
     required this.isDesktop,
     this.showCompleted = false,
+    this.canCreate = true,
     required this.onOpenTask,
     this.onOpenTaskFullScreen,
     this.onQuickCreateForDate,
@@ -118,6 +121,7 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView>
   }
 
   Future<void> _openCreateTaskForDate(LocalDate date) async {
+    if (!widget.canCreate) return;
     final quickCreate = widget.onQuickCreateForDate;
     if (quickCreate != null) {
       quickCreate(date);
@@ -273,6 +277,12 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView>
   }
 
   Future<void> _scheduleTask(Task task, LocalDate? date) {
+    if (!ref.read(projectAccessEvaluatorProvider(task.projectId)).canEdit) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        const SnackBar(content: Text('Нет прав на перенос этой задачи')),
+      );
+      return Future.value();
+    }
     return ref.read(taskRepositoryProvider).patchTask(
       task.id,
       <String, Object?>{'scheduledDate': date?.toIsoString()},
@@ -353,12 +363,14 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView>
             runSpacing: 6,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: <Widget>[
-              _CompactSegmentedTabs(
-                selectedIndex: _span.index,
-                labels: const <String>['Месяц', 'Неделя', 'День'],
-                height: widget.isDesktop ? 26.0 : 34.0,
-                onSelected: (idx) {
-                  final nextSpan = _CalendarSpan.values[idx];
+              AppSegmentedControl<_CalendarSpan>(
+                selected: _span,
+                items: const [
+                  (value: _CalendarSpan.month, label: 'Месяц'),
+                  (value: _CalendarSpan.week, label: 'Неделя'),
+                  (value: _CalendarSpan.day, label: 'День'),
+                ],
+                onChanged: (nextSpan) {
                   setState(() {
                     _lastStepDirection = 0;
                     _span = nextSpan;
@@ -379,7 +391,7 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView>
                 },
               ),
               _CompactDateStepper(
-                height: widget.isDesktop ? 26.0 : 34.0,
+                height: widget.isDesktop ? 32.0 : 48.0,
                 showTodayButton: isOffToday,
                 onPrev: () => _stepPeriod(-1),
                 onToday: () => setState(() {
@@ -389,24 +401,49 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView>
                 }),
                 onNext: () => _stepPeriod(1),
               ),
-              Text(
-                headerLabel,
-                style: AppTypography.sectionTitle(c).copyWith(
-                  fontSize: widget.isDesktop ? 12.5 : 13.5,
-                  color: c.textPrimary,
+              Padding(
+                padding: EdgeInsets.only(
+                  right:
+                      widget.isDesktop &&
+                          _span == _CalendarSpan.month &&
+                          widget.canCreate
+                      ? AppSpacing.md
+                      : 0,
+                ),
+                child: Text(
+                  headerLabel,
+                  style: AppTypography.sectionTitle(c).copyWith(
+                    fontSize: widget.isDesktop ? 12.5 : 13.5,
+                    color: c.textPrimary,
+                  ),
                 ),
               ),
-              if (_span == _CalendarSpan.day) ...<Widget>[
-                AppIconButton(
+              if (widget.isDesktop &&
+                  _span == _CalendarSpan.month &&
+                  widget.canCreate)
+                AppButton(
                   icon: Icons.add_rounded,
-                  tooltip: 'Новая задача на ${_anchorDate.formatDayMonthRussian()}',
-                  size: widget.isDesktop ? 28.0 : AppSpacing.touchTargetMobile,
-                  iconSize: widget.isDesktop ? 16.0 : 20.0,
-                  onPressed: () => _openCreateTaskForDate(_anchorDate),
+                  label: 'Добавить на ${_selectedDate.formatDayMonthRussian()}',
+                  size: AppButtonSize.sm,
+                  onPressed: () => _openCreateTaskForDate(_selectedDate),
                 ),
+              if (_span == _CalendarSpan.day) ...<Widget>[
+                if (widget.canCreate)
+                  AppIconButton(
+                    icon: Icons.add_rounded,
+                    tooltip:
+                        'Новая задача на ${_anchorDate.formatDayMonthRussian()}',
+                    size: widget.isDesktop
+                        ? 28.0
+                        : AppSpacing.touchTargetMobile,
+                    iconSize: widget.isDesktop ? 16.0 : 20.0,
+                    onPressed: () => _openCreateTaskForDate(_anchorDate),
+                  ),
                 _DayZoomControls(
                   zoom: _dayZoom,
-                  height: widget.isDesktop ? 26.0 : 34.0,
+                  height: widget.isDesktop
+                      ? 32.0
+                      : AppSpacing.touchTargetMobile,
                   onZoomOut: _dayZoom > 1.0
                       ? () => setState(
                           () => _dayZoom = (_dayZoom - 0.25).clamp(1.0, 3.0),
@@ -424,8 +461,7 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView>
                   message: _showUnscheduledPanel
                       ? 'Скрыть панель «Без даты» (${unscheduledTasks.length})'
                       : 'Показать панель «Без даты» (${unscheduledTasks.length})',
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
+                  child: InkWell(
                     onTap: () {
                       final next = !_showUnscheduledPanel;
                       setState(() => _showUnscheduledPanel = next);
@@ -434,8 +470,8 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView>
                           .setCalendarPrefs(showUnscheduled: next);
                     },
                     child: Container(
-                      width: 28,
-                      height: 26,
+                      width: 32,
+                      height: 32,
                       alignment: Alignment.center,
                       decoration: BoxDecoration(
                         color: _showUnscheduledPanel
@@ -703,7 +739,26 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView>
           ),
         );
 
-        // Compute non-colliding hour labels
+        final badgeStyle = AppTypography.tabular(
+          AppTypography.meta(c).copyWith(
+            fontSize: 10,
+            color: nowBadgeFg,
+            fontWeight: FontWeight.w600,
+          ),
+        );
+        final badge = TextPainter(
+          text: TextSpan(text: nowLabel, style: badgeStyle),
+          textDirection: TextDirection.ltr,
+          textScaler: textScaler,
+        )..layout();
+        final badgeWidth = badge.width + 8;
+        final badgeLeft = ((nowFraction ?? 0) * canvasWidth - badgeWidth / 2)
+            .clamp(0.0, math.max(0.0, canvasWidth - badgeWidth))
+            .toDouble();
+        final rulerHeight = math.max(24.0, badge.height + 8);
+        badge.dispose();
+
+        // Leave space around the current time, including with larger fonts.
         final visibleTicks = <({int hour, double x})>[];
         var lastTickRight = -100.0;
         for (var h = 0; h < 24; h += hourStep) {
@@ -714,10 +769,17 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView>
             textDirection: TextDirection.ltr,
             textScaler: textScaler,
           )..layout();
-          if (x >= lastTickRight + 8.0) {
+          final overlapsBadge =
+              nowFraction != null &&
+              x < badgeLeft + badgeWidth + 4 &&
+              x + tp.width + 4 > badgeLeft;
+          if (!overlapsBadge &&
+              x >= lastTickRight + 8.0 &&
+              x + tp.width <= canvasWidth) {
             visibleTicks.add((hour: h, x: x));
             lastTickRight = x + tp.width;
           }
+          tp.dispose();
         }
 
         final scrollableTimeline = HorizontalWheelScrollView(
@@ -732,7 +794,7 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView>
               children: <Widget>[
                 // 24h horizontal ruler
                 SizedBox(
-                  height: 24,
+                  height: rulerHeight,
                   width: canvasWidth,
                   child: Stack(
                     clipBehavior: Clip.none,
@@ -748,10 +810,7 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView>
                         ),
                       if (nowFraction != null && nowLabel != null)
                         Positioned(
-                          left: (nowFraction * canvasWidth - 18).clamp(
-                            0.0,
-                            math.max(0.0, canvasWidth - 36),
-                          ),
+                          left: badgeLeft,
                           top: 1,
                           child: Container(
                             padding: const EdgeInsets.symmetric(
@@ -762,16 +821,7 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView>
                               color: c.semanticDanger,
                               borderRadius: BorderRadius.circular(4),
                             ),
-                            child: Text(
-                              nowLabel,
-                              style: AppTypography.tabular(
-                                AppTypography.meta(c).copyWith(
-                                  fontSize: 10,
-                                  color: nowBadgeFg,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
+                            child: Text(nowLabel, style: badgeStyle),
                           ),
                         ),
                     ],
@@ -814,21 +864,14 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView>
                         SizedBox(
                           width: availWidth,
                           child: Center(
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: <Widget>[
-                                Text(
-                                  'На этот день нет активных задач',
-                                  style: AppTypography.meta(c),
-                                ),
-                                const SizedBox(height: 10),
-                                AppButton(
-                                  label: '+ Добавить задачу',
-                                  size: AppButtonSize.sm,
-                                  variant: AppButtonVariant.secondary,
-                                  onPressed: () => _openCreateTaskForDate(day),
-                                ),
-                              ],
+                            child: Container(
+                              padding: const EdgeInsets.all(8),
+                              color: c.bgCanvas,
+                              child: Text(
+                                'На этот день нет активных задач',
+                                style: AppTypography.meta(c),
+                                textAlign: TextAlign.center,
+                              ),
                             ),
                           ),
                         )
@@ -987,6 +1030,40 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView>
     return 'Срок через $days $word';
   }
 
+  Widget _selectedDayHeader(AppColors c, int planned, int deadlines) {
+    return Row(
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                _selectedDate.formatFullRussian(),
+                style: AppTypography.sectionTitle(c),
+              ),
+              if (planned + deadlines > 0)
+                Text(
+                  [
+                    if (planned > 0) 'План: $planned',
+                    if (deadlines > 0) 'Дедлайны: $deadlines',
+                  ].join(' · '),
+                  style: AppTypography.meta(c),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 8),
+        if (widget.canCreate)
+          AppButton(
+            label: 'Добавить',
+            icon: Icons.add_rounded,
+            size: AppButtonSize.sm,
+            onPressed: () => _openCreateTaskForDate(_selectedDate),
+          ),
+      ],
+    );
+  }
+
   /// Week mode on both PC and Mobile: horizontal 7-day strip with task dots
   /// underneath each day, and a scrollable list of the selected day's tasks.
   Widget _buildWeekStripAndList({
@@ -1050,37 +1127,12 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView>
           ),
         ),
         const SizedBox(height: 16),
-        Row(
-          children: <Widget>[
-            Expanded(
-              child: Text(
-                _selectedDate.formatFullRussian(),
-                style: AppTypography.sectionTitle(c)
-                    .copyWith(color: c.textPrimary),
-              ),
-            ),
-            Text(
-              dayDeadlines.isNotEmpty
-                  ? 'План: ${dayScheduled.length} · Дедлайн: ${dayDeadlines.length}'
-                  : 'План: ${dayScheduled.length}',
-              style: AppTypography.meta(c),
-            ),
-            const SizedBox(width: 8),
-            AppButton(
-              label: '+ Добавить',
-              size: AppButtonSize.sm,
-              onPressed: () => _openCreateTaskForDate(_selectedDate),
-            ),
-          ],
-        ),
+        _selectedDayHeader(c, dayScheduled.length, dayDeadlines.length),
         const SizedBox(height: 8),
         if (dayScheduled.isEmpty && dayDeadlines.isEmpty)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 16),
-            child: Text(
-              'На выбранный день нет запланированных задач и дедлайнов.',
-              style: AppTypography.meta(c),
-            ),
+            child: Text('Нет задач и дедлайнов', style: AppTypography.meta(c)),
           ),
         for (final t in dayScheduled) ...<Widget>[
           _buildSelectedDayTaskRow(t, repo),
@@ -1226,37 +1278,12 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView>
           ),
         ),
         const SizedBox(height: 16),
-        Row(
-          children: <Widget>[
-            Expanded(
-              child: Text(
-                _selectedDate.formatFullRussian(),
-                style: AppTypography.sectionTitle(c)
-                    .copyWith(color: c.textPrimary),
-              ),
-            ),
-            Text(
-              dayDeadlines.isNotEmpty
-                  ? 'План: ${dayScheduled.length} · Дедлайн: ${dayDeadlines.length}'
-                  : 'План: ${dayScheduled.length}',
-              style: AppTypography.meta(c),
-            ),
-            const SizedBox(width: 8),
-            AppButton(
-              label: '+ Добавить',
-              size: AppButtonSize.sm,
-              onPressed: () => _openCreateTaskForDate(_selectedDate),
-            ),
-          ],
-        ),
+        _selectedDayHeader(c, dayScheduled.length, dayDeadlines.length),
         const SizedBox(height: 8),
         if (dayScheduled.isEmpty && dayDeadlines.isEmpty)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 12),
-            child: Text(
-              'На выбранный день нет запланированных задач и дедлайнов.',
-              style: AppTypography.meta(c),
-            ),
+            child: Text('Нет задач и дедлайнов', style: AppTypography.meta(c)),
           ),
         for (final t in dayScheduled) ...<Widget>[
           _buildSelectedDayTaskRow(t, repo),
@@ -1289,27 +1316,32 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView>
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         const SizedBox(height: 16),
-        GestureDetector(
-          behavior: HitTestBehavior.opaque,
+        InkWell(
           onTap: () => setState(
             () => _mobileUnscheduledExpanded = !_mobileUnscheduledExpanded,
           ),
-          child: Row(
-            children: <Widget>[
-              Icon(
-                _mobileUnscheduledExpanded
-                    ? Icons.keyboard_arrow_down_rounded
-                    : Icons.keyboard_arrow_right_rounded,
-                size: 16,
-                color: c.textMuted,
-              ),
-              const SizedBox(width: 4),
-              Text(
-                'БЕЗ ДАТЫ (${unscheduledTasks.length})',
-                style: AppTypography.meta(c)
-                    .copyWith(fontSize: 11, color: c.textMuted),
-              ),
-            ],
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(
+              minHeight: AppSpacing.touchTargetMobile,
+            ),
+            child: Row(
+              children: <Widget>[
+                Icon(
+                  _mobileUnscheduledExpanded
+                      ? Icons.keyboard_arrow_down_rounded
+                      : Icons.keyboard_arrow_right_rounded,
+                  size: 16,
+                  color: c.textMuted,
+                ),
+                const SizedBox(width: 4),
+                Flexible(
+                  child: Text(
+                    'БЕЗ ДАТЫ (${unscheduledTasks.length})',
+                    style: AppTypography.meta(c),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
         if (_mobileUnscheduledExpanded) ...<Widget>[
@@ -1340,11 +1372,14 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView>
                     ),
                   ),
                   const SizedBox(width: 8),
-                  AppButton(
-                    label: 'На ${_selectedDate.formatShortRussian()}',
-                    size: AppButtonSize.sm,
-                    onPressed: () => _scheduleTask(t, _selectedDate),
-                  ),
+                  if (ref
+                      .watch(projectAccessEvaluatorProvider(t.projectId))
+                      .canEdit)
+                    AppButton(
+                      label: 'На ${_selectedDate.formatShortRussian()}',
+                      size: AppButtonSize.sm,
+                      onPressed: () => _scheduleTask(t, _selectedDate),
+                    ),
                 ],
               ),
             ),
@@ -1355,6 +1390,9 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView>
 
   Widget _buildSelectedDayTaskRow(Task t, dynamic repo) {
     final c = context.colors;
+    final canEdit = ref
+        .watch(projectAccessEvaluatorProvider(t.projectId))
+        .canEdit;
     final subs = widget.subtasksByTask[t.id] ?? const <Subtask>[];
     final row = TaskRow(
       task: t,
@@ -1365,13 +1403,15 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView>
       subtaskTotal: subs.length,
       autoUrgentDays: widget.autoUrgentDays,
       today: widget.today,
-      onToggleComplete: () => repo.toggleTaskCompletion(t, today: widget.today),
+      onToggleComplete: canEdit
+          ? () => repo.toggleTaskCompletion(t, today: widget.today)
+          : null,
       onTap: () => widget.onOpenTask(t.id),
       onDoubleTap: widget.onOpenTaskFullScreen != null
           ? () => widget.onOpenTaskFullScreen!(t.id)
           : null,
     );
-    if (widget.isDesktop) return row;
+    if (widget.isDesktop || !canEdit) return row;
 
     return Row(
       children: <Widget>[
@@ -1413,10 +1453,10 @@ class _TaskCalendarViewState extends ConsumerState<TaskCalendarView>
             button: true,
             label: 'Перенести задачу «${t.title}»',
             child: SizedBox(
-              width: 40,
-              height: 40,
+              width: AppSpacing.touchTargetMobile,
+              height: AppSpacing.touchTargetMobile,
               child: Icon(
-                Icons.more_horiz_rounded,
+                Icons.edit_calendar_outlined,
                 size: 18,
                 color: c.textMuted,
               ),
@@ -1697,7 +1737,6 @@ class _DayTimelineBarState extends State<_DayTimelineBar> {
               if (_pressed) setState(() => _pressed = false);
             },
             child: InstantDoubleTapDetector(
-              behavior: HitTestBehavior.opaque,
               onTap: widget.onTap,
               onDoubleTap: widget.onDoubleTap,
               child: AnimatedContainer(
@@ -1760,74 +1799,84 @@ class _WeekStripDayTile extends StatelessWidget {
     final visibleDots = dotColors.take(maxVisibleDots).toList();
     final overflowCount = dotColors.length - visibleDots.length;
 
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: AppSpacing.anim(context),
-        curve: AppSpacing.animCurve,
-        margin: const EdgeInsets.symmetric(horizontal: 3),
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
-        constraints: const BoxConstraints(minHeight: 68),
-        decoration: BoxDecoration(
-          color: selected ? c.selectedSurface : c.controlSurface,
-          borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
-          border: Border.all(
-            color: selected
-                ? c.accentPrimary
-                : (isToday ? c.borderStrong : c.borderSubtle),
-            width: selected ? 1.5 : 1,
-          ),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            Text(
-              weekdayLabel,
-              style: AppTypography.meta(c).copyWith(
-                fontSize: 11,
-                color: selected ? c.textPrimary : c.textMuted,
-              ),
+    return Semantics(
+      selected: selected,
+      button: true,
+      label: date.formatFullRussian(),
+      child: InkWell(
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: AppSpacing.anim(context),
+          curve: AppSpacing.animCurve,
+          margin: const EdgeInsets.symmetric(horizontal: 2),
+          padding: const EdgeInsets.symmetric(horizontal: 1, vertical: 8),
+          constraints: const BoxConstraints(minHeight: 68),
+          decoration: BoxDecoration(
+            color: selected ? c.selectedSurface : c.controlSurface,
+            borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
+            border: Border.all(
+              color: selected
+                  ? c.accentPrimary
+                  : (isToday ? c.borderStrong : c.borderSubtle),
+              width: selected ? 1.5 : 1,
             ),
-            const SizedBox(height: 3),
-            Text(
-              '${date.day}',
-              style: AppTypography.tabular(
-                AppTypography.sectionTitle(c).copyWith(
-                  fontSize: 14.5,
-                  color: isToday
-                      ? c.accentPrimary
-                      : (selected ? c.textPrimary : c.textSecondary),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  weekdayLabel,
+                  style: AppTypography.meta(c).copyWith(
+                    fontSize: 11,
+                    color: selected ? c.textPrimary : c.textMuted,
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(height: 6),
-            if (visibleDots.isNotEmpty)
-              Wrap(
-                alignment: WrapAlignment.center,
-                spacing: 3,
-                runSpacing: 3,
-                children: <Widget>[
-                  for (final col in visibleDots)
-                    Container(
-                      width: 5,
-                      height: 5,
-                      decoration: BoxDecoration(
-                        color: col,
-                        shape: BoxShape.circle,
+              const SizedBox(height: 3),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  '${date.day}',
+                  style: AppTypography.tabular(
+                    AppTypography.sectionTitle(c).copyWith(
+                      fontSize: 14.5,
+                      color: isToday
+                          ? c.accentPrimary
+                          : (selected ? c.textPrimary : c.textSecondary),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 6),
+              if (visibleDots.isNotEmpty)
+                Wrap(
+                  alignment: WrapAlignment.center,
+                  spacing: 3,
+                  runSpacing: 3,
+                  children: <Widget>[
+                    for (final col in visibleDots)
+                      Container(
+                        width: 5,
+                        height: 5,
+                        decoration: BoxDecoration(
+                          color: col,
+                          shape: BoxShape.circle,
+                        ),
                       ),
-                    ),
-                  if (overflowCount > 0)
-                    Text(
-                      '+$overflowCount',
-                      style: AppTypography.meta(c)
-                          .copyWith(fontSize: 9, color: c.textMuted),
-                    ),
-                ],
-              )
-            else
-              const SizedBox(height: 5),
-          ],
+                    if (overflowCount > 0)
+                      Text(
+                        '+$overflowCount',
+                        style: AppTypography.meta(c)
+                            .copyWith(fontSize: 9, color: c.textMuted),
+                      ),
+                  ],
+                )
+              else
+                const SizedBox(height: 5),
+            ],
+          ),
         ),
       ),
     );
@@ -2239,123 +2288,70 @@ class _MobileDayTile extends StatelessWidget {
     final c = context.colors;
     final isToday = date == today;
 
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        height: 46,
-        margin: const EdgeInsets.all(2),
-        decoration: BoxDecoration(
-          color: selected ? c.selectedSurface : c.controlSurface,
-          borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
-          border: Border.all(
-            color: selected
-                ? c.accentPrimary
-                : (isToday ? c.borderStrong : c.borderSubtle),
-            width: 1,
-          ),
-        ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: <Widget>[
-            Text(
-              '${date.day}',
-              style: AppTypography.meta(c).copyWith(
-                color: isToday
-                    ? c.accentPrimary
-                    : (inMonth ? c.textPrimary : c.textMuted),
-              ),
+    return Semantics(
+      button: true,
+      selected: selected,
+      label:
+          '${date.formatFullRussian()}, задач: $scheduledCount, дедлайнов: $deadlineCount',
+      child: InkWell(
+        onTap: onTap,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 46),
+          margin: const EdgeInsets.all(2),
+          decoration: BoxDecoration(
+            color: selected ? c.selectedSurface : c.controlSurface,
+            borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
+            border: Border.all(
+              color: selected
+                  ? c.accentPrimary
+                  : (isToday ? c.borderStrong : c.borderSubtle),
+              width: 1,
             ),
-            if (scheduledCount > 0 || deadlineCount > 0) ...<Widget>[
-              const SizedBox(height: 3),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: <Widget>[
-                  if (scheduledCount > 0)
-                    Container(
-                      width: 5,
-                      height: 5,
-                      decoration: BoxDecoration(
-                        color: c.accentPrimary,
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                  if (scheduledCount > 0 && deadlineCount > 0)
-                    const SizedBox(width: 3),
-                  if (deadlineCount > 0)
-                    Container(
-                      width: 5,
-                      height: 5,
-                      decoration: BoxDecoration(
-                        color: c.semanticDanger,
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                ],
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _CompactSegmentedTabs extends StatelessWidget {
-  final int selectedIndex;
-  final List<String> labels;
-  final double height;
-  final ValueChanged<int> onSelected;
-
-  const _CompactSegmentedTabs({
-    required this.selectedIndex,
-    required this.labels,
-    this.height = 26.0,
-    required this.onSelected,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    return Container(
-      height: height,
-      padding: const EdgeInsets.all(2),
-      decoration: BoxDecoration(
-        color: c.isLight ? c.bgSurface2 : c.bgSurface1,
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: c.borderSubtle, width: 1),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          for (var i = 0; i < labels.length; i++)
-            GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () => onSelected(i),
-              child: Container(
-                height: height - 6,
-                padding: EdgeInsets.symmetric(horizontal: height > 30 ? 10 : 8),
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: i == selectedIndex
-                      ? (c.isLight ? c.bgCanvas : c.bgSurface3)
-                      : Colors.transparent,
-                  borderRadius: BorderRadius.circular(4),
-                  border: i == selectedIndex && c.isLight
-                      ? Border.all(color: c.borderSubtle, width: 1)
-                      : null,
-                ),
+          ),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: <Widget>[
+              ExcludeSemantics(
                 child: Text(
-                  labels[i],
-                  maxLines: 1,
-                  softWrap: false,
+                  '${date.day}',
                   style: AppTypography.meta(c).copyWith(
-                    fontSize: height > 30 ? 12 : 11.5,
-                    color: i == selectedIndex ? c.textPrimary : c.textSecondary,
+                    color: isToday
+                        ? c.accentPrimary
+                        : (inMonth ? c.textPrimary : c.textMuted),
                   ),
                 ),
               ),
-            ),
-        ],
+              if (scheduledCount > 0 || deadlineCount > 0) ...<Widget>[
+                const SizedBox(height: 3),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: <Widget>[
+                    if (scheduledCount > 0)
+                      Container(
+                        width: 5,
+                        height: 5,
+                        decoration: BoxDecoration(
+                          color: c.accentPrimary,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                    if (scheduledCount > 0 && deadlineCount > 0)
+                      const SizedBox(width: 3),
+                    if (deadlineCount > 0)
+                      Container(
+                        width: 5,
+                        height: 5,
+                        decoration: BoxDecoration(
+                          color: c.semanticDanger,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -2378,77 +2374,33 @@ class _CompactDateStepper extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = context.colors;
-    final innerHeight = height - 2;
-    final horizontalPad = height > 30 ? 9.0 : 7.0;
-    return Container(
-      height: height,
-      decoration: BoxDecoration(
-        color: c.bgSurface1,
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: c.borderSubtle, width: 1),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: onPrev,
-            child: Container(
-              height: innerHeight,
-              padding: EdgeInsets.symmetric(horizontal: horizontalPad),
-              alignment: Alignment.center,
-              child: Icon(
-                Icons.chevron_left_rounded,
-                size: height > 30 ? 17 : 15,
-                color: c.textSecondary,
-              ),
-            ),
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        AppIconButton(
+          icon: Icons.chevron_left_rounded,
+          tooltip: 'Предыдущий период',
+          onPressed: onPrev,
+          size: height,
+          backgroundColor: Colors.transparent,
+          borderColor: Colors.transparent,
+        ),
+        if (showTodayButton)
+          AppButton(
+            label: 'Сегодня',
+            size: AppButtonSize.sm,
+            variant: AppButtonVariant.ghost,
+            onPressed: onToday,
           ),
-          if (showTodayButton) ...<Widget>[
-            Container(
-              width: 1,
-              height: innerHeight * 0.58,
-              color: c.borderSubtle,
-            ),
-            GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: onToday,
-              child: Container(
-                height: innerHeight,
-                padding: EdgeInsets.symmetric(horizontal: height > 30 ? 10 : 8),
-                alignment: Alignment.center,
-                child: Text(
-                  'Сегодня',
-                  style: AppTypography.meta(c).copyWith(
-                    fontSize: height > 30 ? 12 : 11.5,
-                    color: c.textPrimary,
-                  ),
-                ),
-              ),
-            ),
-          ],
-          Container(
-            width: 1,
-            height: innerHeight * 0.58,
-            color: c.borderSubtle,
-          ),
-          GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: onNext,
-            child: Container(
-              height: innerHeight,
-              padding: EdgeInsets.symmetric(horizontal: horizontalPad),
-              alignment: Alignment.center,
-              child: Icon(
-                Icons.chevron_right_rounded,
-                size: height > 30 ? 17 : 15,
-                color: c.textSecondary,
-              ),
-            ),
-          ),
-        ],
-      ),
+        AppIconButton(
+          icon: Icons.chevron_right_rounded,
+          tooltip: 'Следующий период',
+          onPressed: onNext,
+          size: height,
+          backgroundColor: Colors.transparent,
+          borderColor: Colors.transparent,
+        ),
+      ],
     );
   }
 }
@@ -2472,7 +2424,6 @@ class _DayZoomControls extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.colors;
     final innerHeight = height - 2;
-    final horizontalPad = height > 30 ? 8.0 : 6.0;
     return Container(
       height: height,
       decoration: BoxDecoration(
@@ -2485,12 +2436,11 @@ class _DayZoomControls extends StatelessWidget {
         children: <Widget>[
           Tooltip(
             message: 'Уменьшить масштаб',
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
+            child: InkWell(
               onTap: onZoomOut,
               child: Container(
                 height: innerHeight,
-                padding: EdgeInsets.symmetric(horizontal: horizontalPad),
+                width: height,
                 alignment: Alignment.center,
                 child: Icon(
                   Icons.remove_rounded,
@@ -2507,8 +2457,7 @@ class _DayZoomControls extends StatelessWidget {
           ),
           Tooltip(
             message: 'Сбросить масштаб (100%)',
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
+            child: InkWell(
               onTap: onReset,
               child: Container(
                 height: innerHeight,
@@ -2533,12 +2482,11 @@ class _DayZoomControls extends StatelessWidget {
           ),
           Tooltip(
             message: 'Увеличить масштаб',
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
+            child: InkWell(
               onTap: onZoomIn,
               child: Container(
                 height: innerHeight,
-                padding: EdgeInsets.symmetric(horizontal: horizontalPad),
+                width: height,
                 alignment: Alignment.center,
                 child: Icon(
                   Icons.add_rounded,

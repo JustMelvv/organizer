@@ -433,7 +433,7 @@ class _TaskKanbanViewState extends ConsumerState<TaskKanbanView> {
                         canCreate: canCreate,
                         canEdit: canEdit,
                         addTooltip:
-                            canCreate ? addTooltip : 'Нет права «Создаёт»',
+                            canCreate ? addTooltip : 'Только чтение',
                         areaById: widget.areaById,
                         projectById: widget.projectById,
                         subtasksByTask: widget.subtasksByTask,
@@ -606,7 +606,7 @@ class _KanbanColumnWidget extends StatelessWidget {
                         AppIconButton(
                           icon: Icons.delete_outline_rounded,
                           tooltip: 'Удалить секцию',
-                          size: isDesktop ? 26 : 28,
+                          size: isDesktop ? 28 : AppSpacing.touchTargetMobile,
                           iconSize: 15,
                           onPressed: onDeleteSection,
                         ),
@@ -618,8 +618,8 @@ class _KanbanColumnWidget extends StatelessWidget {
                             ? Icons.add_rounded
                             : Icons.lock_outline_rounded,
                         tooltip: addTooltip,
-                        size: isDesktop ? 26 : 28,
-                        iconSize: isDesktop ? 15 : 16,
+                        size: isDesktop ? 28 : AppSpacing.touchTargetMobile,
+                        iconSize: isDesktop ? 16 : 20,
                         onPressed: canCreate ? onQuickAdd : null,
                       ),
                     ],

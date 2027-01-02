@@ -19,9 +19,9 @@ abstract final class AppSpacing {
   // Uniform control heights
   static const double controlHeightSm = 32.0;
   static const double controlHeightMd = 36.0;
-  static const double controlHeightSmMobile = 40.0;
-  static const double controlHeightMdMobile = 46.0;
-  static const double inputHeightMdMobile = 44.0;
+  static const double controlHeightSmMobile = touchTargetMobile;
+  static const double controlHeightMdMobile = touchTargetMobile;
+  static const double inputHeightMdMobile = touchTargetMobile;
   static const double touchTargetMobile = 48.0;
 
   // Consistent screen horizontal gutters (4/8dp scale)

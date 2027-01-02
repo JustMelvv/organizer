@@ -53,6 +53,9 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
   Widget build(BuildContext context) {
     final c = context.colors;
     final isCompact = MediaQuery.sizeOf(context).width < 600;
+    final splitDayLabels =
+        MediaQuery.sizeOf(context).width <
+        75 + MediaQuery.textScalerOf(context).scale(260);
     final cellSize = isCompact ? 24.0 : 28.0;
     final cellGap = isCompact ? 4.0 : 6.0;
     final isAnti =
@@ -114,8 +117,7 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
             ? Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
-                  GestureDetector(
-                    behavior: HitTestBehavior.opaque,
+                  InkWell(
                     onTap: widget.onEdit,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -277,13 +279,14 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
                             if (widget.isCurrentWeek &&
                                 HabitType.fromValue(widget.habit.habitType) ==
                                     HabitType.quantitative)
-                              Text(
-                                _formatQuantLabel(
+                              TextButton(
+                                onPressed: () => widget.onLongPressDay(widget.today),
+                                child: Text(_formatQuantLabel(
                                   widget.logsByDate[widget.today]?.value ?? 0,
                                   widget.habit.targetValue ?? 1,
                                   widget.habit.unit,
                                 ),
-                                style: AppTypography.meta(c),
+                                style: AppTypography.meta(c)),
                               ),
                             if (widget.area != null)
                               Text(
@@ -324,23 +327,24 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
                   ),
                   const SizedBox(height: 10),
                   Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
                     children: <Widget>[
-                      for (var i = 0;
-                          i < widget.weekDays.length;
-                          i++) ...<Widget>[
-                        if (i > 0) const SizedBox(width: 6),
+                      for (
+                        var i = 0;
+                        i < widget.weekDays.length;
+                        i++
+                      ) ...<Widget>[
+                        if (i > 0) const SizedBox(width: 2),
                         Expanded(
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             children: <Widget>[
                               Text(
-                                '${LocalDate.shortWeekdayNames[i]} ${widget.weekDays[i].day}',
-                                maxLines: 1,
-                                softWrap: false,
-                                overflow: TextOverflow.fade,
+                                '${LocalDate.shortWeekdayNames[i]}${splitDayLabels ? '\n' : ' '}${widget.weekDays[i].day}',
+                                maxLines: 2,
                                 textAlign: TextAlign.center,
                                 style: AppTypography.meta(c).copyWith(
-                                  fontSize: 10,
+                                  fontSize: 12,
                                   fontWeight: widget.weekDays[i] == widget.today
                                       ? FontWeight.w600
                                       : FontWeight.w400,
@@ -376,8 +380,7 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: <Widget>[
                   Expanded(
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
+                    child: InkWell(
                       onTap: widget.onEdit,
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -526,13 +529,14 @@ class _HabitMatrixRowState extends State<HabitMatrixRow> {
                               if (widget.isCurrentWeek &&
                                   HabitType.fromValue(widget.habit.habitType) ==
                                       HabitType.quantitative)
-                                Text(
-                                  _formatQuantLabel(
+                                TextButton(
+                                  onPressed: () => widget.onLongPressDay(widget.today),
+                                  child: Text(_formatQuantLabel(
                                     widget.logsByDate[widget.today]?.value ?? 0,
                                     widget.habit.targetValue ?? 1,
                                     widget.habit.unit,
                                   ),
-                                  style: AppTypography.meta(c),
+                                  style: AppTypography.meta(c)),
                                 ),
                               if (widget.area != null)
                                 Text(
@@ -665,8 +669,7 @@ class _MedicationDoseChipsRow extends StatelessWidget {
           Builder(
             builder: (_) {
               final taken = HabitEngine.isMedicationDoseDone(habit, log, i);
-              return GestureDetector(
-                behavior: HitTestBehavior.opaque,
+              return Semantics(checked: taken, child: InkWell(
                 onTap: onToggleDose != null
                     ? () {
                         if (PlatformInfo.isMobile) {
@@ -677,6 +680,7 @@ class _MedicationDoseChipsRow extends StatelessWidget {
                     : null,
                 child: AnimatedContainer(
                   duration: AppSpacing.anim(context),
+                  constraints: BoxConstraints(minHeight: MediaQuery.sizeOf(context).width < AppSpacing.desktopBreakpoint ? AppSpacing.touchTargetMobile : 32),
                   padding: const EdgeInsets.symmetric(
                     horizontal: 8,
                     vertical: 4,
@@ -704,19 +708,19 @@ class _MedicationDoseChipsRow extends StatelessWidget {
                         color: taken ? accentColor : c.textSecondary,
                       ),
                       const SizedBox(width: 4),
-                      Text(
+                      Flexible(child: Text(
                         doses[i],
                         style: AppTypography.tabular(
                           AppTypography.meta(c).copyWith(
-                            fontSize: 11.5,
+                            fontSize: 13,
                             color: taken ? c.textPrimary : c.textSecondary,
                           ),
                         ),
-                      ),
+                      )),
                     ],
                   ),
                 ),
-              );
+              ));
             },
           ),
       ],
@@ -792,10 +796,10 @@ class _MatrixDayCell extends StatelessWidget {
           )
         : c.subtleBadgeSurface;
     Color border = isToday
-        ? c.borderStrong
+        ? c.textSecondary
         : (isScheduledWeekday
-            ? habitColor.withValues(alpha: c.isLight ? 0.42 : 0.34)
-            : c.borderSubtle);
+              ? habitColor.withValues(alpha: c.isLight ? 0.42 : 0.34)
+              : c.borderSubtle);
     Widget? child;
 
     if (completed) {
@@ -833,12 +837,19 @@ class _MatrixDayCell extends StatelessWidget {
     final isAnti = HabitType.fromValue(habit.habitType) == HabitType.anti;
     final statusLabel = completed
         ? (isAnti ? 'Чистый день' : 'Выполнено')
-        : (relapse ? (isAnti ? 'Случай / срыв' : 'Срыв') : 'Не отмечено');
+        : relapse
+        ? 'Отмечен случай'
+        : isMedPartial
+        ? 'Приёмов: $medDoneCount из $medDoseCount'
+        : isQuantPartial
+        ? '${log!.value} из ${habit.targetValue ?? 1} ${habit.unit ?? ''}'
+              .trim()
+        : 'Не отмечено';
     final tooltip = isFuture
         ? date.formatShortRussian()
         : (isAnti
-            ? '${date.formatShortRussian()} · $statusLabel\nКлик — чистый день · ПКМ/удержание — отметить случай'
-            : '${date.formatShortRussian()} · $statusLabel');
+              ? '${date.formatShortRussian()} · $statusLabel\nВыбрать отметку'
+              : '${date.formatShortRussian()} · $statusLabel');
 
     return Semantics(
       button: true,
@@ -846,6 +857,7 @@ class _MatrixDayCell extends StatelessWidget {
       label: '${habit.name}, ${date.formatShortRussian()}: $statusLabel',
       child: Tooltip(
         message: tooltip,
+        excludeFromSemantics: true,
         child: FocusableActionDetector(
           enabled: !isFuture,
           mouseCursor:

@@ -316,29 +316,6 @@ class _TaskTableViewState extends ConsumerState<TaskTableView> {
   }
 
   void _handleGroupByChanged(TaskGroupBy nextGroupBy) {
-    final projectScopeId = widget.projectScopeId;
-    final areaScopeId = widget.areaScopeId;
-    if (projectScopeId != null &&
-        (nextGroupBy == TaskGroupBy.section ||
-            nextGroupBy == TaskGroupBy.none)) {
-      final current = ref.read(projectFilterForProvider(projectScopeId));
-      ref.read(projectFiltersProvider.notifier).setFor(
-            projectScopeId,
-            current.copyWith(
-              groupBySections: nextGroupBy == TaskGroupBy.section,
-            ),
-          );
-    } else if (areaScopeId != null &&
-        (nextGroupBy == TaskGroupBy.section ||
-            nextGroupBy == TaskGroupBy.none)) {
-      final current = ref.read(areaFilterForProvider(areaScopeId));
-      ref.read(areaFiltersProvider.notifier).setFor(
-            areaScopeId,
-            current.copyWith(
-              groupBySections: nextGroupBy == TaskGroupBy.section,
-            ),
-          );
-    }
     _updateConfig(_config.copyWith(groupBy: nextGroupBy));
   }
 
@@ -355,7 +332,6 @@ class _TaskTableViewState extends ConsumerState<TaskTableView> {
     // never applies divergent filter facets of its own.
     final projectScopeId = widget.projectScopeId;
     final areaScopeId = widget.areaScopeId;
-    final isProjectOrAreaScope = projectScopeId != null || areaScopeId != null;
 
     final ProjectFilterConfig scopeFilter = projectScopeId != null
         ? ref.watch(projectFilterForProvider(projectScopeId))
@@ -396,13 +372,8 @@ class _TaskTableViewState extends ConsumerState<TaskTableView> {
       autoUrgentDays: widget.autoUrgentDays,
     );
 
-    final effectiveGroupBy = isProjectOrAreaScope &&
-            (_config.groupBy == TaskGroupBy.none ||
-                _config.groupBy == TaskGroupBy.section)
-        ? (scopeFilter.groupBySections
-            ? TaskGroupBy.section
-            : TaskGroupBy.none)
-        : _config.groupBy;
+    // Table view maintains its own independent grouping state.
+    final effectiveGroupBy = _config.groupBy;
 
     final grouped = _groupTasks(
       filteredTasks,
@@ -440,7 +411,9 @@ class _TaskTableViewState extends ConsumerState<TaskTableView> {
                       controller: _searchController,
                       compact: true,
                       showClearButton: true,
-                      hintText: 'Поиск по таблице...',
+                      hintText: widget.isDesktop
+                          ? 'Поиск по таблице...'
+                          : 'Поиск',
                       prefixIcon: Icon(
                         Icons.search_rounded,
                         size: 15,
@@ -463,7 +436,9 @@ class _TaskTableViewState extends ConsumerState<TaskTableView> {
                           .where((sf) => sf.id == _activeSavedFilterId)
                           .firstOrNull;
                       final iconSize = widget.isDesktop ? 16.0 : 18.0;
-                      final btnHeight = widget.isDesktop ? 32.0 : 36.0;
+                      final btnHeight = widget.isDesktop
+                          ? 32.0
+                          : AppSpacing.touchTargetMobile;
                       return AppPopupMenuButton<String>(
                         color: c.bgSurface3,
                         tooltip: 'Сохранённые виды',
@@ -621,8 +596,7 @@ class _TaskTableViewState extends ConsumerState<TaskTableView> {
                                     ? c.accentPrimary
                                     : c.textSecondary,
                               ),
-                              if (widget.isDesktop ||
-                                  activeFilter != null) ...<Widget>[
+                              if (widget.isDesktop) ...<Widget>[
                                 const SizedBox(width: 6),
                                 ConstrainedBox(
                                   constraints:
@@ -651,18 +625,6 @@ class _TaskTableViewState extends ConsumerState<TaskTableView> {
                       );
                     },
                   ),
-                  if (hasSearchQuery) ...<Widget>[
-                    const SizedBox(width: 4),
-                    _CompactToolbarIconButton(
-                      icon: Icons.restart_alt_rounded,
-                      tooltip: 'Очистить поиск',
-                      active: true,
-                      onTap: () {
-                        _searchController.clear();
-                        _updateConfig(_config.copyWith(searchQuery: ''));
-                      },
-                    ),
-                  ],
                 ],
               ),
             ],
@@ -672,9 +634,12 @@ class _TaskTableViewState extends ConsumerState<TaskTableView> {
           child: filteredTasks.isEmpty
               ? EmptyState(
                   icon: Icons.table_rows_outlined,
-                  title: 'Нет задач по выбранным фильтрам',
-                  description:
-                      'Измените критерии фильтрации или сбросьте параметры.',
+                  title: hasSearchQuery
+                      ? 'Ничего не найдено'
+                      : scopeFilter.hasActiveFilters
+                      ? 'Нет задач по этим фильтрам'
+                      : 'Нет задач',
+                  description: '',
                   action: hasSearchQuery
                       ? AppButton(
                           label: 'Сбросить поиск',
@@ -838,12 +803,13 @@ class _TaskTableViewState extends ConsumerState<TaskTableView> {
                         );
                       },
                     )
-                  : Column(
+                  : ListView(
+                      padding: EdgeInsets.only(bottom: bottomPadding),
                       children: <Widget>[
                         _MobileSortBar(
                           sortBy: _config.sortBy,
                           ascending: _config.sortAscending,
-                          count: filteredTasks.length,
+                          count: hasSearchQuery ? filteredTasks.length : null,
                           onSelectSort: (col) => _updateConfig(
                             _config.copyWith(sortBy: col, sortAscending: true),
                           ),
@@ -853,10 +819,6 @@ class _TaskTableViewState extends ConsumerState<TaskTableView> {
                             ),
                           ),
                         ),
-                        Expanded(
-                          child: ListView(
-                            padding: EdgeInsets.only(bottom: bottomPadding),
-                            children: <Widget>[
                               for (final (groupName, groupTasks)
                                   in grouped) ...<Widget>[
                                 if (groupName.isNotEmpty)
@@ -908,9 +870,6 @@ class _TaskTableViewState extends ConsumerState<TaskTableView> {
                                             : null,
                                   ),
                               ],
-                            ],
-                          ),
-                        ),
                       ],
                     ),
         ),
@@ -1194,6 +1153,9 @@ class _TaskTableRowState extends ConsumerState<_TaskTableRow> {
     final attachedTagIds = widget.attachedTagIds;
     final today = widget.today;
     final autoUrgentDays = widget.autoUrgentDays;
+    final locked =
+        widget.selectionActive ||
+        !ref.watch(projectAccessEvaluatorProvider(task.projectId)).canEdit;
 
     final status = TaskStatus.fromValue(task.status);
     final autoUrgent = TaskUrgencyHelper.isAutoUrgent(
@@ -1246,8 +1208,10 @@ class _TaskTableRowState extends ConsumerState<_TaskTableRow> {
                       ),
                     )
                   : IgnorePointer(
-                      ignoring: widget.selectionActive,
+                      ignoring: locked,
                       child: AppPopupMenuButton<TaskStatus>(
+                        enabled: !locked,
+                        tooltip: 'Изменить статус',
                         color: c.bgSurface3,
                         padding: EdgeInsets.zero,
                         borderRadius: BorderRadius.circular(5),
@@ -1339,7 +1303,6 @@ class _TaskTableRowState extends ConsumerState<_TaskTableRow> {
                   ),
                 )
               : InstantDoubleTapDetector(
-                  behavior: HitTestBehavior.opaque,
                   onTap: widget.onOpenTask,
                   onDoubleTap: widget.onOpenTaskFullScreen,
                   child: Padding(
@@ -1383,10 +1346,12 @@ class _TaskTableRowState extends ConsumerState<_TaskTableRow> {
         SizedBox(
           width: widths.project,
           child: IgnorePointer(
-            ignoring: widget.selectionActive,
+            ignoring: locked,
             child: Align(
               alignment: Alignment.centerLeft,
               child: AppPopupMenuButton<String>(
+                enabled: !locked,
+                tooltip: 'Выбрать проект или сферу',
                 color: c.bgSurface3,
                 onSelected: (val) {
                   if (val == 'none') {
@@ -1447,43 +1412,49 @@ class _TaskTableRowState extends ConsumerState<_TaskTableRow> {
         SizedBox(
           width: widths.flags,
           child: IgnorePointer(
-            ignoring: widget.selectionActive,
+            ignoring: locked,
             child: Row(
               children: <Widget>[
-                GestureDetector(
-                  onTap: () => repo.patchTask(task.id, <String, Object?>{
-                    'isImportant': !task.isImportant,
-                  }),
-                  child: Padding(
-                    padding: const EdgeInsets.all(4),
-                    child: Icon(
-                      Icons.flag_rounded,
-                      size: 15,
-                      color: task.isImportant
-                          ? c.semanticImportant
-                          : c.textMuted.withValues(alpha: 0.4),
-                    ),
-                  ),
+                AppIconButton(
+                  tooltip: task.isImportant
+                      ? 'Снять отметку важности'
+                      : 'Отметить как важную',
+                  size: 30,
+                  backgroundColor: Colors.transparent,
+                  borderColor: Colors.transparent,
+                  onPressed: locked
+                      ? null
+                      : () => repo.patchTask(task.id, <String, Object?>{
+                          'isImportant': !task.isImportant,
+                        }),
+                  icon: task.isImportant
+                      ? Icons.flag_rounded
+                      : Icons.outlined_flag_rounded,
+                  iconColor: task.isImportant
+                      ? c.semanticImportant
+                      : c.textMuted,
                 ),
                 const SizedBox(width: 4),
-                GestureDetector(
-                  onTap: () => repo.moveTaskToMatrixQuadrant(
-                    task: task,
-                    targetImportant: task.isImportant,
-                    targetUrgent: !effectiveUrgent,
-                    today: today,
-                    autoUrgentDays: autoUrgentDays,
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.all(4),
-                    child: Icon(
-                      Icons.bolt_rounded,
-                      size: 15,
-                      color: effectiveUrgent
-                          ? c.semanticDanger
-                          : c.textMuted.withValues(alpha: 0.4),
-                    ),
-                  ),
+                AppIconButton(
+                  tooltip: effectiveUrgent
+                      ? 'Снять срочность'
+                      : 'Отметить как срочную',
+                  size: 30,
+                  backgroundColor: Colors.transparent,
+                  borderColor: Colors.transparent,
+                  onPressed: locked
+                      ? null
+                      : () => repo.moveTaskToMatrixQuadrant(
+                          task: task,
+                          targetImportant: task.isImportant,
+                          targetUrgent: !effectiveUrgent,
+                          today: today,
+                          autoUrgentDays: autoUrgentDays,
+                        ),
+                  icon: effectiveUrgent
+                      ? Icons.bolt_rounded
+                      : Icons.bolt_outlined,
+                  iconColor: effectiveUrgent ? c.semanticDanger : c.textMuted,
                 ),
               ],
             ),
@@ -1497,8 +1468,9 @@ class _TaskTableRowState extends ConsumerState<_TaskTableRow> {
             child: Align(
               alignment: Alignment.centerLeft,
               child: IgnorePointer(
-                ignoring: widget.selectionActive,
+                ignoring: locked,
                 child: _InlineDateCell(
+                  enabled: !locked,
                   date: scheduled,
                   today: today,
                   emptyText: '—',
@@ -1524,8 +1496,9 @@ class _TaskTableRowState extends ConsumerState<_TaskTableRow> {
             child: Align(
               alignment: Alignment.centerLeft,
               child: IgnorePointer(
-                ignoring: widget.selectionActive,
+                ignoring: locked,
                 child: _InlineDateCell(
+                  enabled: !locked,
                   date: deadline,
                   today: today,
                   emptyText: '—',
@@ -1548,10 +1521,12 @@ class _TaskTableRowState extends ConsumerState<_TaskTableRow> {
         SizedBox(
           width: widths.tags,
           child: IgnorePointer(
-            ignoring: widget.selectionActive,
+            ignoring: locked,
             child: Align(
               alignment: Alignment.centerLeft,
               child: AppPopupMenuButton<String>(
+                enabled: !locked,
+                tooltip: 'Изменить теги',
                 color: c.bgSurface3,
                 onSelected: (tagId) => repo.setTaskTag(
                   taskId: task.id,
@@ -1640,6 +1615,7 @@ class _TaskTableRowState extends ConsumerState<_TaskTableRow> {
 }
 
 class _InlineDateCell extends StatelessWidget {
+  final bool enabled;
   final LocalDate? date;
   final LocalDate today;
   final String emptyText;
@@ -1648,6 +1624,7 @@ class _InlineDateCell extends StatelessWidget {
   final ValueChanged<LocalDate?> onSelectDate;
 
   const _InlineDateCell({
+    this.enabled = true,
     required this.date,
     required this.today,
     required this.emptyText,
@@ -1660,6 +1637,10 @@ class _InlineDateCell extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.colors;
     return AppPopupMenuButton<String>(
+      enabled: enabled,
+      tooltip: leadingIcon == null
+          ? 'Изменить дату в плане'
+          : 'Изменить дедлайн',
       color: c.bgSurface3,
       onSelected: (choice) async {
         switch (choice) {
@@ -1805,56 +1786,6 @@ class _SaveFilterPresetDialogState extends State<_SaveFilterPresetDialog> {
   }
 }
 
-class _CompactToolbarIconButton extends StatelessWidget {
-  final IconData icon;
-  final String tooltip;
-  final VoidCallback onTap;
-  final bool active;
-
-  const _CompactToolbarIconButton({
-    required this.icon,
-    required this.tooltip,
-    required this.onTap,
-    this.active = false,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    final isMobile =
-        MediaQuery.sizeOf(context).width < AppSpacing.desktopBreakpoint;
-    final size = isMobile ? 36.0 : 32.0;
-
-    return Tooltip(
-      message: tooltip,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: Container(
-          width: size,
-          height: size,
-          decoration: BoxDecoration(
-            color: active
-                ? (c.isLight ? c.activeFill : c.bgSurface3)
-                : (c.isLight ? c.bgCanvas : c.bgSurface1),
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(
-              color: active ? c.accentPrimary : c.borderSubtle,
-              width: 1,
-            ),
-          ),
-          alignment: Alignment.center,
-          child: Icon(
-            icon,
-            size: isMobile ? 18 : 16,
-            color: active ? c.accentPrimary : c.textSecondary,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class _GroupingSortMenu extends StatelessWidget {
   final TaskFilterConfig config;
   final ValueChanged<TaskFilterConfig> onChanged;
@@ -1871,7 +1802,7 @@ class _GroupingSortMenu extends StatelessWidget {
     final c = context.colors;
     final isMobile =
         MediaQuery.sizeOf(context).width < AppSpacing.desktopBreakpoint;
-    final size = isMobile ? 36.0 : 32.0;
+    final size = isMobile ? AppSpacing.touchTargetMobile : 32.0;
 
     Widget buildIconBox(IconData icon, bool active) => Container(
           width: size,
@@ -1916,7 +1847,9 @@ class _GroupingSortMenu extends StatelessWidget {
                           config.groupBy == g ? c.accentPrimary : c.textMuted,
                     ),
                     const SizedBox(width: 8),
-                    Text(g.label, style: AppTypography.bodyDesktop(c)),
+                    Flexible(
+                      child: Text(g.label, style: AppTypography.bodyDesktop(c)),
+                    ),
                   ],
                 ),
               ),
@@ -1926,7 +1859,8 @@ class _GroupingSortMenu extends StatelessWidget {
             config.groupBy != TaskGroupBy.none,
           ),
         ),
-        const SizedBox(width: 4),
+        if (!isMobile) const SizedBox(width: 4),
+        if (!isMobile)
         AppPopupMenuButton<TaskSortBy>(
           color: c.bgSurface3,
           tooltip: 'Сортировка: ${config.sortBy.label}',
@@ -1963,7 +1897,7 @@ class _GroupingSortMenu extends StatelessWidget {
 class _MobileSortBar extends StatelessWidget {
   final TaskSortBy sortBy;
   final bool ascending;
-  final int count;
+  final int? count;
   final ValueChanged<TaskSortBy> onSelectSort;
   final VoidCallback onToggleOrder;
 
@@ -1979,7 +1913,9 @@ class _MobileSortBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.colors;
     return Container(
-      height: 34,
+      constraints: const BoxConstraints(
+        minHeight: AppSpacing.touchTargetMobile,
+      ),
       padding: const EdgeInsets.symmetric(horizontal: 14),
       decoration: BoxDecoration(
         color: c.bgSurface1,
@@ -1987,56 +1923,71 @@ class _MobileSortBar extends StatelessWidget {
       ),
       child: Row(
         children: <Widget>[
-          AppPopupMenuButton<TaskSortBy>(
-            color: c.bgSurface3,
-            onSelected: onSelectSort,
-            itemBuilder: (_) => <PopupMenuEntry<TaskSortBy>>[
-              for (final s in TaskSortBy.values)
-                PopupMenuItem<TaskSortBy>(
-                  value: s,
-                  child: Text(s.label, style: AppTypography.bodyDesktop(c)),
-                ),
-            ],
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                Icon(Icons.sort_rounded, size: 14, color: c.textMuted),
-                const SizedBox(width: 5),
-                Text(
-                  sortBy.label,
-                  style: AppTypography.meta(c).copyWith(color: c.textSecondary),
-                ),
-                const SizedBox(width: 2),
-                Icon(
-                  Icons.keyboard_arrow_down_rounded,
-                  size: 14,
-                  color: c.textMuted,
-                ),
+          Flexible(
+            child: AppPopupMenuButton<TaskSortBy>(
+              tooltip: 'Сортировка: ${sortBy.label}',
+              color: c.bgSurface3,
+              onSelected: onSelectSort,
+              itemBuilder: (_) => <PopupMenuEntry<TaskSortBy>>[
+                for (final s in TaskSortBy.values)
+                  PopupMenuItem<TaskSortBy>(
+                    value: s,
+                    child: Text(s.label, style: AppTypography.bodyDesktop(c)),
+                  ),
               ],
-            ),
-          ),
-          const SizedBox(width: 6),
-          GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: onToggleOrder,
-            child: Padding(
-              padding: const EdgeInsets.all(4),
-              child: Icon(
-                ascending
-                    ? Icons.arrow_upward_rounded
-                    : Icons.arrow_downward_rounded,
-                size: 13,
-                color: c.accentPrimary,
+              child: SizedBox(
+                height: AppSpacing.touchTargetMobile,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Icon(Icons.sort_rounded, size: 14, color: c.textMuted),
+                    const SizedBox(width: 5),
+                    Flexible(
+                      child: Text(
+                        sortBy.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTypography.meta(c)
+                            .copyWith(color: c.textSecondary),
+                      ),
+                    ),
+                    const SizedBox(width: 2),
+                    Icon(
+                      Icons.keyboard_arrow_down_rounded,
+                      size: 14,
+                      color: c.textMuted,
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
-          const Spacer(),
-          Text(
-            '$count',
-            style: AppTypography.tabular(
-              AppTypography.meta(c).copyWith(color: c.textMuted),
-            ),
+          const SizedBox(width: 6),
+          AppIconButton(
+            tooltip: ascending
+                ? 'Сортировать по убыванию'
+                : 'Сортировать по возрастанию',
+            onPressed: onToggleOrder,
+            icon: ascending
+                ? Icons.arrow_upward_rounded
+                : Icons.arrow_downward_rounded,
+            backgroundColor: Colors.transparent,
+            borderColor: Colors.transparent,
           ),
+          if (count != null)
+            Flexible(
+              child: Padding(
+                padding: const EdgeInsets.only(left: 8),
+                child: Text(
+                  'Найдено: $count',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTypography.tabular(
+                    AppTypography.meta(c).copyWith(color: c.textMuted),
+                  ),
+                ),
+              ),
+            ),
         ],
       ),
     );
@@ -2090,6 +2041,22 @@ class _MobileTaskTableRow extends ConsumerWidget {
     final scheduled = LocalDate.tryParse(task.scheduledDate);
     final deadline = LocalDate.tryParse(task.deadline);
 
+    final canEdit = ref
+        .watch(projectAccessEvaluatorProvider(task.projectId))
+        .canEdit;
+    final title = Text(
+      task.title,
+      maxLines: 3,
+      overflow: TextOverflow.ellipsis,
+      style: AppTypography.bodyMobile(c).copyWith(
+        color: !isMultiSelected && !task.isEvent && status.isClosed
+            ? c.textMuted
+            : c.textPrimary,
+        decoration: !task.isEvent && status.isClosed
+            ? TextDecoration.lineThrough
+            : null,
+      ),
+    );
     final rowContent = Container(
       padding: EdgeInsets.symmetric(
         horizontal: selectionActive ? 8 : 14,
@@ -2105,7 +2072,17 @@ class _MobileTaskTableRow extends ConsumerWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            // Line 1: Status/Event pill + Title + Time + Importance/Urgency toggles
+            if (selectionActive)
+              title
+            else
+              InstantDoubleTapDetector(
+                onTap: onOpenTask,
+                onDoubleTap: onOpenTaskFullScreen,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: title,
+                ),
+              ),
             Row(
               children: <Widget>[
                 if (task.isEvent)
@@ -2129,176 +2106,119 @@ class _MobileTaskTableRow extends ConsumerWidget {
                     ),
                   )
                 else
-                  AppPopupMenuButton<TaskStatus>(
-                    color: c.bgSurface3,
-                    padding: EdgeInsets.zero,
-                    borderRadius: BorderRadius.circular(5),
-                    onSelected: (next) {
-                      if (next == TaskStatus.done && !status.isClosed) {
-                        repo.toggleTaskCompletion(task, today: today);
-                      } else {
-                        repo.patchTask(task.id, <String, Object?>{
-                          'status': next.value,
-                          'completedAt': next.isClosed
-                              ? DateTime.now().millisecondsSinceEpoch
-                              : null,
-                        });
-                      }
-                    },
-                    itemBuilder: (_) => <PopupMenuEntry<TaskStatus>>[
-                      for (final s in TaskStatus.values)
-                        PopupMenuItem<TaskStatus>(
-                          value: s,
-                          child:
-                              Text(s.label, style: AppTypography.bodyDesktop(c)),
+                  Flexible(
+                    child: AppPopupMenuButton<TaskStatus>(
+                      enabled: canEdit && !selectionActive,
+                      tooltip: 'Изменить статус',
+                      color: c.bgSurface3,
+                      padding: EdgeInsets.zero,
+                      borderRadius: BorderRadius.circular(5),
+                      onSelected: (next) {
+                        if (next == TaskStatus.done && !status.isClosed) {
+                          repo.toggleTaskCompletion(task, today: today);
+                        } else {
+                          repo.patchTask(task.id, <String, Object?>{
+                            'status': next.value,
+                            'completedAt': next.isClosed
+                                ? DateTime.now().millisecondsSinceEpoch
+                                : null,
+                          });
+                        }
+                      },
+                      itemBuilder: (_) => <PopupMenuEntry<TaskStatus>>[
+                        for (final s in TaskStatus.values)
+                          PopupMenuItem<TaskStatus>(
+                            value: s,
+                            child: Text(
+                              s.label,
+                              style: AppTypography.bodyDesktop(c),
+                            ),
+                          ),
+                      ],
+                      child: Container(
+                        constraints: const BoxConstraints(minHeight: 40),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 6,
                         ),
-                    ],
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 6,
-                        vertical: 2,
-                      ),
-                      decoration: BoxDecoration(
-                        color: c.bgSurface2,
-                        borderRadius: BorderRadius.circular(5),
-                        border: Border.all(color: c.borderSubtle, width: 1),
-                      ),
-                      child: Text(
-                        status.label,
-                        maxLines: 1,
-                        style: AppTypography.meta(c).copyWith(
-                          fontSize: 10.5,
-                          color: isMultiSelected
-                              ? c.textPrimary
-                              : (status.isClosed ? c.textMuted : c.textPrimary),
+                        decoration: BoxDecoration(
+                          color: c.bgSurface2,
+                          borderRadius: BorderRadius.circular(5),
+                          border: Border.all(color: c.borderSubtle, width: 1),
+                        ),
+                        child: Center(
+                          widthFactor: 1,
+                          child: Text(
+                            status.label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTypography.meta(c).copyWith(
+                              fontSize: 12,
+                              color: isMultiSelected
+                                  ? c.textPrimary
+                                  : (status.isClosed
+                                        ? c.textMuted
+                                        : c.textPrimary),
+                            ),
+                          ),
                         ),
                       ),
                     ),
                   ),
                 const SizedBox(width: 8),
-                Expanded(
-                  child: selectionActive
-                      ? Row(
-                          children: <Widget>[
-                            Expanded(
-                              child: Text(
-                                task.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: AppTypography.bodyDesktop(c).copyWith(
-                                  fontSize: 13.5,
-                                  color: isMultiSelected
-                                      ? c.textPrimary
-                                      : ((!task.isEvent && status.isClosed)
-                                          ? c.textMuted
-                                          : c.textPrimary),
-                                  decoration: (!task.isEvent && status.isClosed)
-                                      ? TextDecoration.lineThrough
-                                      : null,
-                                ),
-                              ),
-                            ),
-                            if (task.scheduledTime != null &&
-                                task.scheduledTime!.isNotEmpty) ...<Widget>[
-                              const SizedBox(width: 6),
-                              Text(
-                                task.scheduledTime!,
-                                style: AppTypography.tabular(
-                                  AppTypography.meta(c).copyWith(
-                                    fontSize: 11,
-                                    color: c.accentPrimary,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ],
-                        )
-                      : InstantDoubleTapDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: onOpenTask,
-                          onDoubleTap: onOpenTaskFullScreen,
-                          child: Row(
-                            children: <Widget>[
-                              Expanded(
-                                child: Text(
-                                  task.title,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: AppTypography.bodyDesktop(c).copyWith(
-                                    fontSize: 13.5,
-                                    color: (!task.isEvent && status.isClosed)
-                                        ? c.textMuted
-                                        : c.textPrimary,
-                                    decoration:
-                                        (!task.isEvent && status.isClosed)
-                                            ? TextDecoration.lineThrough
-                                            : null,
-                                  ),
-                                ),
-                              ),
-                              if (task.scheduledTime != null &&
-                                  task.scheduledTime!.isNotEmpty) ...<Widget>[
-                                const SizedBox(width: 6),
-                                Text(
-                                  task.scheduledTime!,
-                                  style: AppTypography.tabular(
-                                    AppTypography.meta(c).copyWith(
-                                      fontSize: 11,
-                                      color: c.accentPrimary,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-                ),
-                const SizedBox(width: 6),
-                GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () => repo.patchTask(task.id, <String, Object?>{
-                    'isImportant': !task.isImportant,
-                  }),
-                  child: Padding(
-                    padding: const EdgeInsets.all(3),
-                    child: Icon(
-                      Icons.flag_rounded,
-                      size: 14,
+                if (task.scheduledTime?.isNotEmpty == true)
+                  Text(
+                    task.scheduledTime!,
+                    style: AppTypography.tabular(AppTypography.meta(c)),
+                  ),
+                if (!selectionActive && canEdit)
+                  IconButton(
+                    tooltip: task.isImportant
+                        ? 'Снять отметку важности'
+                        : 'Отметить как важную',
+                    onPressed: () => repo.patchTask(task.id, <String, Object?>{
+                      'isImportant': !task.isImportant,
+                    }),
+                    icon: Icon(
+                      task.isImportant
+                          ? Icons.flag_rounded
+                          : Icons.outlined_flag_rounded,
+                      size: 18,
                       color: task.isImportant
                           ? c.semanticImportant
-                          : c.textMuted.withValues(alpha: 0.35),
+                          : c.textMuted,
                     ),
                   ),
-                ),
-                GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () => repo.moveTaskToMatrixQuadrant(
-                    task: task,
-                    targetImportant: task.isImportant,
-                    targetUrgent: !effectiveUrgent,
-                    today: today,
-                    autoUrgentDays: autoUrgentDays,
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.all(3),
-                    child: Icon(
-                      Icons.bolt_rounded,
-                      size: 14,
-                      color: effectiveUrgent
-                          ? c.semanticDanger
-                          : c.textMuted.withValues(alpha: 0.35),
+                if (!selectionActive && canEdit)
+                  IconButton(
+                    tooltip: effectiveUrgent
+                        ? 'Снять срочность'
+                        : 'Отметить как срочную',
+                    onPressed: () => repo.moveTaskToMatrixQuadrant(
+                      task: task,
+                      targetImportant: task.isImportant,
+                      targetUrgent: !effectiveUrgent,
+                      today: today,
+                      autoUrgentDays: autoUrgentDays,
+                    ),
+                    icon: Icon(
+                      effectiveUrgent
+                          ? Icons.bolt_rounded
+                          : Icons.bolt_outlined,
+                      size: 18,
+                      color: effectiveUrgent ? c.semanticDanger : c.textMuted,
                     ),
                   ),
-                ),
               ],
             ),
             const SizedBox(height: 5),
-            // Line 2: Compact single-line meta bar (Project/Area · Plan · Deadline · Tags)
             SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               child: Row(
                 children: <Widget>[
                   AppPopupMenuButton<String>(
+                    enabled: canEdit && !selectionActive,
+                    tooltip: 'Выбрать проект или сферу',
                     color: c.bgSurface3,
                     onSelected: (val) {
                       if (val == 'none') {
@@ -2308,8 +2228,9 @@ class _MobileTaskTableRow extends ConsumerWidget {
                         });
                       } else if (val.startsWith('proj:')) {
                         final id = val.substring(5);
-                        final pr =
-                            projects.where((p) => p.id == id).firstOrNull;
+                        final pr = projects
+                            .where((p) => p.id == id)
+                            .firstOrNull;
                         repo.patchTask(task.id, <String, Object?>{
                           'projectId': id,
                           'sectionId': null,
@@ -2324,28 +2245,34 @@ class _MobileTaskTableRow extends ConsumerWidget {
                     itemBuilder: (_) => <PopupMenuEntry<String>>[
                       PopupMenuItem<String>(
                         value: 'none',
-                        child: Text('Без проекта',
-                            style: AppTypography.bodyDesktop(c)),
+                        child: Text(
+                          'Без проекта',
+                          style: AppTypography.bodyDesktop(c),
+                        ),
                       ),
                       for (final p in projects)
                         PopupMenuItem<String>(
                           value: 'proj:${p.id}',
-                          child:
-                              Text(p.name, style: AppTypography.bodyDesktop(c)),
+                          child: Text(
+                            p.name,
+                            style: AppTypography.bodyDesktop(c),
+                          ),
                         ),
                       if (areas.isNotEmpty) const PopupMenuDivider(),
                       for (final a in areas)
                         PopupMenuItem<String>(
                           value: 'area:${a.id}',
-                          child:
-                              Text(a.name, style: AppTypography.bodyDesktop(c)),
+                          child: Text(
+                            a.name,
+                            style: AppTypography.bodyDesktop(c),
+                          ),
                         ),
                     ],
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: <Widget>[
                         Text(
-                          project?.name ?? area?.name ?? 'Проект',
+                          project?.name ?? area?.name ?? 'Без проекта',
                           maxLines: 1,
                           style: AppTypography.meta(c).copyWith(
                             fontSize: 11.5,
@@ -2365,18 +2292,20 @@ class _MobileTaskTableRow extends ConsumerWidget {
                     ),
                   ),
                   _InlineDateCell(
+                    enabled: canEdit && !selectionActive,
                     date: scheduled,
                     today: today,
                     emptyText: 'План',
-                    highlightColor: scheduled != null &&
+                    highlightColor:
+                        scheduled != null &&
                             scheduled < today &&
                             !status.isClosed
                         ? c.semanticDanger
                         : null,
-                    onSelectDate: (d) =>
-                        repo.patchTask(task.id, <String, Object?>{
-                      'scheduledDate': d?.toIsoString(),
-                    }),
+                    onSelectDate: (d) => repo.patchTask(
+                      task.id,
+                      <String, Object?>{'scheduledDate': d?.toIsoString()},
+                    ),
                   ),
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 7),
@@ -2386,20 +2315,24 @@ class _MobileTaskTableRow extends ConsumerWidget {
                     ),
                   ),
                   _InlineDateCell(
+                    enabled: canEdit && !selectionActive,
                     date: deadline,
                     today: today,
                     emptyText: 'Дедлайн',
                     leadingIcon: Icons.flag_rounded,
-                    highlightColor: TaskUrgencyHelper.isDeadlineNear(
-                            task, today,
-                            thresholdDays: autoUrgentDays)
+                    highlightColor:
+                        TaskUrgencyHelper.isDeadlineNear(
+                          task,
+                          today,
+                          thresholdDays: autoUrgentDays,
+                        )
                         ? c.semanticDanger
                         : null,
                     onSelectDate: (d) =>
                         repo.patchTask(task.id, <String, Object?>{
-                      'deadline': d?.toIsoString(),
-                      'suppressAutoUrgent': false,
-                    }),
+                          'deadline': d?.toIsoString(),
+                          'suppressAutoUrgent': false,
+                        }),
                   ),
                   if (allTags.isNotEmpty ||
                       attachedTags.isNotEmpty) ...<Widget>[
@@ -2407,11 +2340,13 @@ class _MobileTaskTableRow extends ConsumerWidget {
                       padding: const EdgeInsets.symmetric(horizontal: 7),
                       child: Text(
                         '·',
-                        style:
-                            AppTypography.meta(c).copyWith(color: c.textMuted),
+                        style: AppTypography.meta(c)
+                            .copyWith(color: c.textMuted),
                       ),
                     ),
                     AppPopupMenuButton<String>(
+                      enabled: canEdit && !selectionActive,
+                      tooltip: 'Изменить теги',
                       color: c.bgSurface3,
                       onSelected: (tagId) => repo.setTaskTag(
                         taskId: task.id,

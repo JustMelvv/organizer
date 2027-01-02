@@ -33,11 +33,11 @@ abstract final class AppTypography {
 
   static TextStyle sectionTitle(AppColors c) => TextStyle(
         fontFamily: fontFamily,
-        fontSize: 12.5,
-        fontWeight: FontWeight.w500,
+        fontSize: 14,
+        fontWeight: FontWeight.w600,
         letterSpacing: 0.0,
         height: 1.3,
-        color: c.textSecondary,
+        color: c.textPrimary,
       );
 
   static TextStyle bodyDesktop(AppColors c) => TextStyle(

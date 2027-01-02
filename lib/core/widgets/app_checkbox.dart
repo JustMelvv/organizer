@@ -14,6 +14,7 @@ class AppCheckbox extends StatefulWidget {
   final Color? activeColor;
   final double size;
   final String? semanticLabel;
+  final bool expandTarget;
 
   const AppCheckbox({
     super.key,
@@ -23,6 +24,7 @@ class AppCheckbox extends StatefulWidget {
     this.activeColor,
     this.size = 18,
     this.semanticLabel,
+    this.expandTarget = false,
   });
 
   @override
@@ -81,9 +83,11 @@ class _AppCheckboxState extends State<AppCheckbox> {
         },
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTap: _handleTap,
+          onTap: enabled ? _handleTap : null,
           child: Padding(
-            padding: EdgeInsets.all(isMobile ? 6 : 2),
+            padding: EdgeInsets.all(isMobile
+                ? (widget.expandTarget ? (AppSpacing.touchTargetMobile - widget.size).clamp(0, 48) / 2 : 6)
+                : 2),
             child: AnimatedContainer(
               duration: AppSpacing.anim(
                 context,
@@ -100,7 +104,7 @@ class _AppCheckboxState extends State<AppCheckbox> {
                       ? c.accentPrimary
                       : (widget.value
                           ? fill
-                          : (_hovered ? c.textSecondary : c.borderStrong)),
+                           : (_hovered ? c.textSecondary : c.textMuted)),
                   width: _focused && enabled ? 1.8 : 1.4,
                 ),
               ),

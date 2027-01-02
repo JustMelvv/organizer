@@ -88,10 +88,11 @@ class GoalsScreen extends ConsumerWidget {
               children: <Widget>[
                 ScreenHeader(
                   title: 'Цели и ревью',
-                  subtitle: isCompact
+                  subtitle:
+                      isCompact || goals.isEmpty || mode != GoalScreenMode.goals
                       ? null
                       : 'Активных: $activeCount · Достигнуто: $achievedCount',
-                  trailing: mode == GoalScreenMode.goals
+                  trailing: mode == GoalScreenMode.goals && goals.isNotEmpty
                       ? AppButton(
                           label: isCompact ? 'Цель' : 'Новая цель',
                           icon: Icons.add_rounded,
@@ -112,12 +113,13 @@ class GoalsScreen extends ConsumerWidget {
                       bottom: BorderSide(color: c.borderSubtle, width: 1),
                     ),
                   ),
-                  child: HorizontalWheelScrollView(
-                    child: Row(
+                  child: Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: <Widget>[
                         modeSwitcher,
-                        if (mode == GoalScreenMode.goals) ...<Widget>[
-                          const SizedBox(width: 8),
+                        if (mode == GoalScreenMode.goals && goals.isNotEmpty) ...<Widget>[
                           AppFilterMenuButton<GoalHorizon?>(
                             label: selectedHorizon == null
                                 ? 'Все сроки'
@@ -151,7 +153,6 @@ class GoalsScreen extends ConsumerWidget {
                                 .select(h),
                           ),
                           if (areas.isNotEmpty) ...<Widget>[
-                            const SizedBox(width: 6),
                             AppFilterMenuButton<String?>(
                               label: selectedAreaId == null
                                   ? 'Все сферы'
@@ -188,9 +189,8 @@ class GoalsScreen extends ConsumerWidget {
                                   .select(id),
                             ),
                           ],
-                          const SizedBox(width: 6),
                           AppChoiceChip(
-                            label: showClosed ? 'Закрытые: вкл' : 'Закрытые',
+                            label: showClosed ? 'С закрытыми' : 'Показать закрытые',
                             selected: showClosed,
                             onTap: () => ref
                                 .read(showClosedGoalsProvider.notifier)
@@ -198,7 +198,6 @@ class GoalsScreen extends ConsumerWidget {
                           ),
                         ],
                       ],
-                    ),
                   ),
                 ),
                 if (mode == GoalScreenMode.goals) ...<Widget>[
@@ -214,54 +213,68 @@ class GoalsScreen extends ConsumerWidget {
                             ),
                           )
                         : goalsAsync.isLoading && !goalsAsync.hasValue
-                            ? const Center(child: CircularProgressIndicator())
-                            : filteredGoals.isEmpty
-                                ? (goals.isEmpty
-                                    ? EmptyState(
-                                        icon: Icons.flag_outlined,
-                                        title: 'Нет целей',
-                                        description:
-                                            'Создайте цель со сроком или бессрочную цель и свяжите её с проектами, задачами или привычками.',
-                                        action: AppButton(
-                                          label: 'Создать первую цель',
-                                          icon: Icons.add_rounded,
-                                          variant: AppButtonVariant.primary,
-                                          onPressed: () =>
-                                              showGoalEditorDialog(context),
-                                        ),
-                                      )
-                                    : EmptyState(
-                                        icon: Icons.filter_list_off_rounded,
-                                        title: 'Нет целей по выбранным фильтрам',
-                                        description:
-                                            'Измените срок, сферу или статус закрытых целей.',
-                                        action: AppButton(
-                                          label: 'Сбросить фильтры',
-                                          onPressed: () {
-                                            ref
-                                                .read(
-                                                  selectedGoalHorizonFilterProvider
-                                                      .notifier,
-                                                )
-                                                .select(null);
-                                            ref
-                                                .read(
-                                                  selectedGoalAreaFilterProvider
-                                                      .notifier,
-                                                )
-                                                .select(null);
-                                            if (!showClosed) {
-                                              ref
-                                                  .read(
-                                                    showClosedGoalsProvider
-                                                        .notifier,
-                                                  )
-                                                  .toggle();
-                                            }
-                                          },
-                                        ),
-                                      ))
-                                : ListView.separated(
+                        ? const Center(child: CircularProgressIndicator())
+                        : filteredGoals.isEmpty
+                        ? (goals.isEmpty
+                              ? EmptyState(
+                                  icon: Icons.flag_outlined,
+                                  title: 'Нет целей',
+                                  description: 'Укажите, чего хотите достичь. Срок можно добавить позже.',
+                                  action: AppButton(
+                                    label: 'Создать первую цель',
+                                    icon: Icons.add_rounded,
+                                    variant: AppButtonVariant.primary,
+                                    onPressed: () =>
+                                        showGoalEditorDialog(context),
+                                  ),
+                                )
+                              : EmptyState(
+                                  icon: Icons.filter_list_off_rounded,
+                                  title:
+                                      selectedAreaId == null &&
+                                          selectedHorizon == null
+                                      ? 'Все цели закрыты'
+                                      : 'Нет целей по выбранным фильтрам',
+                                  description:
+                                      selectedAreaId == null &&
+                                          selectedHorizon == null
+                                      ? 'Здесь можно посмотреть закрытые цели.'
+                                      : 'Измените срок или сферу.',
+                                  action: AppButton(
+                                    label:
+                                        selectedAreaId == null &&
+                                            selectedHorizon == null
+                                        ? 'Показать все цели'
+                                        : 'Сбросить фильтры',
+                                    onPressed: () {
+                                      ref
+                                          .read(
+                                            selectedGoalHorizonFilterProvider
+                                                .notifier,
+                                          )
+                                          .select(null);
+                                      ref
+                                          .read(
+                                            selectedGoalAreaFilterProvider
+                                                .notifier,
+                                          )
+                                          .select(null);
+                                      if (!showClosed &&
+                                          goals.every(
+                                            (g) =>
+                                                GoalStatus.fromValue(g.status)
+                                                    .isClosed,
+                                          )) {
+                                        ref
+                                            .read(
+                                              showClosedGoalsProvider.notifier,
+                                            )
+                                            .toggle();
+                                      }
+                                    },
+                                  ),
+                                ))
+                        : ListView.separated(
                             padding: EdgeInsets.symmetric(
                               horizontal: AppSpacing.pagePadding(isDesktop),
                               vertical: AppSpacing.lg,
@@ -402,15 +415,6 @@ class _GoalCard extends StatelessWidget {
                   ),
                 ),
               ),
-              if (summary.paceStatus != GoalPaceStatus.none &&
-                  summary.paceLabel.isNotEmpty) ...<Widget>[
-                const SizedBox(width: 8),
-                GoalPaceBadge(
-                  status: summary.paceStatus,
-                  label: summary.paceLabel,
-                  compact: true,
-                ),
-              ],
               const SizedBox(width: 10),
               Text(
                 '${summary.percent}%',
@@ -448,23 +452,34 @@ class _GoalCard extends StatelessWidget {
                   color: showOverdueDanger ? c.semanticDanger : c.textMuted,
                 ),
               ),
-              if (summary.breakdownLabel.isNotEmpty)
-                Text(
-                  summary.breakdownLabel,
-                  style: AppTypography.meta(c),
+              if (summary.paceStatus != GoalPaceStatus.none &&
+                  summary.paceLabel.isNotEmpty &&
+                  !status.isClosed)
+                GoalPaceBadge(
+                  status: summary.paceStatus,
+                  label: summary.paceLabel,
+                  compact: true,
                 ),
+              if (summary.breakdownLabel.isNotEmpty &&
+                  status != GoalStatus.achieved &&
+                  (summary.usedAutoCalculation ||
+                      goal.targetValue != 100 ||
+                      (goal.unit ?? '').trim().isNotEmpty))
+                Text(summary.breakdownLabel, style: AppTypography.meta(c)),
               if (area != null)
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   children: <Widget>[
                     ColorDot(token: area!.colorToken, size: 6),
                     const SizedBox(width: 5),
-                    Text(
+                    Flexible(child: Text(
                       area!.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: AppTypography.meta(c).copyWith(
                         color: c.textSecondary,
                       ),
-                    ),
+                    )),
                   ],
                 ),
               if (status != GoalStatus.active)

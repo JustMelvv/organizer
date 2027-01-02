@@ -135,6 +135,7 @@ Future<ProjectFilterConfig?> showProjectFilterPanel({
   bool showScopeFilters = false,
   bool showSectionDisplayToggles = true,
   bool showDateGroupingToggle = true,
+  bool showListGroupingToggles = true,
   String? Function(Task task)? sectionIdResolver,
   bool preserveSectionOrder = false,
 }) async {
@@ -229,6 +230,7 @@ Future<ProjectFilterConfig?> showProjectFilterPanel({
                   showScopeFilters: showScopeFilters,
                   showSectionDisplayToggles: showSectionDisplayToggles,
                   showDateGroupingToggle: showDateGroupingToggle,
+                  showListGroupingToggles: showListGroupingToggles,
                   projectTasks: projectTasks,
                   tagIdsByTask: tagIdsByTask,
                   today: today,
@@ -354,6 +356,7 @@ Future<ProjectFilterConfig?> showProjectFilterPanel({
                           showScopeFilters: showScopeFilters,
                           showSectionDisplayToggles: showSectionDisplayToggles,
                           showDateGroupingToggle: showDateGroupingToggle,
+                          showListGroupingToggles: showListGroupingToggles,
                           projectTasks: projectTasks,
                           tagIdsByTask: tagIdsByTask,
                           today: today,
@@ -398,6 +401,7 @@ class ProjectFilterPanel extends StatefulWidget {
   final bool showScopeFilters;
   final bool showSectionDisplayToggles;
   final bool showDateGroupingToggle;
+  final bool showListGroupingToggles;
   final List<Task> projectTasks;
   final Map<String, Set<String>> tagIdsByTask;
   final LocalDate today;
@@ -422,6 +426,7 @@ class ProjectFilterPanel extends StatefulWidget {
     this.showScopeFilters = false,
     this.showSectionDisplayToggles = true,
     this.showDateGroupingToggle = true,
+    this.showListGroupingToggles = true,
     required this.projectTasks,
     required this.tagIdsByTask,
     required this.today,
@@ -930,7 +935,8 @@ class _ProjectFilterPanelState extends State<ProjectFilterPanel> {
                 () => _draft = _draft.copyWith(showCompleted: v),
               ),
             ),
-            if (widget.showDateGroupingToggle) ...<Widget>[
+            if (widget.showDateGroupingToggle &&
+                widget.showListGroupingToggles) ...<Widget>[
               const SizedBox(height: 6),
               _FilterSwitchRow(
                 key: const ValueKey<String>('filter_toggle_group_by_date'),
@@ -942,19 +948,21 @@ class _ProjectFilterPanelState extends State<ProjectFilterPanel> {
               ),
             ],
             if (widget.showSectionDisplayToggles) ...<Widget>[
-              const SizedBox(height: 6),
-              _FilterSwitchRow(
-                key: const ValueKey<String>(
-                  'filter_toggle_group_by_sections',
-                ),
-                label: 'Отображать по секциям',
-                value: _draft.groupBySections,
-                onChanged: (v) => setState(
-                  () => _draft = _draft.copyWith(
-                    groupBySections: v,
+              if (widget.showListGroupingToggles) ...<Widget>[
+                const SizedBox(height: 6),
+                _FilterSwitchRow(
+                  key: const ValueKey<String>(
+                    'filter_toggle_group_by_sections',
+                  ),
+                  label: 'Отображать по секциям',
+                  value: _draft.groupBySections,
+                  onChanged: (v) => setState(
+                    () => _draft = _draft.copyWith(
+                      groupBySections: v,
+                    ),
                   ),
                 ),
-              ),
+              ],
               const SizedBox(height: 6),
               _FilterSwitchRow(
                 key: const ValueKey<String>(
@@ -962,7 +970,9 @@ class _ProjectFilterPanelState extends State<ProjectFilterPanel> {
                 ),
                 label: 'Показывать пустые секции',
                 value: _draft.showEmptySections,
-                enabled: _draft.groupBySections,
+                enabled: widget.showListGroupingToggles
+                    ? _draft.groupBySections
+                    : true,
                 onChanged: (v) => setState(
                   () => _draft = _draft.copyWith(
                     showEmptySections: v,

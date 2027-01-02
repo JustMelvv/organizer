@@ -34,19 +34,14 @@ class ScreenHeader extends StatelessWidget {
 
     return Container(
       padding: EdgeInsets.fromLTRB(
+        isMobile ? AppSpacing.sm : hPad,
+        isMobile ? AppSpacing.sm : AppSpacing.lg,
         hPad,
-        isMobile ? AppSpacing.md : AppSpacing.lg,
-        hPad,
-        AppSpacing.md,
+        isMobile ? AppSpacing.sm : AppSpacing.md,
       ),
       decoration: BoxDecoration(
         color: c.bgCanvas,
-        border: Border(
-          bottom: BorderSide(
-            color: c.borderSubtle,
-            width: 1,
-          ),
-        ),
+        border: Border(bottom: BorderSide(color: c.borderSubtle, width: 1)),
       ),
       child: Row(
         children: <Widget>[
@@ -54,17 +49,21 @@ class ScreenHeader extends StatelessWidget {
             AppIconButton(
               icon: Icons.arrow_back_rounded,
               tooltip: 'Назад',
+              backgroundColor: Colors.transparent,
+              borderColor: Colors.transparent,
               onPressed: onBack!,
             ),
-            const SizedBox(width: AppSpacing.md),
+            const SizedBox(width: AppSpacing.sm),
           ] else if (isMobile &&
               Scaffold.maybeOf(context)?.hasDrawer == true) ...<Widget>[
             AppIconButton(
               icon: Icons.menu_rounded,
               tooltip: 'Меню',
+              backgroundColor: Colors.transparent,
+              borderColor: Colors.transparent,
               onPressed: () => Scaffold.of(context).openDrawer(),
             ),
-            const SizedBox(width: AppSpacing.md),
+            const SizedBox(width: AppSpacing.sm),
           ],
           Expanded(
             child: Column(
@@ -74,11 +73,12 @@ class ScreenHeader extends StatelessWidget {
                 if (onTitleTap != null)
                   Semantics(
                     button: true,
-                    label: 'Выбрать раздел: $title',
+                    hint: 'Выбрать раздел',
                     child: InkWell(
                       onTap: onTitleTap,
-                      borderRadius:
-                          BorderRadius.circular(AppSpacing.radiusControl),
+                      borderRadius: BorderRadius.circular(
+                        AppSpacing.radiusControl,
+                      ),
                       child: Padding(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 2,
@@ -96,9 +96,8 @@ class ScreenHeader extends StatelessWidget {
                                 title,
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
-                                style: AppTypography.screenTitle(c).copyWith(
-                                  fontSize: isMobile ? 18.0 : null,
-                                ),
+                                style: AppTypography.screenTitle(c)
+                                    .copyWith(fontSize: isMobile ? 18.0 : null),
                               ),
                             ),
                             const SizedBox(width: 4),
@@ -113,24 +112,26 @@ class ScreenHeader extends StatelessWidget {
                     ),
                   )
                 else
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      if (titleLeading != null) ...<Widget>[
-                        titleLeading!,
-                        const SizedBox(width: 8),
-                      ],
-                      Flexible(
-                        child: Text(
-                          title,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: AppTypography.screenTitle(c).copyWith(
-                            fontSize: isMobile ? 18.0 : null,
+                  Semantics(
+                    header: true,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        if (titleLeading != null) ...<Widget>[
+                          titleLeading!,
+                          const SizedBox(width: 8),
+                        ],
+                        Flexible(
+                          child: Text(
+                            title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTypography.screenTitle(c)
+                                .copyWith(fontSize: isMobile ? 18.0 : null),
                           ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 if (subtitle != null) ...<Widget>[
                   const SizedBox(height: 2),

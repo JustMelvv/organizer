@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -752,10 +753,9 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                 scopeFilter.groupByDate
             ? LocalDate.tryParse(t.scheduledDate)
             : null,
-        onToggleComplete: () {
-          if (activeProject != null && !projectAccess.canEdit) return;
-          repo.toggleTaskCompletion(t, today: today);
-        },
+        onToggleComplete: activeProject != null && !projectAccess.canEdit
+            ? null
+            : () => repo.toggleTaskCompletion(t, today: today),
         onTap: () => _openTask(t.id, _canShowSideInspector),
         onDoubleTap: _canShowSideInspector
             ? () => _openTaskFullScreen(t.id, _canShowSideInspector)
@@ -966,13 +966,17 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
         final rawProjectTasks = allTasks
             .where((t) => t.projectId == activeProject.id)
             .toList(growable: false);
+        final initialProjectFilter = viewMode == TaskViewMode.kanban
+            ? projectFilter.copyWith(groupBySections: isKanbanBySection)
+            : projectFilter;
         final result = await showProjectFilterPanel(
           context: context,
           layerLink: _filterLayerLink,
           isDesktop: isDesktop,
-          initialConfig: projectFilter,
+          initialConfig: initialProjectFilter,
           projectSections: projectSections,
           tags: tags,
+          showListGroupingToggles: !isTableMode,
           projectTasks: rawProjectTasks,
           tagIdsByTask: tagIdsByTask,
           today: today,
@@ -985,9 +989,21 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
         if (!mounted) return;
         setState(() => _isFilterPopoverOpen = false);
         if (result != null) {
-          ref
-              .read(projectFiltersProvider.notifier)
-              .setFor(activeProject.id, result);
+          if (viewMode == TaskViewMode.kanban) {
+            ref.read(uiPrefsProvider.notifier).setKanbanGrouping(
+                  result.groupBySections ? 'bySection' : 'byStatus',
+                );
+            ref.read(projectFiltersProvider.notifier).setFor(
+                  activeProject.id,
+                  result.copyWith(
+                    groupBySections: projectFilter.groupBySections,
+                  ),
+                );
+          } else {
+            ref
+                .read(projectFiltersProvider.notifier)
+                .setFor(activeProject.id, result);
+          }
         }
         return;
       }
@@ -1012,6 +1028,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
           initialConfig: areaFilter,
           projectSections: areaSections,
           tags: tags,
+          showListGroupingToggles: !isTableMode,
           projectTasks: rawAreaTasks,
           tagIdsByTask: tagIdsByTask,
           today: today,
@@ -1051,6 +1068,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
         showScopeFilters: true,
         showSectionDisplayToggles: false,
         showDateGroupingToggle: scope.kind != TaskScopeKind.inbox,
+        showListGroupingToggles: !isTableMode,
         projectTasks: generalScopeOrgTasks,
         tagIdsByTask: tagIdsByTask,
         today: today,
@@ -1070,11 +1088,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
     }
 
     void handleViewAction(String value) {
-      if (value == 'toggle_kanban_sections' && activeProject != null) {
-        ref
-            .read(uiPrefsProvider.notifier)
-            .setKanbanGrouping(isKanbanBySection ? 'byStatus' : 'bySection');
-      } else if (value.startsWith('status:') &&
+      if (value.startsWith('status:') &&
           activeProject != null &&
           projectVisibleStatuses != null) {
         final statusVal = value.substring(7);
@@ -1096,30 +1110,9 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
       }
     }
 
-    // Notice: "Показывать готовые" moved to Filters panel; "Секции по статусам"
-    // is removed from List view (§4).
+    // Notice: "Показывать готовые" and "Отображать по секциям" live in Filters.
     final viewMenuItems = <PopupMenuEntry<String>>[
       if (activeProject != null && viewMode == TaskViewMode.kanban)
-        PopupMenuItem<String>(
-          value: 'toggle_kanban_sections',
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              Icon(
-                isKanbanBySection
-                    ? Icons.check_box_rounded
-                    : Icons.check_box_outline_blank_rounded,
-                size: 16,
-                color: isKanbanBySection ? c.accentPrimary : c.textSecondary,
-              ),
-              const SizedBox(width: 8),
-              Text('По секциям', style: AppTypography.bodyDesktop(c)),
-            ],
-          ),
-        ),
-      if (activeProject != null &&
-          viewMode == TaskViewMode.kanban) ...<PopupMenuEntry<String>>[
-        const PopupMenuDivider(),
         for (final st in TaskStatus.values)
           PopupMenuItem<String>(
             value: 'status:${st.value}',
@@ -1140,10 +1133,11 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
               ],
             ),
           ),
-      ],
     ];
 
-    final controlBoxSize = isDesktop ? AppSpacing.controlHeightSm : 36.0;
+    final controlBoxSize = isDesktop
+        ? AppSpacing.controlHeightSm
+        : AppSpacing.touchTargetMobile;
     final controlGlyphSize = isDesktop ? 17.0 : 18.0;
 
     final moreMenuButton = AppPopupMenuButton<String>(
@@ -1151,7 +1145,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
       tooltip: 'Ещё',
       padding: EdgeInsets.zero,
       onSelected: (action) {
-        if (action.startsWith('toggle_') || action.startsWith('status:')) {
+        if (action.startsWith('status:')) {
           handleViewAction(action);
           return;
         }
@@ -1165,7 +1159,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
           case 'edit_project':
             editProjectPrompt();
           case 'project_notifications':
-            if (activeProject != null) {
+            if (activeProject != null && activeProject.isMultiwork) {
               showProjectNotificationSettingsDialog(
                 context,
                 project: activeProject,
@@ -1258,13 +1252,14 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
               style: AppTypography.bodyDesktop(c),
             ),
           ),
-          PopupMenuItem<String>(
-            value: 'project_notifications',
-            child: Text(
-              'Уведомления…',
-              style: AppTypography.bodyDesktop(c),
+          if (activeProject.isMultiwork)
+            PopupMenuItem<String>(
+              value: 'project_notifications',
+              child: Text(
+                'Уведомления…',
+                style: AppTypography.bodyDesktop(c),
+              ),
             ),
-          ),
           PopupMenuItem<String>(
             value: 'delete_project',
             child: Text(
@@ -1340,7 +1335,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
     final showBottomCaptureBar = viewMode != TaskViewMode.calendar &&
         !(isTableMode && selectionActive);
 
-    final listContent = Stack(
+    Widget buildListContent(bool compactEditing, double height) => Stack(
       children: <Widget>[
         Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1355,7 +1350,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                     .selectAll(),
                 onClose: _clearSelection,
               )
-            else
+            else if (!compactEditing)
               ScreenHeader(
                 title: scopeTitle,
                 titleLeading: titleDot,
@@ -1368,6 +1363,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                 trailing: trailingActions,
               ),
             // View mode switcher bar
+            if (!compactEditing)
             Container(
               padding: EdgeInsets.symmetric(
                 horizontal: AppSpacing.pagePadding(isDesktop),
@@ -1570,17 +1566,9 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                                 : EmptyState(
                                     icon: Icons.check_box_outlined,
                                     title: 'Нет задач в разделе «$scopeTitle»',
-                                    description: 'Нажмите «Новая задача».',
-                                    action: AppButton(
-                                      label: 'Новая задача',
-                                      variant: AppButtonVariant.primary,
-                                      onPressed: () => _openScopedQuickCapture(
-                                        scope: scope,
-                                        areaById: areaById,
-                                        projectById: projectById,
-                                        today: today,
-                                      ),
-                                    ),
+                                    description: scope.kind == TaskScopeKind.inbox
+                                        ? 'Здесь собираются задачи без даты и проекта.'
+                                        : 'Добавьте задачу в поле внизу.',
                                   ))
                             : _buildGroupedList(
                                 scope: scope,
@@ -1611,31 +1599,32 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
                         : null,
                   ),
                 TaskViewMode.calendar => TaskCalendarView(
-                    showCompleted: effectiveShowCompleted,
-                    tasks: globalOrOrgTasks,
-                    areaById: areaById,
-                    projectById: projectById,
-                    subtasksByTask: subtasksByTask,
-                    tagsByTask: tagsByTask,
-                    today: today,
-                    autoUrgentDays: autoUrgentDays,
-                    selectedTaskId: selectedTaskId,
-                    isDesktop: isDesktop,
-                    onOpenTask: (id) => _openTask(id, _canShowSideInspector),
-                    onOpenTaskFullScreen: _canShowSideInspector
-                        ? (id) => _openTaskFullScreen(id, _canShowSideInspector)
-                        : null,
-                    onQuickCreateForDate: (LocalDate date) {
-                      _openScopedQuickCapture(
-                        scope: scope,
-                        areaById: areaById,
-                        projectById: projectById,
-                        today: today,
-                        dateOverride: date,
-                        source: 'calendar',
-                      );
-                    },
-                  ),
+                  canCreate: activeProject == null || projectAccess.canCreate,
+                  showCompleted: effectiveShowCompleted,
+                  tasks: globalOrOrgTasks,
+                  areaById: areaById,
+                  projectById: projectById,
+                  subtasksByTask: subtasksByTask,
+                  tagsByTask: tagsByTask,
+                  today: today,
+                  autoUrgentDays: autoUrgentDays,
+                  selectedTaskId: selectedTaskId,
+                  isDesktop: isDesktop,
+                  onOpenTask: (id) => _openTask(id, _canShowSideInspector),
+                  onOpenTaskFullScreen: _canShowSideInspector
+                      ? (id) => _openTaskFullScreen(id, _canShowSideInspector)
+                      : null,
+                  onQuickCreateForDate: (LocalDate date) {
+                    _openScopedQuickCapture(
+                      scope: scope,
+                      areaById: areaById,
+                      projectById: projectById,
+                      today: today,
+                      dateOverride: date,
+                      source: 'calendar',
+                    );
+                  },
+                ),
                 TaskViewMode.table => TaskTableView(
                     allTasks: globalOrOrgTasks,
                     areas: areas,
@@ -1668,19 +1657,27 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
             ),
             // Upgraded bottom Quick Capture bar on List, Kanban & Table (hidden on Calendar & during Table bulk selection)
             if (showBottomCaptureBar)
-              QuickCaptureInput(
-                initialContext: CaptureContext(
-                  scheduledDate:
-                      scope.kind == TaskScopeKind.upcoming ? today : null,
-                  projectId: activeProject?.id,
-                  projectName: activeProject?.name,
-                  areaId: activeArea?.id,
-                  areaName: activeArea?.name,
-                  source: 'tasks_bar',
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: math.max(76, height - (compactEditing ? 70 : 214)),
                 ),
-                hintText: '+ Добавить в «$scopeTitle»',
-                enabled: activeProject == null || projectAccess.canCreate,
-                disabledReason: 'Нет права «Создаёт»',
+                child: QuickCaptureInput(
+                  initialContext: CaptureContext(
+                    scheduledDate: scope.kind == TaskScopeKind.upcoming
+                        ? today
+                        : null,
+                    projectId: activeProject?.id,
+                    projectName: activeProject?.name,
+                    areaId: activeArea?.id,
+                    areaName: activeArea?.name,
+                    source: 'tasks_bar',
+                  ),
+                  hintText: isDesktop
+                      ? 'Добавить в «$scopeTitle»'
+                      : 'Новая задача',
+                  enabled: activeProject == null || projectAccess.canCreate,
+                  disabledReason: 'Только чтение',
+                ),
               ),
           ],
         ),
@@ -1742,7 +1739,13 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
             },
           ),
         },
-        child: listContent,
+        // Scaffold has already subtracted the keyboard and bottom navigation.
+        child: LayoutBuilder(
+          builder: (_, bounds) => buildListContent(
+            !isDesktop && bounds.maxHeight < 280,
+            bounds.maxHeight,
+          ),
+        ),
       ),
     );
 
@@ -1821,13 +1824,14 @@ class _TasksScreenState extends ConsumerState<TasksScreen> {
     if (scope.kind != TaskScopeKind.inbox && groupByDate) {
       final dateGroups = _groupTasksByDate(tasks);
       final itemBuilders = <Widget Function()>[
-        for (final group in dateGroups) ...<Widget Function()>[
-          () => _GroupHeader(
-                title: group.title,
-                count: group.tasks.length,
-              ),
-          for (final t in group.tasks) () => tileBuilder(t),
-          () => const SizedBox(height: 12),
+        for (var i = 0; i < dateGroups.length; i++) ...<Widget Function()>[
+          if (i > 0) () => const SizedBox(height: 12),
+          if (dateGroups[i].title.isNotEmpty)
+            () => _GroupHeader(
+                  title: dateGroups[i].title,
+                  count: dateGroups[i].tasks.length,
+                ),
+          for (final t in dateGroups[i].tasks) () => tileBuilder(t),
         ],
       ];
       return ListView.builder(
@@ -2024,11 +2028,15 @@ class _ProjectSectionList extends StatelessWidget {
           for (var i = 0; i < flat.length; i++) flat[i].id: i,
         };
         final items = <Widget Function()>[
-          for (final dg in dateGroups) ...<Widget Function()>[
-            () => _GroupHeader(title: dg.title, count: dg.tasks.length),
-            for (final t in dg.tasks)
+          for (var i = 0; i < dateGroups.length; i++) ...<Widget Function()>[
+            if (i > 0) () => const SizedBox(height: 12),
+            if (dateGroups[i].title.isNotEmpty)
+              () => _GroupHeader(
+                    title: dateGroups[i].title,
+                    count: dateGroups[i].tasks.length,
+                  ),
+            for (final t in dateGroups[i].tasks)
               () => tileBuilder(t, flat, flatIndexById[t.id] ?? 0),
-            () => const SizedBox(height: 12),
           ],
         ];
         return ListView.builder(
@@ -2057,14 +2065,20 @@ class _ProjectSectionList extends StatelessWidget {
       final entries = <Widget Function()>[];
       if (filter.groupByDate) {
         final dateGroups = _groupTasksByDate(sectionTasks);
-        for (final dg in dateGroups) {
-          entries.add(
-            () => _GroupHeader(
-              title: dg.title,
-              count: dg.tasks.length,
-              compact: compactHeaders,
-            ),
-          );
+        for (var i = 0; i < dateGroups.length; i++) {
+          final dg = dateGroups[i];
+          if (i > 0 && dg.title.isEmpty) {
+            entries.add(() => const SizedBox(height: 8));
+          }
+          if (dg.title.isNotEmpty) {
+            entries.add(
+              () => _GroupHeader(
+                title: dg.title,
+                count: dg.tasks.length,
+                compact: compactHeaders,
+              ),
+            );
+          }
           for (final task in dg.tasks) {
             final idx = flatIndexById[task.id] ?? 0;
             entries.add(() {
@@ -2383,10 +2397,14 @@ class _AreaSectionList extends StatelessWidget {
       if (filter.groupByDate) {
         final dateGroups = _groupTasksByDate(flat);
         final items = <Widget Function()>[
-          for (final dg in dateGroups) ...<Widget Function()>[
-            () => _GroupHeader(title: dg.title, count: dg.tasks.length),
-            for (final t in dg.tasks) () => tileBuilder(t),
-            () => const SizedBox(height: 12),
+          for (var i = 0; i < dateGroups.length; i++) ...<Widget Function()>[
+            if (i > 0) () => const SizedBox(height: 12),
+            if (dateGroups[i].title.isNotEmpty)
+              () => _GroupHeader(
+                    title: dateGroups[i].title,
+                    count: dateGroups[i].tasks.length,
+                  ),
+            for (final t in dateGroups[i].tasks) () => tileBuilder(t),
           ],
         ];
         return ListView.builder(
@@ -2414,14 +2432,20 @@ class _AreaSectionList extends StatelessWidget {
       final entries = <Widget Function()>[];
       if (filter.groupByDate) {
         final dateGroups = _groupTasksByDate(sectionTasks);
-        for (final dg in dateGroups) {
-          entries.add(
-            () => _GroupHeader(
-              title: dg.title,
-              count: dg.tasks.length,
-              compact: compactHeaders,
-            ),
-          );
+        for (var i = 0; i < dateGroups.length; i++) {
+          final dg = dateGroups[i];
+          if (i > 0 && dg.title.isEmpty) {
+            entries.add(() => const SizedBox(height: 8));
+          }
+          if (dg.title.isNotEmpty) {
+            entries.add(
+              () => _GroupHeader(
+                title: dg.title,
+                count: dg.tasks.length,
+                compact: compactHeaders,
+              ),
+            );
+          }
           for (final task in dg.tasks) {
             final idx = flatIndexById[task.id] ?? 0;
             entries.add(() {
@@ -2992,7 +3016,13 @@ class _ViewModeBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final barHeight = compactMobile ? 42.0 : AppSpacing.controlHeightSm;
+    final barHeight = compactMobile
+        ? AppSpacing.touchTargetMobile + 6
+        : AppSpacing.controlHeightSm;
+    final twoRows =
+        compactMobile &&
+        MediaQuery.sizeOf(context).width - 2 * AppSpacing.pagePadding(false) <
+            MediaQuery.textScalerOf(context).scale(275);
     return Container(
       constraints: BoxConstraints(minHeight: barHeight),
       padding: const EdgeInsets.all(2),
@@ -3001,90 +3031,125 @@ class _ViewModeBar extends StatelessWidget {
         borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
         border: Border.all(color: c.borderSubtle, width: 1),
       ),
-      child: Row(
-        mainAxisSize: compactMobile ? MainAxisSize.max : MainAxisSize.min,
-        children: <Widget>[
-          for (final mode in modes)
-            Builder(
-              builder: (_) {
-                final child = DragTarget<TaskViewMode>(
-                  onWillAcceptWithDetails: (details) => details.data != mode,
-                  onAcceptWithDetails: (details) =>
-                      onReorder(details.data, mode),
-                  builder: (ctx, candidateData, _) {
-                    final tab = AnimatedContainer(
-                      duration: AppSpacing.anim(context),
-                      curve: AppSpacing.animCurve,
-                      constraints: BoxConstraints(minHeight: barHeight - 6),
-                      alignment: Alignment.center,
-                      padding: EdgeInsets.symmetric(
-                        horizontal: compactMobile ? 4 : 10,
-                      ),
-                      decoration: BoxDecoration(
-                        color: candidateData.isNotEmpty
-                            ? c.accentPrimary.withValues(alpha: 0.16)
-                            : (current == mode
-                                ? (c.isLight ? c.bgCanvas : c.bgSurface3)
-                                : c.bgSurface3.withValues(alpha: 0)),
-                        borderRadius: BorderRadius.circular(6),
-                        border: current == mode &&
-                                candidateData.isEmpty &&
-                                c.isLight
-                            ? Border.all(color: c.borderSubtle, width: 1)
-                            : null,
-                      ),
-                      child: Text(
-                        mode.label,
-                        maxLines: 1,
-                        softWrap: false,
-                        overflow: TextOverflow.ellipsis,
-                        style: AppTypography.meta(c).copyWith(
-                          fontSize: compactMobile ? 11.5 : 12.0,
-                          color:
-                              current == mode ? c.textPrimary : c.textSecondary,
-                        ),
-                      ),
-                    );
-                    return LongPressDraggable<TaskViewMode>(
-                      data: mode,
-                      delay: PlatformInfo.isMobile
-                          ? const Duration(milliseconds: 520)
-                          : const Duration(milliseconds: 280),
-                      onDragStarted: () => HapticFeedback.selectionClick(),
-                      feedback: Material(
-                        color: Colors.transparent,
-                        child: Container(
-                          height: barHeight - 4,
-                          alignment: Alignment.center,
-                          padding: const EdgeInsets.symmetric(horizontal: 10),
-                          decoration: BoxDecoration(
-                            color: c.bgSurface3,
-                            borderRadius: BorderRadius.circular(6),
-                            border: Border.all(
-                              color: c.accentPrimary,
-                              width: 1,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final group
+              in twoRows ? [modes.take(2), modes.skip(2)] : [modes])
+            Row(
+              mainAxisSize: compactMobile ? MainAxisSize.max : MainAxisSize.min,
+              children: <Widget>[
+                for (final mode in group)
+                  Builder(
+                    builder: (_) {
+                      final child = DragTarget<TaskViewMode>(
+                        onWillAcceptWithDetails: (details) =>
+                            details.data != mode,
+                        onAcceptWithDetails: (details) =>
+                            onReorder(details.data, mode),
+                        builder: (ctx, candidateData, _) {
+                          final tab = AnimatedContainer(
+                            duration: AppSpacing.anim(context),
+                            curve: AppSpacing.animCurve,
+                            constraints: BoxConstraints(
+                              minHeight: barHeight - 6,
                             ),
-                          ),
-                          child: Text(
-                            mode.label,
-                            maxLines: 1,
-                            softWrap: false,
-                            style: AppTypography.meta(c)
-                                .copyWith(color: c.textPrimary),
-                          ),
-                        ),
-                      ),
-                      childWhenDragging: Opacity(opacity: 0.35, child: tab),
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: () => onSelect(mode),
-                        child: tab,
-                      ),
-                    );
-                  },
-                );
-                return compactMobile ? Expanded(child: child) : child;
-              },
+                            alignment: Alignment.center,
+                            padding: EdgeInsets.symmetric(
+                              horizontal: compactMobile ? 4 : 10,
+                            ),
+                            decoration: BoxDecoration(
+                              color: candidateData.isNotEmpty
+                                  ? c.accentPrimary.withValues(alpha: 0.16)
+                                  : (current == mode
+                                        ? c.activeFill
+                                        : c.bgSurface3.withValues(alpha: 0)),
+                              borderRadius: BorderRadius.circular(6),
+                              border:
+                                  current == mode &&
+                                      candidateData.isEmpty &&
+                                      c.isLight
+                                  ? Border.all(color: c.borderSubtle, width: 1)
+                                  : null,
+                            ),
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                mode.label,
+                                maxLines: 1,
+                                softWrap: false,
+                                overflow: TextOverflow.ellipsis,
+                                style: AppTypography.meta(c).copyWith(
+                                  fontSize: 13,
+                                  fontWeight: current == mode
+                                      ? FontWeight.w600
+                                      : FontWeight.w400,
+                                  color: current == mode
+                                      ? c.textPrimary
+                                      : c.textSecondary,
+                                ),
+                              ),
+                            ),
+                          );
+                          return LongPressDraggable<TaskViewMode>(
+                            data: mode,
+                            delay: PlatformInfo.isMobile
+                                ? const Duration(milliseconds: 520)
+                                : const Duration(milliseconds: 280),
+                            onDragStarted: () =>
+                                HapticFeedback.selectionClick(),
+                            feedback: Material(
+                              color: Colors.transparent,
+                              child: Container(
+                                height: barHeight - 4,
+                                alignment: Alignment.center,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: c.bgSurface3,
+                                  borderRadius: BorderRadius.circular(6),
+                                  border: Border.all(
+                                    color: c.accentPrimary,
+                                    width: 1,
+                                  ),
+                                ),
+                                child: Text(
+                                  mode.label,
+                                  maxLines: 1,
+                                  softWrap: false,
+                                  style: AppTypography.meta(c)
+                                      .copyWith(color: c.textPrimary),
+                                ),
+                              ),
+                            ),
+                            childWhenDragging: Opacity(
+                              opacity: 0.35,
+                              child: tab,
+                            ),
+                            child: Semantics(
+                              button: true,
+                              selected: current == mode,
+                              child: InkWell(
+                                onTap: () => onSelect(mode),
+                                borderRadius: BorderRadius.circular(6),
+                                child: tab,
+                              ),
+                            ),
+                          );
+                        },
+                      );
+                      return compactMobile
+                          ? Expanded(
+                              flex: !twoRows && mode == TaskViewMode.calendar
+                                  ? 13
+                                  : 10,
+                              child: child,
+                            )
+                          : child;
+                    },
+                  ),
+              ],
             ),
         ],
       ),
@@ -3351,7 +3416,9 @@ List<({String key, String title, List<Task> tasks})> _groupTasksByDate(
 ) {
   final byDate = <String, List<Task>>{};
   for (final t in tasks) {
-    final key = t.scheduledDate ?? t.deadline ?? _noDateGroupKey;
+    final rawKey = t.scheduledDate ?? t.deadline;
+    final key =
+        LocalDate.tryParse(rawKey) != null ? rawKey! : _noDateGroupKey;
     byDate.putIfAbsent(key, () => <Task>[]).add(t);
   }
   final sortedKeys = byDate.keys.toList()
@@ -3366,8 +3433,8 @@ List<({String key, String title, List<Task> tasks})> _groupTasksByDate(
       (
         key: key,
         title: key == _noDateGroupKey
-            ? 'Без даты'
-            : (LocalDate.tryParse(key)?.formatFullRussian() ?? 'Без даты'),
+            ? ''
+            : (LocalDate.tryParse(key)?.formatFullRussian() ?? ''),
         tasks: byDate[key]!,
       ),
   ];

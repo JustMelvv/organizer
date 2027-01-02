@@ -23,7 +23,8 @@ class TaskRow extends StatefulWidget {
   final LocalDate? hideScheduledDateIf;
   final String? hideProjectId;
   final String? hideAreaId;
-  final VoidCallback onToggleComplete;
+  final VoidCallback? onToggleComplete;
+  final bool showOverdue;
   final VoidCallback onTap;
   final VoidCallback? onDoubleTap;
   final VoidCallback? onDelete;
@@ -32,6 +33,10 @@ class TaskRow extends StatefulWidget {
   final VoidCallback? onMoveToSection;
   final VoidCallback? onMoveUp;
   final VoidCallback? onMoveDown;
+
+  /// When true on desktop viewports, hides the trailing 3-dots overflow menu
+  /// until the row is hovered, the menu is open, or it receives keyboard focus.
+  final bool showOverflowOnHoverOnly;
 
   /// Kept for backward compatibility; multi-selection is Table-only.
   final bool showSelectionGutter;
@@ -51,6 +56,7 @@ class TaskRow extends StatefulWidget {
     this.autoUrgentDays = 2,
     this.selected = false,
     this.showUrgency = true,
+    this.showOverdue = true,
     this.hideScheduledDateIf,
     this.hideProjectId,
     this.hideAreaId,
@@ -58,6 +64,7 @@ class TaskRow extends StatefulWidget {
     this.onMoveToSection,
     this.onMoveUp,
     this.onMoveDown,
+    this.showOverflowOnHoverOnly = false,
     this.showSelectionGutter = false,
   });
 
@@ -67,6 +74,8 @@ class TaskRow extends StatefulWidget {
 
 class _TaskRowState extends State<TaskRow> with SingleTickerProviderStateMixin {
   bool _hovered = false;
+  bool _menuOpen = false;
+  bool _overflowFocused = false;
   late final AnimationController _hoverCtrl;
   late final CurvedAnimation _hoverCurve;
 
@@ -106,6 +115,9 @@ class _TaskRowState extends State<TaskRow> with SingleTickerProviderStateMixin {
           reduced ? Duration.zero : const Duration(milliseconds: 160);
       _hoverCtrl.reverse();
     }
+    if (widget.showOverflowOnHoverOnly && mounted) {
+      setState(() {});
+    }
   }
 
   bool get _hasOverflowMenu =>
@@ -118,6 +130,8 @@ class _TaskRowState extends State<TaskRow> with SingleTickerProviderStateMixin {
   Widget build(BuildContext context) {
     final c = context.colors;
     final status = TaskStatus.fromValue(widget.task.status);
+    final mobile =
+        MediaQuery.sizeOf(context).width < AppSpacing.desktopBreakpoint;
     final isClosed = status.isClosed;
     final autoUrgent = TaskUrgencyHelper.isAutoUrgent(
       widget.task,
@@ -155,38 +169,24 @@ class _TaskRowState extends State<TaskRow> with SingleTickerProviderStateMixin {
     final noBorder = c.borderSubtle.withValues(alpha: 0.0);
     final rowRadius = BorderRadius.circular(AppSpacing.radiusControl);
 
-    final titleColor =
-        !widget.task.isEvent && isClosed ? c.textMuted : c.textPrimary;
-
-    final overflowMenuWidget = _hasOverflowMenu
-        ? SizedBox(
-            width: 28,
-            height: 22,
-            child: Padding(
-              padding: const EdgeInsets.only(left: 4),
-              child: AnimatedBuilder(
-                animation: _hoverCurve,
-                child: _buildOverflowMenu(c),
-                builder: (_, child) => IgnorePointer(
-                  ignoring: !_hovered && _hoverCurve.value < 0.01,
-                  child: Opacity(
-                    opacity: _hoverCurve.value,
-                    child: child,
-                  ),
-                ),
-              ),
-            ),
-          )
-        : null;
+    final titleColor = !widget.task.isEvent && isClosed
+        ? c.textMuted
+        : c.textPrimary;
 
     final rowContent = Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+      padding: mobile
+          ? EdgeInsets.zero
+          : const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: mobile
+            ? CrossAxisAlignment.center
+            : CrossAxisAlignment.start,
         children: <Widget>[
           if (widget.task.isEvent)
             Padding(
-              padding: const EdgeInsets.only(top: 1),
+              padding: mobile
+                  ? const EdgeInsets.all(15)
+                  : const EdgeInsets.only(top: 1),
               child: Icon(
                 Icons.event_rounded,
                 size: 18,
@@ -198,12 +198,18 @@ class _TaskRowState extends State<TaskRow> with SingleTickerProviderStateMixin {
               padding: const EdgeInsets.only(top: 1),
               child: AppCheckbox(
                 value: isClosed,
-                onChanged: (_) => widget.onToggleComplete(),
+                semanticLabel: widget.task.title,
+                expandTarget: true,
+                onChanged: widget.onToggleComplete == null
+                    ? null
+                    : (_) => widget.onToggleComplete!(),
               ),
             ),
-          const SizedBox(width: 10),
+          if (!mobile) const SizedBox(width: 10),
           Expanded(
-            child: Column(
+            child: Padding(
+              padding: EdgeInsets.symmetric(vertical: mobile ? 8 : 0),
+              child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
                 Row(
@@ -211,9 +217,9 @@ class _TaskRowState extends State<TaskRow> with SingleTickerProviderStateMixin {
                     Expanded(
                       child: Text(
                         widget.task.title,
-                        maxLines: 2,
+                        maxLines: mobile ? 3 : 2,
                         overflow: TextOverflow.ellipsis,
-                        style: AppTypography.bodyDesktop(c).copyWith(
+                        style: (mobile ? AppTypography.bodyMobile(c) : AppTypography.bodyDesktop(c)).copyWith(
                           color: titleColor,
                           decoration: !widget.task.isEvent && isClosed
                               ? TextDecoration.lineThrough
@@ -281,11 +287,11 @@ class _TaskRowState extends State<TaskRow> with SingleTickerProviderStateMixin {
                               ? c.semanticDanger
                               : c.textSecondary,
                         ),
-                      if (isOverdueNow)
+                      if (isOverdueNow && widget.showOverdue)
                         _DateChip(
                           icon: Icons.warning_amber_rounded,
                           label: 'Просрочено',
-                          color: c.textMuted,
+                          color: c.semanticDanger,
                         ),
                       if (widget.subtaskTotal > 0)
                         Row(
@@ -326,9 +332,10 @@ class _TaskRowState extends State<TaskRow> with SingleTickerProviderStateMixin {
                   ),
                 ],
               ],
+              ),
             ),
           ),
-          ?overflowMenuWidget,
+          if (_hasOverflowMenu) _buildOverflowMenu(c, mobile),
         ],
       ),
     );
@@ -341,7 +348,6 @@ class _TaskRowState extends State<TaskRow> with SingleTickerProviderStateMixin {
           onEnter: (_) => _setHovered(true),
           onExit: (_) => _setHovered(false),
           child: InstantDoubleTapDetector(
-            behavior: HitTestBehavior.opaque,
             onTap: widget.onTap,
             onDoubleTap: widget.onDoubleTap,
             child: AnimatedBuilder(
@@ -369,108 +375,174 @@ class _TaskRowState extends State<TaskRow> with SingleTickerProviderStateMixin {
     );
   }
 
-  Widget _buildOverflowMenu(AppColors c) {
-    return AppPopupMenuButton<String>(
-      color: c.cardSurface,
-      tooltip: 'Ещё',
-      padding: EdgeInsets.zero,
-      onSelected: (action) {
-        switch (action) {
-          case 'move_section':
-            widget.onMoveToSection?.call();
-          case 'move_up':
-            widget.onMoveUp?.call();
-          case 'move_down':
-            widget.onMoveDown?.call();
-          case 'delete':
-            widget.onDelete?.call();
+  Widget _buildOverflowMenu(AppColors c, bool mobile) {
+    void handleSelected(String action) {
+      if (_menuOpen && mounted) {
+        setState(() => _menuOpen = false);
+      }
+      switch (action) {
+        case 'move_section':
+          widget.onMoveToSection?.call();
+        case 'move_up':
+          widget.onMoveUp?.call();
+        case 'move_down':
+          widget.onMoveDown?.call();
+        case 'delete':
+          widget.onDelete?.call();
+      }
+    }
+
+    List<PopupMenuEntry<String>> buildItems(BuildContext _) =>
+        <PopupMenuEntry<String>>[
+          if (widget.onMoveToSection != null)
+            PopupMenuItem<String>(
+              value: 'move_section',
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Icon(
+                    Icons.drive_file_move_outlined,
+                    size: 16,
+                    color: c.textSecondary,
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    'Переместить в секцию…',
+                    style: AppTypography.bodyDesktop(c),
+                  ),
+                ],
+              ),
+            ),
+          if (widget.onMoveUp != null)
+            PopupMenuItem<String>(
+              value: 'move_up',
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Icon(
+                    Icons.arrow_upward_rounded,
+                    size: 16,
+                    color: c.textSecondary,
+                  ),
+                  const SizedBox(width: 8),
+                  Text('Выше', style: AppTypography.bodyDesktop(c)),
+                ],
+              ),
+            ),
+          if (widget.onMoveDown != null)
+            PopupMenuItem<String>(
+              value: 'move_down',
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Icon(
+                    Icons.arrow_downward_rounded,
+                    size: 16,
+                    color: c.textSecondary,
+                  ),
+                  const SizedBox(width: 8),
+                  Text('Ниже', style: AppTypography.bodyDesktop(c)),
+                ],
+              ),
+            ),
+          if (widget.onDelete != null) ...<PopupMenuEntry<String>>[
+            if (widget.onMoveToSection != null ||
+                widget.onMoveUp != null ||
+                widget.onMoveDown != null)
+              const PopupMenuDivider(),
+            PopupMenuItem<String>(
+              value: 'delete',
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Icon(
+                    Icons.delete_outline_rounded,
+                    size: 16,
+                    color: c.semanticDanger,
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    'Удалить',
+                    style: AppTypography.bodyDesktop(c)
+                        .copyWith(color: c.semanticDanger),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ];
+
+    final menuChild = SizedBox(
+      width: mobile ? AppSpacing.touchTargetMobile : 28,
+      height: mobile ? AppSpacing.touchTargetMobile : 24,
+      child: Icon(
+        Icons.more_horiz_rounded,
+        size: mobile ? 20 : 16,
+        color: c.textMuted,
+      ),
+    );
+
+    if (!widget.showOverflowOnHoverOnly || mobile) {
+      return AppPopupMenuButton<String>(
+        color: c.cardSurface,
+        tooltip: 'Ещё',
+        padding: EdgeInsets.zero,
+        onSelected: handleSelected,
+        itemBuilder: buildItems,
+        child: menuChild,
+      );
+    }
+
+    final resolvedRadius = BorderRadius.circular(AppSpacing.radiusControl);
+    final isRevealed = _hovered || _menuOpen || _overflowFocused;
+    final menuButton = Focus(
+      canRequestFocus: false,
+      onFocusChange: (focused) {
+        final next =
+            focused &&
+            FocusManager.instance.highlightMode == FocusHighlightMode.traditional;
+        if (_overflowFocused != next && mounted) {
+          setState(() => _overflowFocused = next);
         }
       },
-      itemBuilder: (_) => <PopupMenuEntry<String>>[
-        if (widget.onMoveToSection != null)
-          PopupMenuItem<String>(
-            value: 'move_section',
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                Icon(
-                  Icons.drive_file_move_outlined,
-                  size: 16,
-                  color: c.textSecondary,
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  'Переместить в секцию…',
-                  style: AppTypography.bodyDesktop(c),
-                ),
-              ],
-            ),
-          ),
-        if (widget.onMoveUp != null)
-          PopupMenuItem<String>(
-            value: 'move_up',
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                Icon(
-                  Icons.arrow_upward_rounded,
-                  size: 16,
-                  color: c.textSecondary,
-                ),
-                const SizedBox(width: 8),
-                Text('Выше', style: AppTypography.bodyDesktop(c)),
-              ],
-            ),
-          ),
-        if (widget.onMoveDown != null)
-          PopupMenuItem<String>(
-            value: 'move_down',
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                Icon(
-                  Icons.arrow_downward_rounded,
-                  size: 16,
-                  color: c.textSecondary,
-                ),
-                const SizedBox(width: 8),
-                Text('Ниже', style: AppTypography.bodyDesktop(c)),
-              ],
-            ),
-          ),
-        if (widget.onDelete != null) ...<PopupMenuEntry<String>>[
-          if (widget.onMoveToSection != null ||
-              widget.onMoveUp != null ||
-              widget.onMoveDown != null)
-            const PopupMenuDivider(),
-          PopupMenuItem<String>(
-            value: 'delete',
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                Icon(
-                  Icons.delete_outline_rounded,
-                  size: 16,
-                  color: c.semanticDanger,
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  'Удалить',
-                  style: AppTypography.bodyDesktop(c)
-                      .copyWith(color: c.semanticDanger),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ],
-      child: SizedBox(
-        width: 24,
-        height: 22,
-        child: Icon(
-          Icons.more_horiz_rounded,
-          size: 16,
-          color: c.textSecondary,
+      child: Material(
+        type: MaterialType.transparency,
+        borderRadius: resolvedRadius,
+        clipBehavior: Clip.antiAlias,
+        child: PopupMenuButton<String>(
+          color: c.cardSurface,
+          tooltip: 'Ещё',
+          padding: EdgeInsets.zero,
+          borderRadius: resolvedRadius,
+          useRootNavigator: true,
+          position: PopupMenuPosition.under,
+          offset: const Offset(0, 4),
+          popUpAnimationStyle: AnimationStyle.noAnimation,
+          onOpened: () {
+            if (!_menuOpen && mounted) {
+              setState(() => _menuOpen = true);
+            }
+          },
+          onCanceled: () {
+            if (_menuOpen && mounted) {
+              setState(() => _menuOpen = false);
+            }
+          },
+          onSelected: handleSelected,
+          itemBuilder: buildItems,
+          child: menuChild,
+        ),
+      ),
+    );
+
+    return IgnorePointer(
+      ignoring: !isRevealed,
+      child: AnimatedBuilder(
+        animation: _hoverCurve,
+        child: menuButton,
+        builder: (_, child) => Opacity(
+          opacity: (_menuOpen || _overflowFocused) ? 1.0 : _hoverCurve.value,
+          child: child,
         ),
       ),
     );

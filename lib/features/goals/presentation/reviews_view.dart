@@ -77,21 +77,7 @@ class _ReviewsViewState extends ConsumerState<ReviewsView> {
   void dispose() {
     _autosaveTimer?.cancel();
     if (_dirty && _cachedRepo != null && _activePeriodKey.isNotEmpty) {
-      unawaited(
-        _cachedRepo!.upsertReview(
-          type: _activeType,
-          periodKey: _activePeriodKey,
-          periodStart: _activeStart,
-          periodEnd: _activeEnd,
-          winsMd: _winsCtrl.text,
-          challengesMd: _challengesCtrl.text,
-          lessonsMd: _lessonsCtrl.text,
-          nextFocusMd: _focusCtrl.text,
-          rating: _rating,
-          includeRating: true,
-          status: _activeStatus,
-        ),
-      );
+      unawaited(_flushDraftToRepo());
     }
     _winsCtrl.dispose();
     _challengesCtrl.dispose();
@@ -150,11 +136,29 @@ class _ReviewsViewState extends ConsumerState<ReviewsView> {
         includeRating: true,
         status: _activeStatus,
       );
-      if (snapshot.id != null) {
+      if (_draftCache[snapshot.id] ==
+          (
+            wins: snapshot.wins,
+            challenges: snapshot.challenges,
+            lessons: snapshot.lessons,
+            focus: snapshot.focus,
+            rating: snapshot.rating,
+          )) {
         _draftCache.remove(snapshot.id);
       }
     } catch (_) {
-      _dirty = true;
+      if (_activeReviewId == snapshot.id) _dirty = true;
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)
+          ?..hideCurrentSnackBar()
+          ..showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Не удалось сохранить черновик. Проверьте данные перед выходом.',
+              ),
+            ),
+          );
+      }
     }
   }
 
@@ -208,6 +212,8 @@ class _ReviewsViewState extends ConsumerState<ReviewsView> {
     required ReviewStatus status,
   }) async {
     if (_saving) return;
+    final id = '${type.value}:$periodKey';
+    final submitted = _draftCache[id];
     _autosaveTimer?.cancel();
     setState(() => _saving = true);
     try {
@@ -224,8 +230,10 @@ class _ReviewsViewState extends ConsumerState<ReviewsView> {
             includeRating: true,
             status: status,
           );
-      _dirty = false;
-      _draftCache.remove('${type.value}:$periodKey');
+      if (_draftCache[id] == submitted) {
+        if (id == _activeReviewId) _dirty = false;
+        _draftCache.remove(id);
+      }
       if (mounted) {
         ScaffoldMessenger.maybeOf(context)
           ?..hideCurrentSnackBar()
@@ -376,21 +384,23 @@ class _ReviewsViewState extends ConsumerState<ReviewsView> {
                     },
                   ),
                   const SizedBox(width: 8),
-                  Column(
+                  Flexible(child: Column(
                     crossAxisAlignment: CrossAxisAlignment.center,
                     children: <Widget>[
                       Text(
                         GoalPeriodHelper.formatPeriodKeyRussian(bounds.periodKey),
+                        textAlign: TextAlign.center,
                         style: AppTypography.sectionTitle(c).copyWith(
                           color: c.textPrimary,
                         ),
                       ),
                       Text(
                         '${bounds.start.formatShortRussian()} – ${bounds.end.formatShortRussian()}',
-                        style: AppTypography.meta(c).copyWith(fontSize: 11),
+                        textAlign: TextAlign.center,
+                        style: AppTypography.meta(c),
                       ),
                     ],
-                  ),
+                  )),
                   const SizedBox(width: 8),
                   AppIconButton(
                     icon: Icons.chevron_right_rounded,
@@ -404,22 +414,24 @@ class _ReviewsViewState extends ConsumerState<ReviewsView> {
                       setState(() => _loadedReviewKey = null);
                     },
                   ),
-                  const SizedBox(width: 6),
-                  AppButton(
-                    label: 'Текущий',
-                    size: AppButtonSize.sm,
-                    variant: AppButtonVariant.ghost,
-                    onPressed: () async {
-                      await _flushDraftToRepo();
-                      if (!mounted) return;
-                      ref
-                          .read(selectedReviewAnchorProvider.notifier)
-                          .resetToToday();
-                      setState(() => _loadedReviewKey = null);
-                    },
-                  ),
                 ],
               ),
+              if (today < bounds.start || today > bounds.end)
+                AppButton(
+                  label: type == ReviewType.weekly
+                      ? 'Эта неделя'
+                      : 'Этот месяц',
+                  size: AppButtonSize.sm,
+                  variant: AppButtonVariant.ghost,
+                  onPressed: () async {
+                    await _flushDraftToRepo();
+                    if (!mounted) return;
+                    ref
+                        .read(selectedReviewAnchorProvider.notifier)
+                        .resetToToday();
+                    setState(() => _loadedReviewKey = null);
+                  },
+                ),
             ],
           ),
           const SizedBox(height: 16),

@@ -60,7 +60,7 @@ class HabitsStatisticsView extends StatelessWidget {
       children: <Widget>[
         // Primary hierarchy: Heatmap first, then summary KPI cards & trend
         HabitHeatmapWidget(
-          title: 'Общая тепловая карта привычек',
+          title: 'Активность по дням',
           initialMonths: isDesktop ? 12 : 6,
           cellsBuilder: (weeks) => HabitAnalyticsEngine.buildGlobalHeatmap(
             habits: habits,
@@ -83,9 +83,16 @@ class HabitsStatisticsView extends StatelessWidget {
         // Summary metric cards in balanced rectangular grid
         LayoutBuilder(
           builder: (context, constraints) {
-            final cols = constraints.maxWidth >= 820
+            final width =
+                constraints.maxWidth /
+                MediaQuery.textScalerOf(context).scale(1);
+            final cols = width >= 820
                 ? 5
-                : (constraints.maxWidth >= 500 ? 3 : 2);
+                : width >= 500
+                ? 3
+                : width >= 306
+                ? 2
+                : 1;
             return BalancedCardGrid(
               columns: cols,
               spacing: 10,
@@ -112,14 +119,14 @@ class HabitsStatisticsView extends StatelessWidget {
                       '${analytics.rate90d.completed}/${analytics.rate90d.due}',
                 ),
                 _GlobalStatCard(
-                  label: 'Идеальные дни (90 дн)',
+                  label: 'Идеальные дни',
                   value: '${analytics.perfectDays90}',
-                  sub: 'Все привычки дня закрыты',
+                  sub: 'За 90 дней',
                 ),
                 _GlobalStatCard(
-                  label: 'Идеальные недели (12 нед)',
+                  label: 'Идеальные недели',
                   value: '${analytics.perfectWeeks12}',
-                  sub: '100% недельного плана',
+                  sub: 'За 12 недель',
                 ),
               ],
             );
@@ -128,7 +135,7 @@ class HabitsStatisticsView extends StatelessWidget {
         const SizedBox(height: 16),
         HabitTrendChart(
           points: analytics.weeklyTrend12,
-          title: 'Общая динамика по неделям (12 недель)',
+          title: 'Динамика за 12 недель',
           accentColor: c.semanticSuccess,
         ),
         const SizedBox(height: 16),

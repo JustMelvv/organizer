@@ -994,18 +994,25 @@ class _QuickCaptureDialogState extends ConsumerState<_QuickCaptureDialog> {
         Expanded(
           child: Text(
             'Быстрая задача',
-            maxLines: 1,
+            maxLines: 2,
             overflow: TextOverflow.ellipsis,
             style: AppTypography.sectionTitle(c).copyWith(color: c.textPrimary),
           ),
         ),
         if (_restoredDraft && _controller.text.isNotEmpty) ...<Widget>[
-          AppButton(
-            label: 'Очистить',
-            variant: AppButtonVariant.ghost,
-            size: AppButtonSize.sm,
-            onPressed: _submitting ? null : _clearDraft,
-          ),
+          if (isMobile)
+            AppIconButton(
+              tooltip: 'Очистить черновик',
+              icon: Icons.backspace_outlined,
+              onPressed: _submitting ? null : _clearDraft,
+            )
+          else
+            AppButton(
+              label: 'Очистить',
+              variant: AppButtonVariant.ghost,
+              size: AppButtonSize.sm,
+              onPressed: _submitting ? null : _clearDraft,
+            ),
           const SizedBox(width: 6),
         ],
         QuickCaptureBatchToggleButton(
@@ -1036,6 +1043,9 @@ class _QuickCaptureDialogState extends ConsumerState<_QuickCaptureDialog> {
           );
 
     final editorWidget = QuickCaptureEditorField(
+      hintText: mq.size.width < mq.textScaler.scale(300) + 72
+          ? 'Название задачи'
+          : 'Название, дата, время, #тег, @проект',
       controller: _controller,
       focusNode: _editorFocus,
       autofocus: true,
@@ -1213,7 +1223,7 @@ class _QuickCaptureDialogState extends ConsumerState<_QuickCaptureDialog> {
           );
 
     final footerWidget = Padding(
-      padding: const EdgeInsets.only(top: 12),
+      padding: EdgeInsets.only(top: extremeShort ? 4 : 12),
       child: Row(
         children: <Widget>[
           if (!isMobile)
@@ -1289,14 +1299,29 @@ class _QuickCaptureDialogState extends ConsumerState<_QuickCaptureDialog> {
                 ),
                 clipBehavior: Clip.antiAlias,
                 child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
+                  padding: EdgeInsets.all(extremeShort ? 8 : 16),
+                  child: extremeShort
+                      ? SingleChildScrollView(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              headerWidget,
+                              ?contextPillsWidget,
+                              const SizedBox(height: 6),
+                              editorWidget,
+                              ?suggestionStrip,
+                              ?errorBlock,
+                              ?previewSection,
+                              footerWidget,
+                            ],
+                          ),
+                        )
+                      : Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
                       headerWidget,
-                      ?contextPillsWidget,
-                      const SizedBox(height: 12),
                       Flexible(
                         fit: FlexFit.loose,
                         child: SingleChildScrollView(
@@ -1304,6 +1329,8 @@ class _QuickCaptureDialogState extends ConsumerState<_QuickCaptureDialog> {
                             mainAxisSize: MainAxisSize.min,
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: <Widget>[
+                              ?contextPillsWidget,
+                              const SizedBox(height: 12),
                               editorWidget,
                               ?suggestionStrip,
                               ?errorBlock,

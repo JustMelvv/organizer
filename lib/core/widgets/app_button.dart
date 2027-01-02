@@ -120,7 +120,7 @@ class _AppButtonState extends State<AppButton> {
             : AppSpacing.controlHeightMd);
 
     final fontSize = widget.size == AppButtonSize.sm
-        ? (isMobile ? 13.0 : 12.0)
+        ? 13.0
         : (isMobile ? 14.5 : 13.5);
     final iconSize = widget.size == AppButtonSize.sm
         ? (isMobile ? 16.0 : 14.0)
@@ -132,11 +132,11 @@ class _AppButtonState extends State<AppButton> {
       constraints: BoxConstraints(minHeight: height),
       padding: padding.add(const EdgeInsets.symmetric(vertical: 4)),
       decoration: BoxDecoration(
-        color: enabled ? bg : bg.withValues(alpha: 0.45),
+        color: enabled ? bg : bg.withValues(alpha: bg.a * 0.45),
         borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
         border: Border.all(
           color: border,
-          width: border.a == 0 ? 0 : (_focused && enabled ? 1.5 : 1),
+          width: 1,
         ),
       ),
       child: Row(
@@ -174,7 +174,6 @@ class _AppButtonState extends State<AppButton> {
     return Semantics(
       button: true,
       enabled: enabled,
-      label: widget.label,
       child: MouseRegion(
         cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
         onEnter: (_) => setState(() => _hovered = true),

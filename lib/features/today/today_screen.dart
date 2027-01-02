@@ -303,13 +303,17 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
                 subtaskTotal: subs.length,
                 autoUrgentDays: autoUrgentDays,
                 showUrgency: false,
+                showOverdue: false,
+                showOverflowOnHoverOnly: true,
                 hideScheduledDateIf: today,
                 selected: sideInspector && selectedTaskId == task.id,
                 onToggleComplete: () =>
                     taskRepo.toggleTaskCompletion(task, today: today),
                 onTap: () {
                   if (sideInspector) {
-                    ref.read(todaySelectedTaskIdProvider.notifier).select(task.id);
+                    ref
+                        .read(todaySelectedTaskIdProvider.notifier)
+                        .select(task.id);
                   } else if (isDesktop || PlatformInfo.isWindows) {
                     ref.read(fullWindowTaskIdProvider.notifier).select(task.id);
                   } else {
@@ -370,13 +374,15 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
                   for (final task in overdue) taskTile(task),
                   const SizedBox(height: 16),
                 ],
-                _TodaySectionHeader(title: 'Задачи', count: due.length),
+                if (due.isNotEmpty)
+                  _TodaySectionHeader(title: 'Задачи', count: due.length),
                 if (due.isEmpty)
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 12),
                     child: Text(
                       'На сегодня нет задач',
-                      style: AppTypography.meta(c),
+                      style: AppTypography.bodyDesktop(c)
+                          .copyWith(color: c.textSecondary),
                     ),
                   ),
                 for (final task in due) taskTile(task),
@@ -429,7 +435,15 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
                     children: [
                       const SizedBox(height: 16),
                       _TodaySectionHeader(
-                        title: 'Выполнено сегодня',
+                        title:
+                            processedHabits.any(
+                              (item) => HabitEngine.isDayRelapse(
+                                item.habit,
+                                item.log,
+                              ),
+                            )
+                            ? 'Отмечено сегодня'
+                            : 'Выполнено сегодня',
                         count: processedCount,
                         expanded: _completedExpanded,
                         onToggle: () => setState(
@@ -449,7 +463,8 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      ScreenHeader(title: today.formatFullRussian()),
+                      if (constraints.maxHeight >= 220)
+                        ScreenHeader(title: today.formatFullRussian()),
                       Expanded(
                         child: LayoutBuilder(
                           builder: (context, available) {
@@ -516,10 +531,18 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
                           },
                         ),
                       ),
-                      QuickCaptureInput(
-                        initialContext: CaptureContext(
-                          scheduledDate: today,
-                          source: 'today_bar',
+                      ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxHeight:
+                              constraints.maxHeight *
+                              (constraints.maxHeight >= 220 ? .55 : .8),
+                        ),
+                        child: QuickCaptureInput(
+                          hintText: 'Задача на сегодня',
+                          initialContext: CaptureContext(
+                            scheduledDate: today,
+                            source: 'today_bar',
+                          ),
                         ),
                       ),
                     ],
@@ -700,15 +723,14 @@ class _TodayHabitRow extends StatelessWidget {
                             final habitNote = habit.description?.trim();
                             final hasNote =
                                 habitNote != null && habitNote.isNotEmpty;
-                            final nameStyle =
-                                AppTypography.bodyDesktop(c).copyWith(
-                              color: done || relapse
-                                  ? c.textSecondary
-                                  : c.textPrimary,
-                            );
-                            final noteStyle = AppTypography.meta(c).copyWith(
-                              color: c.textMuted,
-                            );
+                            final nameStyle = AppTypography.bodyDesktop(c)
+                                .copyWith(
+                                  color: done || relapse
+                                      ? c.textSecondary
+                                      : c.textPrimary,
+                                );
+                            final noteStyle = AppTypography.meta(c)
+                                .copyWith(color: c.textMuted);
 
                             var showInlineNote = false;
                             if (hasNote && box.maxWidth.isFinite) {
@@ -723,14 +745,17 @@ class _TodayHabitRow extends StatelessWidget {
                                 textDirection: TextDirection.ltr,
                               )..layout();
                               final noteTp = TextPainter(
-                                text: TextSpan(text: habitNote, style: noteStyle),
+                                text: TextSpan(
+                                  text: habitNote,
+                                  style: noteStyle,
+                                ),
                                 maxLines: 1,
                                 textScaler: scaler,
                                 textDirection: TextDirection.ltr,
                               )..layout();
                               showInlineNote =
                                   nameTp.width + 8.0 + noteTp.width <=
-                                      box.maxWidth;
+                                  box.maxWidth;
                             }
 
                             final nameRow = Row(

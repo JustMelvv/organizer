@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:drift/drift.dart' show driftRuntimeOptions;
+import 'package:drift/drift.dart' show Value, driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -18,6 +18,7 @@ import 'package:personal_os/features/tasks/domain/task_models.dart';
 import 'package:personal_os/features/tasks/presentation/tasks_providers.dart';
 import 'package:personal_os/features/tasks/presentation/tasks_screen.dart';
 import 'package:personal_os/features/tasks/presentation/views/task_table_view.dart';
+import 'package:personal_os/features/tasks/presentation/widgets/project_area_dialogs.dart';
 import 'package:personal_os/features/tasks/presentation/widgets/project_filter_panel.dart';
 
 Future<
@@ -375,7 +376,7 @@ void main() {
 
   group('Project date grouping, showCompleted in filters & removed from 3-dots', () {
     testWidgets(
-      'project list groups by date (with "Без даты"), toggles off cleanly, shows completed across views, and removes toggle from 3-dots menu',
+      'project list groups by date without "Без даты" header, toggles off cleanly, shows completed across views, and removes toggle from 3-dots menu',
       (tester) async {
         final env = (await tester.runAsync(_createEnv))!;
         tester.view.physicalSize = const Size(1280, 900);
@@ -446,18 +447,21 @@ void main() {
           );
           await tester.pump();
 
-          // Date headers appear in project list by default, including 'Без даты'.
+          // Dated headers appear in project list by default; undated tasks have NO header.
           expect(find.text(today.formatFullRussian()), findsOneWidget);
           expect(find.text(tomorrow.formatFullRussian()), findsOneWidget);
-          expect(find.text('Без даты'), findsOneWidget);
+          expect(find.text('Без даты'), findsNothing);
+          expect(find.text('Задача без срока'), findsOneWidget);
           // Completed task hidden by default.
           expect(find.text('Завершённая в проекте'), findsNothing);
 
-          // 3-dots menu opens and does NOT contain 'Показывать готовые'.
+          // 3-dots menu opens and omits 'Показывать готовые', 'По секциям', and solo 'Уведомления…'.
           await tester.tap(find.byIcon(Icons.more_horiz_rounded).first);
           await tester.pumpAndSettle();
           expect(find.text('Новая секция'), findsOneWidget);
           expect(find.text('Показывать готовые'), findsNothing);
+          expect(find.text('По секциям'), findsNothing);
+          expect(find.text('Уведомления…'), findsNothing);
           await tester.tapAt(const Offset(10, 10));
           await tester.pumpAndSettle();
 
@@ -676,6 +680,290 @@ void main() {
         expect(panelTop, greaterThanOrEqualTo(viewTopInset + 16.0));
         expect(headerTop, greaterThanOrEqualTo(viewTopInset + 40.0));
         expect(tester.takeException(), isNull);
+      },
+    );
+  });
+
+  group('Wave 4 targeted filter & menu fixes', () {
+    testWidgets(
+      'general "all" list omits "Без даты" header while keeping dated headers and undated tasks',
+      (tester) async {
+        final env = (await tester.runAsync(_createEnv))!;
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        try {
+          final repo = env.container.read(taskRepositoryProvider);
+          final today = LocalDate.today();
+          await tester.runAsync(() async {
+            await repo.createTask(title: 'С датой', scheduledDate: today);
+            await repo.createTask(title: 'Без срока задача');
+          });
+
+          env.container
+              .read(taskListScopeProvider.notifier)
+              .setScope(const TaskListScope.all());
+          env.container
+              .read(taskViewModeProvider.notifier)
+              .setMode(TaskViewMode.list);
+
+          await tester.pumpWidget(
+            UncontrolledProviderScope(
+              container: env.container,
+              child: MaterialApp(
+                theme: buildAppTheme(),
+                home: const Scaffold(body: TasksScreen()),
+              ),
+            ),
+          );
+          await tester.pump();
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 60)),
+          );
+          await tester.pump();
+
+          expect(find.text(today.formatFullRussian()), findsOneWidget);
+          expect(find.text('Без даты'), findsNothing);
+          expect(find.text('Без срока задача'), findsOneWidget);
+          expect(
+            tester.getTopLeft(find.text('С датой')).dy,
+            lessThan(tester.getTopLeft(find.text('Без срока задача')).dy),
+          );
+        } finally {
+          await _disposeEnv(tester, env);
+        }
+      },
+    );
+
+    testWidgets(
+      'project notifications shown only for multiwork in 3-dots menu & ProjectSettingsDialog; Kanban 3-dots omits По секциям and Filters controls kanbanGrouping',
+      (tester) async {
+        final env = (await tester.runAsync(_createEnv))!;
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        try {
+          final repo = env.container.read(taskRepositoryProvider);
+          final soloId = (await tester.runAsync(
+            () => repo.createProject(name: 'Личный проект'),
+          ))!;
+          final mwId = (await tester.runAsync(
+            () => repo.createProject(name: 'Командный проект'),
+          ))!;
+          await tester.runAsync(() async {
+            await (env.db.update(env.db.projects)
+                  ..where((p) => p.id.equals(mwId)))
+                .write(const ProjectsCompanion(isMultiwork: Value(true)));
+          });
+
+          // 1. Multiwork project shows 'Уведомления…' in 3-dots menu,
+          //    and in Kanban view 3-dots omits 'По секциям'.
+          env.container
+              .read(taskListScopeProvider.notifier)
+              .setScope(TaskListScope.project(mwId));
+          env.container
+              .read(taskViewModeProvider.notifier)
+              .setMode(TaskViewMode.kanban);
+
+          await tester.pumpWidget(
+            UncontrolledProviderScope(
+              container: env.container,
+              child: MaterialApp(
+                theme: buildAppTheme(),
+                home: const Scaffold(body: TasksScreen()),
+              ),
+            ),
+          );
+          await tester.pump();
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 60)),
+          );
+          await tester.pump();
+
+          await tester.tap(find.byIcon(Icons.more_horiz_rounded).first);
+          await tester.pumpAndSettle();
+          expect(find.text('Уведомления…'), findsOneWidget);
+          expect(find.text('По секциям'), findsNothing);
+          await tester.tapAt(const Offset(10, 10));
+          await tester.pumpAndSettle();
+
+          // Open Filters in Kanban -> toggle 'Отображать по секциям' -> updates kanbanGrouping
+          // without clobbering list view's groupBySections.
+          expect(
+            env.container.read(uiPrefsProvider).kanbanGrouping,
+            'byStatus',
+          );
+          await tester.tap(find.byIcon(Icons.tune_rounded).first);
+          await tester.pumpAndSettle();
+          final sectionToggle = find.byKey(
+            const ValueKey<String>('filter_toggle_group_by_sections'),
+          );
+          await tester.scrollUntilVisible(
+            sectionToggle,
+            120,
+            scrollable: find.descendant(
+              of: find.byType(ProjectFilterPanel),
+              matching: find.byType(Scrollable),
+            ),
+          );
+          await tester.ensureVisible(sectionToggle);
+          await tester.pumpAndSettle();
+          await tester.tap(sectionToggle);
+          await tester.pump();
+          await tester.tap(find.textContaining('Показать '));
+          await tester.pumpAndSettle();
+          expect(
+            env.container.read(uiPrefsProvider).kanbanGrouping,
+            'bySection',
+          );
+          expect(
+            env.container.read(projectFilterForProvider(mwId)).groupBySections,
+            isTrue,
+          );
+
+          // 2. ProjectSettingsDialog: solo hides 'Уведомления проекта', multiwork shows it.
+          final soloProject = await tester.runAsync(
+            () => (env.db.select(env.db.projects)
+                  ..where((p) => p.id.equals(soloId)))
+                .getSingle(),
+          );
+          final mwProject = await tester.runAsync(
+            () => (env.db.select(env.db.projects)
+                  ..where((p) => p.id.equals(mwId)))
+                .getSingle(),
+          );
+
+          await tester.pumpWidget(
+            UncontrolledProviderScope(
+              container: env.container,
+              child: MaterialApp(
+                theme: buildAppTheme(),
+                home: Scaffold(
+                  body: ProjectSettingsDialog(
+                    project: soloProject!,
+                    areas: const <Area>[],
+                    onSubmit: (_, _, _) async {},
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(find.text('Уведомления проекта'), findsNothing);
+
+          await tester.pumpWidget(
+            UncontrolledProviderScope(
+              container: env.container,
+              child: MaterialApp(
+                theme: buildAppTheme(),
+                home: Scaffold(
+                  body: ProjectSettingsDialog(
+                    project: mwProject!,
+                    areas: const <Area>[],
+                    onSubmit: (_, _, _) async {},
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(find.text('Уведомления проекта'), findsOneWidget);
+        } finally {
+          await _disposeEnv(tester, env);
+        }
+      },
+    );
+
+    testWidgets(
+      'Table filters hide groupByDate and groupBySections; table grouping stays independent from projectFilter',
+      (tester) async {
+        final env = (await tester.runAsync(_createEnv))!;
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        try {
+          final repo = env.container.read(taskRepositoryProvider);
+          final projId = (await tester.runAsync(
+            () => repo.createProject(name: 'Табличный проект'),
+          ))!;
+          final secId = (await tester.runAsync(
+            () => repo.createSection(projectId: projId, name: 'Секция А'),
+          ))!;
+          await tester.runAsync(() async {
+            await repo.createTask(
+              title: 'Задача 1',
+              projectId: projId,
+              sectionId: secId,
+            );
+          });
+
+          env.container
+              .read(taskListScopeProvider.notifier)
+              .setScope(TaskListScope.project(projId));
+          env.container
+              .read(taskViewModeProvider.notifier)
+              .setMode(TaskViewMode.table);
+
+          // Project list has groupBySections: true (default).
+          expect(
+            env.container.read(projectFilterForProvider(projId)).groupBySections,
+            isTrue,
+          );
+
+          await tester.pumpWidget(
+            UncontrolledProviderScope(
+              container: env.container,
+              child: MaterialApp(
+                theme: buildAppTheme(),
+                home: const Scaffold(body: TasksScreen()),
+              ),
+            ),
+          );
+          await tester.pump();
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 60)),
+          );
+          await tester.pump();
+
+          // Open Filters from Table mode: no date or section grouping toggles.
+          await tester.tap(find.byIcon(Icons.tune_rounded).first);
+          await tester.pumpAndSettle();
+          expect(find.text('Показывать готовые'), findsOneWidget);
+          expect(find.text('Показывать пустые секции'), findsOneWidget);
+          expect(find.text('Группировать по датам'), findsNothing);
+          expect(find.text('Отображать по секциям'), findsNothing);
+          await tester.tapAt(const Offset(10, 10));
+          await tester.pumpAndSettle();
+
+          // Table starts ungrouped (TaskGroupBy.none) despite projectFilter.groupBySections == true.
+          expect(find.text('Секция А · 1'), findsNothing);
+
+          // Change table grouping to "По секции" -> groups table, does NOT mutate projectFilter.
+          await tester.runAsync(
+            () => env.container.read(projectFiltersProvider.notifier).setFor(
+                  projId,
+                  const ProjectFilterConfig(groupBySections: false),
+                ),
+          );
+          await tester.tap(find.byTooltip('Группировка: Без группировки'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('По секции').last);
+          await tester.pumpAndSettle();
+
+          expect(find.text('Секция А · 1'), findsOneWidget);
+          expect(
+            env.container.read(projectFilterForProvider(projId)).groupBySections,
+            isFalse,
+          );
+        } finally {
+          await _disposeEnv(tester, env);
+        }
       },
     );
   });

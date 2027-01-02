@@ -108,15 +108,18 @@ class _AppInputState extends State<AppInput> {
     final isMobile =
         MediaQuery.sizeOf(context).width < AppSpacing.desktopBreakpoint;
     final singleLineHeight = widget.compact
-        ? (isMobile ? AppSpacing.controlHeightSmMobile : AppSpacing.controlHeightSm)
+        ? (isMobile
+              ? AppSpacing.controlHeightSmMobile
+              : AppSpacing.controlHeightSm)
         : (isMobile
-            ? AppSpacing.inputHeightMdMobile
-            : AppSpacing.controlHeightMd);
+              ? AppSpacing.inputHeightMdMobile
+              : AppSpacing.controlHeightMd);
     final isSingleLine = widget.obscureText || widget.maxLines == 1;
     final fontSize = widget.compact ? 13.0 : (isMobile ? 15.0 : 14.0);
     final hintFontSize = widget.compact ? 12.5 : (isMobile ? 14.5 : 14.0);
     final hasError = widget.errorText != null && widget.errorText!.isNotEmpty;
-    final canClear = widget.showClearButton &&
+    final canClear =
+        widget.showClearButton &&
         !widget.readOnly &&
         (widget.controller?.text.isNotEmpty ?? false);
 
@@ -145,8 +148,9 @@ class _AppInputState extends State<AppInput> {
       onChanged: widget.onChanged,
       onSubmitted: widget.onSubmitted,
       textInputAction: widget.textInputAction,
-      textAlignVertical:
-          isSingleLine ? TextAlignVertical.center : TextAlignVertical.top,
+      textAlignVertical: isSingleLine
+          ? TextAlignVertical.center
+          : TextAlignVertical.top,
       cursorColor: c.accentPrimary,
       style: textStyle,
       decoration: InputDecoration(
@@ -158,29 +162,29 @@ class _AppInputState extends State<AppInput> {
       ),
     );
 
-    final Widget? effectiveSuffix = widget.suffixIcon ??
+    final Widget? effectiveSuffix =
+        widget.suffixIcon ??
         (canClear
-            ? Semantics(
-                button: true,
-                label: 'Очистить',
-                child: Tooltip(
-                  message: 'Очистить',
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () {
-                      widget.controller?.clear();
-                      widget.onChanged?.call('');
-                      widget.onCleared?.call();
-                    },
-                    child: Padding(
-                      padding: const EdgeInsets.all(4),
-                      child: Icon(
-                        Icons.close_rounded,
-                        size: 15,
-                        color: c.textMuted,
-                      ),
-                    ),
-                  ),
+            ? IconButton(
+                tooltip: 'Очистить',
+                padding: EdgeInsets.zero,
+                constraints: BoxConstraints.tightFor(
+                  width: isMobile ? 48 : 26,
+                  height: isMobile ? 42 : 26,
+                ),
+                style: IconButton.styleFrom(
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                onPressed: () {
+                  widget.controller?.clear();
+                  _effectiveFocusNode.requestFocus();
+                  widget.onChanged?.call('');
+                  widget.onCleared?.call();
+                },
+                icon: Icon(
+                  Icons.close_rounded,
+                  size: isMobile ? 18 : 15,
+                  color: c.textMuted,
                 ),
               )
             : null);
@@ -229,8 +233,9 @@ class _AppInputState extends State<AppInput> {
     final field = AnimatedContainer(
       duration: AppSpacing.anim(context),
       curve: AppSpacing.animCurve,
-      constraints:
-          isSingleLine ? BoxConstraints(minHeight: singleLineHeight) : null,
+      constraints: isSingleLine
+          ? BoxConstraints(minHeight: singleLineHeight)
+          : null,
       padding: isSingleLine ? const EdgeInsets.symmetric(vertical: 2) : null,
       alignment: isSingleLine ? Alignment.center : null,
       decoration: BoxDecoration(
@@ -240,7 +245,7 @@ class _AppInputState extends State<AppInput> {
           color: hasError
               ? c.semanticDanger
               : (_focused ? c.accentPrimary : c.borderSubtle),
-          width: (hasError || _focused) ? 1.5 : 1,
+          width: 1,
         ),
       ),
       child: innerContent,
@@ -270,10 +275,8 @@ class _AppInputState extends State<AppInput> {
                     Expanded(
                       child: Text(
                         widget.errorText!,
-                        style: AppTypography.meta(c).copyWith(
-                          fontSize: 11.5,
-                          color: c.semanticDanger,
-                        ),
+                        style: AppTypography.meta(c)
+                            .copyWith(fontSize: 11.5, color: c.semanticDanger),
                       ),
                     ),
                   ],

@@ -25,12 +25,7 @@ class MobileBottomNav extends StatelessWidget {
       child: Container(
         decoration: BoxDecoration(
           color: c.bgSurface1,
-          border: Border(
-            top: BorderSide(
-              color: c.borderSubtle,
-              width: 1,
-            ),
-          ),
+          border: Border(top: BorderSide(color: c.borderSubtle, width: 1)),
         ),
         child: SafeArea(
           top: false,
@@ -91,7 +86,6 @@ class _BottomNavItemState extends State<_BottomNavItem> {
     return Semantics(
       button: true,
       selected: selected,
-      label: widget.label,
       child: FocusableActionDetector(
         mouseCursor: SystemMouseCursors.click,
         onShowFocusHighlight: (value) {
@@ -132,12 +126,9 @@ class _BottomNavItemState extends State<_BottomNavItem> {
                           ? c.activeFill
                           : c.bgSurface2.withValues(alpha: 0),
                       borderRadius: BorderRadius.circular(12),
-                      border: _focused
-                          ? Border.all(
-                              color: selected ? c.textPrimary : c.accentPrimary,
-                              width: selected ? 2 : 1.5,
-                            )
-                          : null,
+                      border: Border.all(
+                        color: _focused ? c.accentPrimary : Colors.transparent,
+                      ),
                     ),
                     child: Icon(
                       selected ? widget.activeIcon : widget.icon,
@@ -146,15 +137,20 @@ class _BottomNavItemState extends State<_BottomNavItem> {
                     ),
                   ),
                   const SizedBox(height: 2),
-                  Text(
-                    widget.label,
-                    maxLines: 2,
-                    textAlign: TextAlign.center,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppTypography.meta(c).copyWith(
-                      fontSize: 11.0,
-                      fontWeight: selected ? FontWeight.w500 : FontWeight.w400,
-                      color: selected ? c.textPrimary : c.textSecondary,
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      widget.label,
+                      maxLines: 1,
+                      textAlign: TextAlign.center,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTypography.meta(c).copyWith(
+                        fontSize: 13,
+                        fontWeight: selected
+                            ? FontWeight.w600
+                            : FontWeight.w400,
+                        color: selected ? c.textPrimary : c.textSecondary,
+                      ),
                     ),
                   ),
                 ],

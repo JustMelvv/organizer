@@ -1010,15 +1010,15 @@ class _QuickCaptureInputState extends ConsumerState<QuickCaptureInput> {
 
     final effectiveHint = !widget.enabled
         ? (widget.disabledReason ?? 'Нет права создавать задачи')
-        : (widget.hintText ?? 'Название, дата, время, #тег, @проект');
+        : (_isBatchMode ? 'По задаче на строку' : widget.hintText ?? 'Новая задача');
     final submitText = _submitting
         ? 'Создаём…'
         : (plan.totalTaskCount > 1
               ? 'Создать ${plan.totalTaskCount}'
               : (widget.submitLabel ?? 'Создать'));
     final canSubmit = widget.enabled && !_submitting && plan.canSubmit;
-    final controlHeight = isMobile ? 40.0 : 32.0;
-    final isNarrowPhone = mq.size.width < 380;
+    final controlHeight = isMobile ? AppSpacing.touchTargetMobile : 32.0;
+    final isNarrowPhone = mq.size.width < 380 || (isMobile && mq.textScaler.scale(14) > 18);
 
     return Tooltip(
       message: !widget.enabled ? (widget.disabledReason ?? '') : '',
@@ -1029,7 +1029,9 @@ class _QuickCaptureInputState extends ConsumerState<QuickCaptureInput> {
         ),
         child: SafeArea(
           top: false,
-          child: Padding(
+          child: SingleChildScrollView(
+            primary: false,
+            reverse: true,
             padding: EdgeInsets.symmetric(
               horizontal: AppSpacing.pagePadding(isDesktop),
               vertical: 8,

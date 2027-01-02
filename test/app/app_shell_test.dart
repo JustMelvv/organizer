@@ -17,6 +17,7 @@ import 'package:personal_os/data/sync/sync_providers.dart';
 import 'package:personal_os/features/habits/data/habit_repository.dart';
 import 'package:personal_os/features/habits/presentation/analytics/habit_detail_panel.dart';
 import 'package:personal_os/features/tasks/data/task_repository.dart';
+import 'package:personal_os/features/tasks/domain/task_models.dart';
 import 'package:personal_os/features/tasks/presentation/widgets/task_detail_panel.dart';
 
 ProviderScope _buildTestApp(AppDatabase db) {
@@ -480,9 +481,145 @@ void main() {
     await _unmountAndClose(tester, db);
   });
 
-  testWidgets('UI scale and font size scale preserve accurate button hit-testing',
-      (tester) async {
+  testWidgets('Enter opens a habit from search without recording a check-in', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    late AppDatabase db;
+    await tester.runAsync(() async {
+      db = AppDatabase(NativeDatabase.memory());
+      final sync = SyncCoordinator(db: db);
+      await HabitRepository(
+        db: db,
+        sync: sync,
+      ).createHabit(name: 'Читать перед сном');
+      await sync.dispose();
+    });
+    await tester.pumpWidget(_buildTestApp(db));
+    await _pumpFrames(tester);
+    await tester.tap(find.text('Поиск...'));
+    await _pumpFrames(tester);
+    await tester.enterText(find.byType(TextField).last, 'перед сном');
+    await _pumpFrames(tester);
+    expect(find.byTooltip('Отметить за сегодня'), findsOneWidget);
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await _pumpFrames(tester);
+    expect(find.byType(HabitDetailPanel), findsOneWidget);
+    expect(await db.select(db.habitLogs).get(), isEmpty);
+    await _unmountAndClose(tester, db);
+  });
+
+  testWidgets('Resetting a failed archive search restores completed tasks', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    late AppDatabase db;
+    await tester.runAsync(() async {
+      db = AppDatabase(NativeDatabase.memory());
+      final sync = SyncCoordinator(db: db);
+      await TaskRepository(
+        db: db,
+        sync: sync,
+      ).createTask(title: 'Купить билеты', status: TaskStatus.done);
+      await sync.dispose();
+    });
+    await tester.pumpWidget(_buildTestApp(db));
+    await _pumpFrames(tester);
+    await tester.tap(find.text('Архив'));
+    await _pumpFrames(tester);
+    expect(find.text('Купить билеты'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).last, 'яблоки');
+    await _pumpFrames(tester);
+    expect(find.text('Ничего не найдено'), findsOneWidget);
+    await tester.tap(find.text('Сбросить поиск'));
+    await _pumpFrames(tester);
+    expect(find.text('яблоки'), findsNothing);
+    expect(find.text('Купить билеты'), findsOneWidget);
+    await _unmountAndClose(tester, db);
+  });
+
+  testWidgets('Invalid WebDAV settings keep sync disabled and can be closed', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
     final db = AppDatabase(NativeDatabase.memory());
+    await tester.pumpWidget(_buildTestApp(db));
+    await _pumpFrames(tester);
+    await tester.tap(find.text('Настройки'));
+    await _pumpFrames(tester);
+    final scope = ProviderScope.containerOf(
+      tester.element(find.byType(DesktopSidebar)),
+    );
+    await tester.tap(find.text('Настроить сервер'));
+    await _pumpFrames(tester);
+    await tester.enterText(find.byType(TextField).first, 'не адрес');
+    for (final label in ['Сохранить и подключить', 'Проверить подключение']) {
+      await tester.ensureVisible(find.text(label));
+      await _pumpFrames(tester);
+      await tester.tap(find.text(label));
+      await _pumpFrames(tester);
+      expect(
+        find.text('Введите адрес сервера с https:// или http://'),
+        findsOneWidget,
+      );
+      expect(find.text('Введите логин'), findsOneWidget);
+      expect(find.text('Введите пароль'), findsOneWidget);
+      expect(scope.read(uiPrefsProvider).webDavEnabled, isFalse);
+      expect(scope.read(uiPrefsProvider).webDavUrl, isEmpty);
+    }
+    await tester.ensureVisible(find.text('Скрыть настройки'));
+    await _pumpFrames(tester);
+    await tester.tap(find.text('Скрыть настройки'));
+    await _pumpFrames(tester);
+    expect(find.text('Настроить сервер'), findsOneWidget);
+    expect(find.text('Сохранить и подключить'), findsNothing);
+    await _unmountAndClose(tester, db);
+  });
+
+  testWidgets('Landscape keyboard leaves table search and quick entry usable', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(812, 375);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final db = AppDatabase(NativeDatabase.memory());
+    await tester.pumpWidget(_buildTestApp(db));
+    await _pumpFrames(tester);
+    await tester.tap(
+      find.descendant(
+        of: find.byType(MobileBottomNav),
+        matching: find.text('Задачи'),
+      ),
+    );
+    await _pumpFrames(tester);
+    await tester.tap(find.text('Таблица'));
+    await _pumpFrames(tester);
+    await tester.enterText(find.byType(TextField).last, 'Подготовить отчёт');
+    tester.view.viewInsets = const FakeViewPadding(bottom: 185);
+    await _pumpFrames(tester);
+    expect(tester.takeException(), isNull);
+    expect(find.text('Подготовить отчёт'), findsOneWidget);
+    expect(
+      tester.getBottomLeft(find.byType(TextField).last).dy,
+      lessThanOrEqualTo(190),
+    );
+    tester.view.resetViewInsets();
+    await _pumpFrames(tester);
+    expect(find.text('Подготовить отчёт'), findsOneWidget);
+    expect(find.text('Календарь'), findsOneWidget);
+    await _unmountAndClose(tester, db);
+  });
+
+  testWidgets(
+    'UI scale and font size scale preserve accurate button hit-testing',
+    (tester) async {
+      final db = AppDatabase(NativeDatabase.memory());
 
     tester.view.physicalSize = const Size(1280, 800);
     tester.view.devicePixelRatio = 1.0;
@@ -520,18 +657,20 @@ void main() {
     await _pumpFrames(tester);
     expect(find.text('Масштаб интерфейса'), findsOneWidget);
 
-    // Dynamically switch UI scale to 85% via Settings chip and verify hit-testing still works.
-    await tester.tap(find.text('Оформление').first);
-    await _pumpFrames(tester);
-    await tester.scrollUntilVisible(
-      find.text('85%').last,
-      200,
-      scrollable: find.byType(Scrollable).last,
-    );
-    await tester.ensureVisible(find.text('85%').last);
-    await _pumpFrames(tester);
-    await tester.tap(find.text('85%').last);
-    await _pumpFrames(tester);
+      // Dynamically switch UI scale to 85% via Settings chip and verify hit-testing still works.
+      await tester.tap(find.byTooltip('Разделы настроек'));
+      await _pumpFrames(tester);
+      await tester.tap(find.text('Оформление').last);
+      await _pumpFrames(tester);
+      await tester.scrollUntilVisible(
+        find.text('85%').last,
+        200,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.ensureVisible(find.text('85%').last);
+      await _pumpFrames(tester);
+      await tester.tap(find.text('85%').last);
+      await _pumpFrames(tester);
 
     await tester.tap(
       find.descendant(

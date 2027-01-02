@@ -65,19 +65,17 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
   ) async {
     final repo = ref.read(habitRepositoryProvider);
     final type = HabitType.fromValue(habit.habitType);
-    if (type == HabitType.medication &&
-        HabitEngine.medicationDoseCount(habit) > 1) {
-      await _openDayActionSheet(context, ref, habit, date, existingLog);
-      return;
-    }
     switch (type) {
+      case HabitType.anti:
+      case HabitType.medication when HabitEngine.medicationDoseCount(habit) > 1:
+      case HabitType.quantitative
+          when HabitEngine.isDayCompleted(habit, existingLog):
+        await _openDayActionSheet(context, ref, habit, date, existingLog);
       case HabitType.binary:
       case HabitType.medication:
         await repo.toggleBinaryDay(habit, date);
       case HabitType.quantitative:
         await repo.incrementQuantitativeDay(habit, date);
-      case HabitType.anti:
-        await repo.toggleAntiCleanDay(habit, date);
     }
   }
 
@@ -93,19 +91,22 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
     if (type == HabitType.medication &&
         HabitEngine.medicationDoseCount(habit) > 1) {
       final doses = HabitEngine.medicationDoseLabels(habit);
-      var currentLog = existingLog;
       await showModalBottomSheet<void>(
         context: context,
+        isScrollControlled: true,
         backgroundColor: context.colors.bgSurface2,
         shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
         ),
-        builder: (ctx) => StatefulBuilder(
-          builder: (sheetCtx, setSheetState) {
+        builder: (ctx) => Consumer(
+          builder: (sheetCtx, sheetRef, _) {
+            final currentLog = sheetRef.watch(
+              habitLogsMapProvider,
+            )[habit.id]?[date];
             final dc = sheetCtx.colors;
             return SafeArea(
               top: false,
-              child: Padding(
+              child: SingleChildScrollView(
                 padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -132,18 +133,8 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
                               return AppChoiceChip(
                                 label: doses[i],
                                 selected: taken,
-                                onTap: () async {
-                                  await repo.toggleMedicationDose(
-                                    habit,
-                                    date,
-                                    i,
-                                  );
-                                  if (!mounted) return;
-                                  final fresh = ref.read(habitLogsMapProvider);
-                                  setSheetState(
-                                    () => currentLog = fresh[habit.id]?[date],
-                                  );
-                                },
+                                onTap: () =>
+                                    repo.toggleMedicationDose(habit, date, i),
                               );
                             },
                           ),
@@ -172,8 +163,10 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
 
     if (type == HabitType.anti) {
       final isRelapse = HabitEngine.isDayRelapse(habit, existingLog);
+      final isClean = HabitEngine.isDayCompleted(habit, existingLog);
       final choice = await showModalBottomSheet<String>(
         context: context,
+        isScrollControlled: true,
         backgroundColor: context.colors.bgSurface2,
         shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
@@ -182,7 +175,7 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
           final dc = ctx.colors;
           return SafeArea(
             top: false,
-            child: Padding(
+            child: SingleChildScrollView(
               padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -198,25 +191,22 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
                     spacing: 8,
                     runSpacing: 8,
                     children: <Widget>[
-                      AppButton(
-                        label: 'Чистый день',
-                        variant: !isRelapse
-                            ? AppButtonVariant.primary
-                            : AppButtonVariant.secondary,
-                        size: AppButtonSize.sm,
-                        onPressed: () => Navigator.of(ctx).pop('clean'),
-                      ),
-                      AppButton(
-                        label: 'Отметить случай',
-                        variant: isRelapse
-                            ? AppButtonVariant.danger
-                            : AppButtonVariant.secondary,
-                        size: AppButtonSize.sm,
-                        onPressed: () => Navigator.of(ctx).pop('relapse'),
-                      ),
+                      if (!isClean)
+                        AppButton(
+                          label: 'Чистый день',
+                          variant: AppButtonVariant.primary,
+                          size: AppButtonSize.sm,
+                          onPressed: () => Navigator.of(ctx).pop('clean'),
+                        ),
+                      if (!isRelapse)
+                        AppButton(
+                          label: 'Отметить случай',
+                          size: AppButtonSize.sm,
+                          onPressed: () => Navigator.of(ctx).pop('relapse'),
+                        ),
                       if (existingLog != null && existingLog.deletedAt == null)
                         AppButton(
-                          label: 'Очистить',
+                          label: 'Снять отметку',
                           variant: AppButtonVariant.ghost,
                           size: AppButtonSize.sm,
                           onPressed: () => Navigator.of(ctx).pop('clear'),
@@ -240,70 +230,14 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
     }
 
     if (type == HabitType.quantitative) {
-      final controller = TextEditingController(
-        text: existingLog != null && existingLog.deletedAt == null
-            ? existingLog.value.toString()
-            : '',
-      );
       final submitted = await showDialog<double>(
         context: context,
-        builder: (ctx) => Dialog(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 320),
-            child: Padding(
-              padding: const EdgeInsets.all(AppSpacing.lg),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  Text(
-                    '${habit.name} (${date.formatShortRussian()})',
-                    style: AppTypography.sectionTitle(ctx.colors)
-                        .copyWith(color: ctx.colors.textPrimary),
-                  ),
-                  const SizedBox(height: 12),
-                  AppInput(
-                    controller: controller,
-                    autofocus: true,
-                    hintText: 'Введите значение (${habit.unit ?? ''})',
-                    onSubmitted: (v) {
-                      final parsed = double.tryParse(
-                        v.replaceAll(',', '.').trim(),
-                      );
-                      Navigator.of(ctx).pop(parsed);
-                    },
-                  ),
-                  const SizedBox(height: 14),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: <Widget>[
-                      AppButton(
-                        label: 'Сбросить',
-                        variant: AppButtonVariant.ghost,
-                        size: AppButtonSize.sm,
-                        onPressed: () => Navigator.of(ctx).pop(0.0),
-                      ),
-                      const SizedBox(width: 6),
-                      AppButton(
-                        label: 'Сохранить',
-                        variant: AppButtonVariant.primary,
-                        size: AppButtonSize.sm,
-                        onPressed: () {
-                          final parsed = double.tryParse(
-                            controller.text.replaceAll(',', '.').trim(),
-                          );
-                          Navigator.of(ctx).pop(parsed);
-                        },
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
+        builder: (ctx) => _QuantityDialog(
+          title: '${habit.name} · ${date.formatShortRussian()}',
+          unit: habit.unit,
+          value: existingLog?.deletedAt == null ? existingLog?.value : null,
         ),
       );
-      controller.dispose();
       if (submitted != null) {
         await repo.setQuantitativeValue(habit, date, submitted);
       }
@@ -441,16 +375,22 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
               children: <Widget>[
                 ScreenHeader(
                   title: 'Привычки',
-                  subtitle: mode == HabitScreenMode.tracker
-                      ? 'Трекер недели'
-                      : 'Аналитика и тепловые карты',
-                  trailing: AppButton(
-                    label: isCompact ? 'Привычка' : 'Новая привычка',
-                    icon: Icons.add_rounded,
-                    variant: AppButtonVariant.primary,
-                    size: AppButtonSize.sm,
-                    onPressed: () => showHabitEditorDialog(context),
-                  ),
+                  trailing: habits.isEmpty && mode == HabitScreenMode.tracker
+                      ? null
+                      : constraints.maxWidth <
+                            110 + MediaQuery.textScalerOf(context).scale(180)
+                      ? AppIconButton(
+                          icon: Icons.add_rounded,
+                          tooltip: 'Новая привычка',
+                          onPressed: () => showHabitEditorDialog(context),
+                        )
+                      : AppButton(
+                          label: isCompact ? 'Привычка' : 'Новая привычка',
+                          icon: Icons.add_rounded,
+                          variant: AppButtonVariant.primary,
+                          size: AppButtonSize.sm,
+                          onPressed: () => showHabitEditorDialog(context),
+                        ),
                 ),
                 Container(
                   padding: EdgeInsets.symmetric(
@@ -463,31 +403,21 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
                       bottom: BorderSide(color: c.borderSubtle, width: 1),
                     ),
                   ),
-                  child: Row(
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: <Widget>[
-                      Expanded(
-                        child: HorizontalWheelScrollView(
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: <Widget>[
-                              _HabitModeSwitcher(
-                                current: mode,
-                                onSelect: (m) => ref
-                                    .read(habitScreenModeProvider.notifier)
-                                    .setMode(m),
-                              ),
-                              if (areaFilterButton != null) ...<Widget>[
-                                const SizedBox(width: 8),
-                                areaFilterButton,
-                              ],
-                              if (weekPagerControl != null) ...<Widget>[
-                                const SizedBox(width: 8),
-                                weekPagerControl,
-                              ],
-                            ],
-                          ),
-                        ),
+                      _HabitModeSwitcher(
+                        current: mode,
+                        onSelect: (m) => ref
+                            .read(habitScreenModeProvider.notifier)
+                            .setMode(m),
                       ),
+                      if (habits.isNotEmpty || selectedAreaId != null)
+                        ?areaFilterButton,
+                      if (habits.isNotEmpty || !isCurrentWeek)
+                        ?weekPagerControl,
                     ],
                   ),
                 ),
@@ -846,6 +776,78 @@ class _HabitsScreenState extends ConsumerState<HabitsScreen> {
   }
 }
 
+class _QuantityDialog extends StatefulWidget {
+  final String title;
+  final String? unit;
+  final double? value;
+
+  const _QuantityDialog({required this.title, this.unit, this.value});
+
+  @override
+  State<_QuantityDialog> createState() => _QuantityDialogState();
+}
+
+class _QuantityDialogState extends State<_QuantityDialog> {
+  late final _input = TextEditingController(text: widget.value?.toString());
+  bool _invalid = false;
+
+  @override
+  void dispose() {
+    _input.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final value = double.tryParse(_input.text.trim().replaceAll(',', '.'));
+    if (value == null || !value.isFinite || value < 0) {
+      setState(() => _invalid = true);
+      return;
+    }
+    Navigator.pop(context, value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final unit = widget.unit?.trim() ?? '';
+    return AlertDialog(
+      scrollable: true,
+      title: Text(
+        widget.title,
+        style: AppTypography.sectionTitle(context.colors),
+      ),
+      content: AppInput(
+        autofocus: true,
+        controller: _input,
+        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+        labelText: unit.isEmpty ? 'Значение' : 'Значение, $unit',
+        errorText: _invalid ? 'Введите число от нуля' : null,
+        onChanged: (_) {
+          if (_invalid) setState(() => _invalid = false);
+        },
+        onSubmitted: (_) => _submit(),
+      ),
+      actions: [
+        if (widget.value != null)
+          AppButton(
+            label: 'Сбросить',
+            variant: AppButtonVariant.ghost,
+            onPressed: () => Navigator.pop(context, 0.0),
+          ),
+        AppButton(
+          label: 'Отмена',
+          variant: AppButtonVariant.ghost,
+          onPressed: () => Navigator.pop(context),
+        ),
+        AppButton(
+          label: 'Сохранить',
+          variant: AppButtonVariant.primary,
+          onPressed: _submit,
+        ),
+      ],
+    );
+  }
+}
+
 class _TrackerSectionHeader extends StatelessWidget {
   final String title;
   final int count;
@@ -864,20 +866,18 @@ class _TrackerSectionHeader extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(4, 2, 4, 4),
       child: Row(
         children: <Widget>[
-          Text(
+          Flexible(child: Text(
             title.toUpperCase(),
             style: AppTypography.meta(c).copyWith(
-              fontSize: 11,
-              fontWeight: FontWeight.w600,
-              letterSpacing: 0.6,
+              fontSize: 12,
+              fontWeight: FontWeight.w500,
               color: accentColor ?? c.textSecondary,
             ),
-          ),
+          )),
           const SizedBox(width: 6),
           Text(
             '$count',
-            style: AppTypography.meta(c)
-                .copyWith(fontSize: 11, color: c.textMuted),
+            style: AppTypography.meta(c).copyWith(color: c.textMuted),
           ),
         ],
       ),
@@ -992,35 +992,33 @@ class _WeekPagerControl extends StatelessWidget {
         ? AppSpacing.controlHeightSm
         : AppSpacing.controlHeightSmMobile;
 
-    return Row(
-      mainAxisSize: MainAxisSize.min,
+    return Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 6,
+      runSpacing: 4,
       children: <Widget>[
-        Container(
-          height: height,
-          decoration: BoxDecoration(
-            color: c.controlSurface,
-            borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
-            border: Border.all(color: c.borderSubtle, width: 1),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              AppIconButton(
-                icon: Icons.chevron_left_rounded,
-                tooltip: 'Предыдущая неделя',
-                onPressed: onPrev,
-                size: height,
-                iconSize: 18,
-              ),
-              Semantics(
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            AppIconButton(
+              icon: Icons.chevron_left_rounded,
+              tooltip: 'Предыдущая неделя',
+              onPressed: onPrev,
+              borderColor: Colors.transparent,
+              backgroundColor: Colors.transparent,
+              size: height,
+              iconSize: 18,
+            ),
+            Flexible(
+              child: Semantics(
                 button: true,
-                label: 'Выбрать дату недели: $label',
                 child: Tooltip(
                   message: 'Выбрать неделю в календаре',
                   child: InkWell(
                     onTap: onPickDate,
                     borderRadius: BorderRadius.circular(6),
-                    child: Padding(
+                    child: Container(
+                      constraints: BoxConstraints(minHeight: height),
                       padding: const EdgeInsets.symmetric(
                         horizontal: 8,
                         vertical: 4,
@@ -1035,9 +1033,11 @@ class _WeekPagerControl extends StatelessWidget {
                                 isCurrentWeek ? c.textSecondary : c.textPrimary,
                           ),
                           const SizedBox(width: 6),
-                          Text(
+                          Flexible(child: Text(
                             label,
+                            textAlign: TextAlign.center,
                             style: AppTypography.meta(c).copyWith(
+                              fontSize: 13,
                               fontWeight: isCurrentWeek
                                   ? FontWeight.w400
                                   : FontWeight.w500,
@@ -1045,32 +1045,39 @@ class _WeekPagerControl extends StatelessWidget {
                                   ? c.textSecondary
                                   : c.textPrimary,
                             ),
-                          ),
+                          )),
                         ],
                       ),
                     ),
                   ),
                 ),
-              ),
+              )),
               AppIconButton(
                 icon: Icons.chevron_right_rounded,
                 tooltip: 'Следующая неделя',
                 onPressed: onNext,
+                borderColor: Colors.transparent,
+                backgroundColor: Colors.transparent,
                 size: height,
                 iconSize: 18,
                 iconColor: onNext == null ? c.textMuted : c.textSecondary,
               ),
             ],
           ),
-        ),
         if (onToday != null) ...<Widget>[
-          const SizedBox(width: 6),
-          AppButton(
-            label: 'Эта неделя',
-            variant: AppButtonVariant.ghost,
-            size: AppButtonSize.sm,
-            onPressed: onToday,
-          ),
+          if (!isDesktop)
+            AppIconButton(
+              tooltip: 'Эта неделя',
+              icon: Icons.today_rounded,
+              onPressed: onToday,
+            )
+          else
+            AppButton(
+              label: 'Эта неделя',
+              variant: AppButtonVariant.ghost,
+              size: AppButtonSize.sm,
+              onPressed: onToday,
+            ),
         ],
       ],
     );

@@ -220,7 +220,6 @@ class _CompactTaskCardState extends State<CompactTaskCard> {
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
       child: InstantDoubleTapDetector(
-        behavior: HitTestBehavior.opaque,
         onTap: widget.onTap,
         onDoubleTap: widget.onDoubleTap,
         child: AnimatedContainer(
@@ -263,6 +262,7 @@ class _CompactTaskCardState extends State<CompactTaskCard> {
                       padding: const EdgeInsets.only(top: 1),
                       child: AppCheckbox(
                         value: isClosed,
+                        semanticLabel: widget.task.title,
                         size: 16,
                         onChanged: (_) => widget.onToggleComplete(),
                       ),

@@ -37,6 +37,19 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
   final TextEditingController _searchController = TextEditingController();
   final ScrollController _horizontalScrollController = ScrollController();
 
+  Widget _noMatches() => EmptyState(
+    icon: Icons.search_off_rounded,
+    title: 'Ничего не найдено',
+    description: 'В этой вкладке нет совпадений.',
+    action: AppButton(
+      label: 'Сбросить поиск',
+      onPressed: () {
+        _searchController.clear();
+        setState(() => _searchQuery = '');
+      },
+    ),
+  );
+
   @override
   void dispose() {
     _searchController.dispose();
@@ -51,16 +64,21 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
         MediaQuery.sizeOf(context).width >= AppSpacing.desktopBreakpoint;
     final today = LocalDate.today();
 
-    final allTasks =
-        ref.watch(allTasksProvider).asData?.value ?? const <Task>[];
-    final archivedHabits =
-        ref.watch(archivedHabitsProvider).asData?.value ?? const <Habit>[];
-    final deletedTasks =
-        ref.watch(deletedTasksProvider).asData?.value ?? const <Task>[];
-    final deletedHabits =
-        ref.watch(deletedHabitsProvider).asData?.value ?? const <Habit>[];
-    final deletedGoals =
-        ref.watch(deletedGoalsProvider).asData?.value ?? const <Goal>[];
+    final tasksState = ref.watch(allTasksProvider);
+    final habitsState = ref.watch(archivedHabitsProvider);
+    final trashTasks = ref.watch(deletedTasksProvider);
+    final trashHabits = ref.watch(deletedHabitsProvider);
+    final trashGoals = ref.watch(deletedGoalsProvider);
+    final activeSources = switch (_tabIndex) {
+      0 => [tasksState],
+      1 => [habitsState],
+      _ => [trashTasks, trashHabits, trashGoals],
+    };
+    final allTasks = tasksState.value ?? const <Task>[];
+    final archivedHabits = habitsState.value ?? const <Habit>[];
+    final deletedTasks = trashTasks.value ?? const <Task>[];
+    final deletedHabits = trashHabits.value ?? const <Habit>[];
+    final deletedGoals = trashGoals.value ?? const <Goal>[];
     final logsByHabit = ref.watch(habitLogsMapProvider);
     final areas = ref.watch(areasProvider).asData?.value ?? const <Area>[];
     final projects =
@@ -118,16 +136,23 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
     final goalRepo = ref.read(goalRepositoryProvider);
     final trashService = ref.read(trashServiceProvider);
 
-    final subtitleText = query.isNotEmpty
-        ? 'Найдено: задач ${completedTasks.length} из ${allClosedTasks.length} · привычек ${filteredHabits.length} из ${archivedHabits.length} · корзина ${trashItems.length} из $totalTrashCount'
-        : 'Задачи: ${allClosedTasks.length} · Привычки: ${archivedHabits.length} · Корзина: $totalTrashCount';
+    final total = [
+      allClosedTasks.length,
+      archivedHabits.length,
+      totalTrashCount,
+    ][_tabIndex];
+    final matches = [
+      completedTasks.length,
+      filteredHabits.length,
+      trashItems.length,
+    ][_tabIndex];
 
     final mainColumn = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         ScreenHeader(
           title: 'Архив',
-          subtitle: subtitleText,
+          subtitle: query.isEmpty ? null : 'Найдено: $matches из $total',
           onBack: isDesktop
               ? null
               : () {
@@ -151,16 +176,17 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
               bottom: BorderSide(color: c.borderSubtle, width: 1),
             ),
           ),
-          child: isDesktop
+          child: LayoutBuilder(builder: (context, space) => isDesktop &&
+                  space.maxWidth >= 288 + MediaQuery.textScalerOf(context).scale(400)
               ? Row(
                   children: <Widget>[
-                    _ArchiveTabBar(
+                    Expanded(child: _ArchiveTabBar(
                       selectedIndex: _tabIndex,
                       tasksCount: completedTasks.length,
                       habitsCount: filteredHabits.length,
                       trashCount: trashItems.length,
                       onSelect: (idx) => setState(() => _tabIndex = idx),
-                    ),
+                    )),
                     const SizedBox(width: 12),
                     SizedBox(
                       width: 260,
@@ -187,7 +213,6 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
                       tasksCount: completedTasks.length,
                       habitsCount: filteredHabits.length,
                       trashCount: trashItems.length,
-                      expanded: true,
                       onSelect: (idx) => setState(() => _tabIndex = idx),
                     ),
                     const SizedBox(height: 8),
@@ -204,10 +229,28 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
                       onChanged: (v) => setState(() => _searchQuery = v),
                     ),
                   ],
-                ),
+                )),
         ),
         Expanded(
-          child: switch (_tabIndex) {
+          child: activeSources.any((s) => s.hasError)
+              ? EmptyState(
+                  icon: Icons.error_outline_rounded,
+                  title: 'Не удалось загрузить архив',
+                  description: '',
+                  action: AppButton(
+                    label: 'Повторить',
+                    onPressed: () {
+                      ref.invalidate(allTasksProvider);
+                      ref.invalidate(archivedHabitsProvider);
+                      ref.invalidate(deletedTasksProvider);
+                      ref.invalidate(deletedHabitsProvider);
+                      ref.invalidate(deletedGoalsProvider);
+                    },
+                  ),
+                )
+              : activeSources.any((s) => !s.hasValue)
+                  ? const Center(child: CircularProgressIndicator())
+                  : switch (_tabIndex) {
             0 => _buildTasksTable(
                 context: context,
                 c: c,
@@ -408,13 +451,11 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
     required ValueChanged<Task> onDeleteTask,
   }) {
     if (tasks.isEmpty) {
+      if (_searchQuery.trim().isNotEmpty) return _noMatches();
       return EmptyState(
         icon: Icons.archive_outlined,
-        title: _searchQuery.trim().isNotEmpty
-            ? 'Ничего не найдено'
-            : 'Нет завершённых задач',
-        description:
-            'Завершённые и отменённые задачи можно просмотреть или вернуть в работу.',
+        title: 'Нет завершённых задач',
+        description: 'Завершённые и отменённые задачи можно просмотреть или вернуть в работу.',
       );
     }
 
@@ -604,7 +645,6 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
                               Expanded(
                                 flex: 4,
                                 child: InstantDoubleTapDetector(
-                                  behavior: HitTestBehavior.opaque,
                                   onTap: () => onOpenTask(t),
                                   onDoubleTap: onOpenTaskFullScreen != null
                                       ? () => onOpenTaskFullScreen(t)
@@ -735,13 +775,11 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
     required ValueChanged<Habit> onDeleteHabit,
   }) {
     if (habits.isEmpty) {
+      if (_searchQuery.trim().isNotEmpty) return _noMatches();
       return EmptyState(
         icon: Icons.medication_outlined,
-        title: _searchQuery.trim().isNotEmpty
-            ? 'Ничего не найдено'
-            : 'Архив привычек пуст',
-        description:
-            'Сюда попадают архивированные привычки и завершённые курсы лекарств.',
+        title: 'Архив привычек пуст',
+        description: 'Сюда попадают архивированные привычки и завершённые курсы лекарств.',
       );
     }
 
@@ -1053,13 +1091,11 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
     required Future<void> Function() onEmptyTrash,
   }) {
     if (items.isEmpty) {
+      if (hasSearchFilter) return _noMatches();
       return EmptyState(
         icon: Icons.delete_outline_rounded,
-        title: _searchQuery.trim().isNotEmpty
-            ? 'Ничего не найдено'
-            : 'Корзина пуста',
-        description:
-            'Удалённые задачи, привычки и цели хранятся здесь 7 дней, затем удаляются автоматически.',
+        title: 'Корзина пуста',
+        description: 'Удалённые задачи, привычки и цели хранятся здесь 7 дней, затем удаляются автоматически.',
       );
     }
 
@@ -1074,15 +1110,15 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
             AppSpacing.pagePadding(isDesktop),
             4,
           ),
-          child: Row(
+          child: Wrap(
+            spacing: 12,
+            runSpacing: 6,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: <Widget>[
-              Expanded(
-                child: Text(
-                  hasSearchFilter
-                      ? 'Показано ${items.length} из $totalTrashCount · автоудаление через ${TrashService.defaultRetentionDays} дн.'
-                      : 'Удаляются автоматически через ${TrashService.defaultRetentionDays} дн.',
-                  style: AppTypography.meta(c).copyWith(color: c.textMuted),
-                ),
+              Text(
+                'Автоудаление через ${TrashService.defaultRetentionDays} дн.',
+                style: AppTypography.meta(c).copyWith(color: c.textMuted),
               ),
               AppButton(
                 label: hasSearchFilter
@@ -1240,7 +1276,6 @@ class _ArchiveTabBar extends StatelessWidget {
   final int tasksCount;
   final int habitsCount;
   final int trashCount;
-  final bool expanded;
   final ValueChanged<int> onSelect;
 
   const _ArchiveTabBar({
@@ -1248,24 +1283,20 @@ class _ArchiveTabBar extends StatelessWidget {
     required this.tasksCount,
     required this.habitsCount,
     required this.trashCount,
-    this.expanded = false,
     required this.onSelect,
   });
 
   @override
   Widget build(BuildContext context) {
-    final control = AppSegmentedControl<int>(
+    return AppSegmentedControl<int>(
       items: <({int value, String label})>[
         (value: 0, label: 'Задачи ($tasksCount)'),
         (value: 1, label: 'Привычки ($habitsCount)'),
         (value: 2, label: 'Корзина ($trashCount)'),
       ],
       selected: selectedIndex,
-      expanded: false,
       onChanged: onSelect,
     );
-    if (!expanded) return control;
-    return HorizontalWheelScrollView(child: control);
   }
 }
 

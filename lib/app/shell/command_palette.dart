@@ -50,6 +50,7 @@ class _PaletteEntry {
   final Future<void> Function() onActivate;
   final VoidCallback? onSecondaryAction;
   final String? secondaryTooltip;
+  final IconData? secondaryIcon;
 
   const _PaletteEntry({
     required this.group,
@@ -62,6 +63,7 @@ class _PaletteEntry {
     this.closeOnActivate = true,
     this.onSecondaryAction,
     this.secondaryTooltip,
+    this.secondaryIcon,
   });
 }
 
@@ -80,34 +82,37 @@ class _CommandPaletteDialog extends ConsumerStatefulWidget {
 }
 
 class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog> {
+  static const _commands = 'Разделы и команды';
   final _queryController = TextEditingController();
   final _inputFocus = FocusNode();
   final _listScrollController = ScrollController();
   final Map<int, GlobalKey> _entryKeys = <int, GlobalKey>{};
   int _selectedIndex = 0;
 
-  void _scrollToSelected(int index) {
+  void _resetSelection() {
+    setState(() => _selectedIndex = 0);
+    if (_listScrollController.hasClients) _listScrollController.jumpTo(0);
+  }
+
+  void _scrollToSelected(int index, {required bool backwards}) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final key = _entryKeys[index];
       final ctx = key?.currentContext;
-      if (ctx != null) {
+      if (ctx == null && _listScrollController.hasClients) {
+        // Wrapping to a lazy row outside the cache must materialize it first.
+        _listScrollController.jumpTo(
+          index == 0 ? 0 : _listScrollController.position.maxScrollExtent,
+        );
+      } else if (ctx != null) {
         Scrollable.ensureVisible(
           ctx,
           duration: AppSpacing.anim(context),
           curve: AppSpacing.animCurve,
-          alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+          alignmentPolicy: backwards
+              ? ScrollPositionAlignmentPolicy.keepVisibleAtStart
+              : ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
         );
-      }
-    });
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    _queryController.addListener(() {
-      if (mounted) {
-        setState(() => _selectedIndex = 0);
       }
     });
   }
@@ -131,8 +136,9 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog> {
     final rawQuery = _queryController.text;
     final trimmed = rawQuery.trim();
     final isExplicitCreate = trimmed.startsWith('>');
-    final createQuery =
-        isExplicitCreate ? trimmed.substring(1).trim() : trimmed;
+    final createQuery = isExplicitCreate
+        ? trimmed.substring(1).trim()
+        : trimmed;
     final searchLower = trimmed.toLowerCase();
 
     final tasks = ref.watch(allTasksProvider).asData?.value ?? const <Task>[];
@@ -165,11 +171,12 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog> {
         if (parsed.projectName != null) '@${parsed.projectName}',
         for (final t in parsed.tags) '#$t',
       ];
-      final titleToCreate =
-          parsed.cleanTitle.isEmpty ? createQuery : parsed.cleanTitle;
+      final titleToCreate = parsed.cleanTitle.isEmpty
+          ? createQuery
+          : parsed.cleanTitle;
 
       return _PaletteEntry(
-        group: 'Создать задачу',
+        group: 'Действия',
         title: isExplicitCreate
             ? 'Добавить: «$titleToCreate»'
             : 'Создать задачу: «$titleToCreate»',
@@ -179,8 +186,9 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog> {
         shortcut: isExplicitCreate ? 'Enter' : null,
         closeOnActivate: false,
         onActivate: () async {
-          final openCapture =
-              ref.read(appShellActionsProvider).openQuickCaptureWithContext;
+          final openCapture = ref
+              .read(appShellActionsProvider)
+              .openQuickCaptureWithContext;
           if (mounted && Navigator.of(context).canPop()) {
             Navigator.of(context).pop();
           }
@@ -202,51 +210,76 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog> {
     }
 
     // 2. Quick habit check-in for today
-    final matchingHabits = habits.where((h) {
-      if (searchLower.isEmpty) return true;
-      return h.name.toLowerCase().contains(searchLower);
-    }).take(searchLower.isEmpty ? 4 : 6);
+    final matchingHabits = habits
+        .where((h) {
+          if (searchLower.isEmpty) return true;
+          return h.name.toLowerCase().contains(searchLower);
+        })
+        .take(searchLower.isEmpty ? 4 : 6);
 
     for (final h in matchingHabits) {
       final logs = logsByHabit[h.id] ?? const <LocalDate, HabitLog>{};
       final done = HabitEngine.isDayCompleted(h, logs[today]);
       final type = HabitType.fromValue(h.habitType);
-      String sub = done ? 'Выполнено сегодня' : 'Отметить на сегодня';
+      final hasDoses =
+          type == HabitType.medication &&
+          HabitEngine.medicationDoseLabels(h).length > 1;
+      String sub = done ? 'Выполнено сегодня' : 'Без отметки';
+      if (HabitEngine.isDayRelapse(h, logs[today])) sub = 'Срыв';
+      if (hasDoses) {
+        final count = HabitEngine.medicationDosesDoneCount(h, logs[today]);
+        sub =
+            'Приёмов: $count из ${HabitEngine.medicationDoseLabels(h).length}';
+      }
       if (type == HabitType.quantitative) {
+        String number(num n) => n == n.roundToDouble()
+            ? n.toInt().toString()
+            : n.toString().replaceAll('.', ',');
         final v = logs[today]?.value ?? 0;
         final t = h.targetValue ?? 1;
-        sub = '${v.toInt()}/${t.toInt()} ${h.unit ?? ''}'.trim();
+        sub = '${number(v)} из ${number(t)} ${h.unit ?? ''}'.trim();
       }
       entries.add(
         _PaletteEntry(
-          group: 'ПРИВЫЧКИ НА СЕГОДНЯ',
+          group: 'Привычки на сегодня',
           title: h.name,
           subtitle: sub,
           icon: done
               ? Icons.check_circle_rounded
               : Icons.radio_button_unchecked_rounded,
           iconColor: done ? c.semanticSuccess : c.dotColor(h.colorToken),
-          closeOnActivate: false,
+          secondaryIcon: type == HabitType.quantitative
+              ? Icons.add_rounded
+              : done
+              ? Icons.undo_rounded
+              : Icons.check_rounded,
+          secondaryTooltip: type == HabitType.quantitative
+              ? 'Добавить ${h.stepValue ?? 1} ${h.unit ?? ''}'.trim()
+              : done
+              ? 'Снять отметку за сегодня'
+              : 'Отметить за сегодня',
+          onSecondaryAction:
+              hasDoses ||
+                  type == HabitType.anti ||
+                  (type == HabitType.quantitative && done)
+              ? null
+              : () async {
+                  final repo = ref.read(habitRepositoryProvider);
+                  switch (type) {
+                    case HabitType.binary:
+                    case HabitType.medication:
+                      await repo.toggleBinaryDay(h, today);
+                    case HabitType.quantitative:
+                      await repo.incrementQuantitativeDay(h, today);
+                    case HabitType.anti:
+                      break;
+                  }
+                },
           onActivate: () async {
-            final repo = ref.read(habitRepositoryProvider);
-            switch (type) {
-              case HabitType.binary:
-              case HabitType.medication:
-                await repo.toggleBinaryDay(h, today);
-              case HabitType.quantitative:
-                await repo.incrementQuantitativeDay(h, today);
-              case HabitType.anti:
-                await repo.toggleAntiCleanDay(h, today);
-            }
-          },
-          secondaryTooltip: 'Открыть детали привычки',
-          onSecondaryAction: () {
-            if (Navigator.of(context).canPop()) {
-              Navigator.of(context).pop();
-            }
             widget.onSelectBranch(2);
             final width = MediaQuery.sizeOf(widget.hostContext).width;
-            final canSide = width >= AppSpacing.desktopBreakpoint &&
+            final canSide =
+                width >= AppSpacing.desktopBreakpoint &&
                 AppSpacing.canShowSideInspector(
                   width - AppSpacing.sidebarWidth,
                 );
@@ -287,14 +320,13 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog> {
         (a, b) => rankTitle(a.title).compareTo(rankTitle(b.title)),
       );
     }
-    final matchingTasks =
-        matchingTasksList.take(searchLower.isEmpty ? 4 : 8);
+    final matchingTasks = matchingTasksList.take(searchLower.isEmpty ? 4 : 8);
 
     for (final t in matchingTasks) {
       final closed = TaskStatus.fromValue(t.status).isClosed;
       entries.add(
         _PaletteEntry(
-          group: 'ЗАДАЧИ',
+          group: 'Задачи',
           title: t.title,
           subtitle: TaskStatus.fromValue(t.status).label,
           icon: closed
@@ -308,7 +340,8 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog> {
             ref.read(taskViewModeProvider.notifier).setMode(TaskViewMode.list);
             widget.onSelectBranch(1);
             final width = MediaQuery.sizeOf(widget.hostContext).width;
-            final canSide = width >= AppSpacing.desktopBreakpoint &&
+            final canSide =
+                width >= AppSpacing.desktopBreakpoint &&
                 AppSpacing.canShowSideInspector(
                   width - AppSpacing.sidebarWidth,
                 );
@@ -338,7 +371,7 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog> {
       }
       entries.add(
         _PaletteEntry(
-          group: 'ПРОЕКТЫ И СФЕРЫ',
+          group: 'Проекты и сферы',
           title: p.name,
           subtitle: 'Проект',
           icon: Icons.folder_outlined,
@@ -359,7 +392,7 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog> {
       }
       entries.add(
         _PaletteEntry(
-          group: 'ПРОЕКТЫ И СФЕРЫ',
+          group: 'Проекты и сферы',
           title: a.name,
           subtitle: 'Сфера жизни',
           icon: Icons.workspaces_outlined,
@@ -398,10 +431,9 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog> {
             : null;
         entries.add(
           _PaletteEntry(
-            group: 'ЦЕЛИ',
+            group: 'Цели',
             title: g.title,
-            subtitle:
-                '$rangeLabel · ${GoalStatus.fromValue(g.status).label}',
+            subtitle: '$rangeLabel · ${GoalStatus.fromValue(g.status).label}',
             icon: Icons.flag_outlined,
             iconColor: goalArea != null
                 ? c.dotColor(goalArea.colorToken)
@@ -413,7 +445,8 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog> {
               ref.read(selectedGoalIdProvider.notifier).select(g.id);
               widget.onSelectBranch(4);
               final width = MediaQuery.sizeOf(widget.hostContext).width;
-              final canSide = width >= AppSpacing.desktopBreakpoint &&
+              final canSide =
+                  width >= AppSpacing.desktopBreakpoint &&
                   AppSpacing.canShowSideInspector(
                     width - AppSpacing.sidebarWidth,
                   );
@@ -434,28 +467,28 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog> {
     // 5. Navigation & Actions
     final navCommands = <_PaletteEntry>[
       _PaletteEntry(
-        group: 'НАВИГАЦИЯ И КОМАНДЫ',
+        group: _commands,
         title: 'Перейти: Сегодня',
         icon: Icons.today_outlined,
         shortcut: 'g t',
         onActivate: () async => widget.onSelectBranch(0),
       ),
       _PaletteEntry(
-        group: 'НАВИГАЦИЯ И КОМАНДЫ',
+        group: _commands,
         title: 'Перейти: Задачи',
         icon: Icons.check_box_outlined,
         shortcut: 'g z',
         onActivate: () async => widget.onSelectBranch(1),
       ),
       _PaletteEntry(
-        group: 'НАВИГАЦИЯ И КОМАНДЫ',
+        group: _commands,
         title: 'Перейти: Привычки',
         icon: Icons.grid_view_outlined,
         shortcut: 'g h',
         onActivate: () async => widget.onSelectBranch(2),
       ),
       _PaletteEntry(
-        group: 'НАВИГАЦИЯ И КОМАНДЫ',
+        group: _commands,
         title: 'Перейти: Цели и ревью',
         icon: Icons.flag_outlined,
         shortcut: 'g g',
@@ -467,7 +500,7 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog> {
         },
       ),
       _PaletteEntry(
-        group: 'НАВИГАЦИЯ И КОМАНДЫ',
+        group: _commands,
         title: 'Начать недельный обзор',
         icon: Icons.rate_review_outlined,
         onActivate: () async {
@@ -482,14 +515,14 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog> {
         },
       ),
       _PaletteEntry(
-        group: 'НАВИГАЦИЯ И КОМАНДЫ',
+        group: _commands,
         title: 'Перейти: Архив',
         icon: Icons.archive_outlined,
         shortcut: 'g a',
         onActivate: () async => widget.onSelectBranch(5),
       ),
       _PaletteEntry(
-        group: 'НАВИГАЦИЯ И КОМАНДЫ',
+        group: _commands,
         title: 'Перейти: Настройки',
         icon: Icons.settings_outlined,
         shortcut: 'g s',
@@ -497,7 +530,7 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog> {
       ),
       for (var i = 0; i < TaskViewMode.values.length; i++)
         _PaletteEntry(
-          group: 'НАВИГАЦИЯ И КОМАНДЫ',
+          group: _commands,
           title: 'Вид задач: ${TaskViewMode.values[i].label}',
           icon: Icons.view_quilt_outlined,
           shortcut: '${i + 1}',
@@ -509,8 +542,8 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog> {
           },
         ),
       _PaletteEntry(
-        group: 'НАВИГАЦИЯ И КОМАНДЫ',
-        title: 'Синхронизировать Syncthing сейчас',
+        group: _commands,
+        title: 'Синхронизировать сейчас',
         icon: Icons.sync_rounded,
         onActivate: () async => ref.read(syncCoordinatorProvider).syncNow(),
       ),
@@ -534,9 +567,12 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final desktop =
+        MediaQuery.sizeOf(context).width >= AppSpacing.desktopBreakpoint;
     final entries = _buildEntries(c);
-    final safeIdx =
-        entries.isEmpty ? 0 : _selectedIndex.clamp(0, entries.length - 1);
+    final safeIdx = entries.isEmpty
+        ? 0
+        : _selectedIndex.clamp(0, entries.length - 1);
 
     return CallbackShortcuts(
       bindings: <ShortcutActivator, VoidCallback>{
@@ -546,14 +582,14 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog> {
           if (entries.isNotEmpty) {
             final nextIdx = (safeIdx + 1) % entries.length;
             setState(() => _selectedIndex = nextIdx);
-            _scrollToSelected(nextIdx);
+            _scrollToSelected(nextIdx, backwards: nextIdx == 0);
           }
         },
         const SingleActivator(LogicalKeyboardKey.arrowUp): () {
           if (entries.isNotEmpty) {
             final prevIdx = (safeIdx - 1 + entries.length) % entries.length;
             setState(() => _selectedIndex = prevIdx);
-            _scrollToSelected(prevIdx);
+            _scrollToSelected(prevIdx, backwards: prevIdx < safeIdx);
           }
         },
       },
@@ -561,7 +597,9 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog> {
         backgroundColor: Colors.transparent,
         elevation: 0,
         alignment: Alignment.topCenter,
-        insetPadding: const EdgeInsets.fromLTRB(20, 72, 20, 24),
+        insetPadding: desktop
+            ? const EdgeInsets.fromLTRB(20, 72, 20, 24)
+            : const EdgeInsets.all(12),
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 620, maxHeight: 520),
           child: Container(
@@ -571,7 +609,9 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog> {
               border: Border.all(color: c.borderStrong, width: 1),
               boxShadow: <BoxShadow>[
                 BoxShadow(
-                  color: Colors.black.withValues(alpha: c.isLight ? 0.14 : 0.65),
+                  color: Colors.black.withValues(
+                    alpha: c.isLight ? 0.14 : 0.65,
+                  ),
                   blurRadius: 32,
                   offset: const Offset(0, 12),
                 ),
@@ -581,7 +621,9 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog> {
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
+                  padding: desktop
+                      ? const EdgeInsets.fromLTRB(14, 12, 14, 10)
+                      : const EdgeInsets.only(left: 14, right: 4),
                   child: Row(
                     children: <Widget>[
                       Icon(Icons.search_rounded, size: 18, color: c.textMuted),
@@ -592,6 +634,7 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog> {
                             padding: const EdgeInsets.only(bottom: 3.0),
                             child: TextField(
                               controller: _queryController,
+                              onChanged: (_) => _resetSelection(),
                               focusNode: _inputFocus,
                               autofocus: true,
                               maxLines: 1,
@@ -600,20 +643,23 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog> {
                               style: AppTypography.bodyDesktop(c).copyWith(
                                 fontSize: 15,
                                 height: 1.25,
-                                leadingDistribution: TextLeadingDistribution.even,
+                                leadingDistribution:
+                                    TextLeadingDistribution.even,
                               ),
                               decoration: InputDecoration(
                                 isCollapsed: true,
                                 border: InputBorder.none,
                                 contentPadding: EdgeInsets.zero,
-                                hintText:
-                                    'Поиск задач, привычек или «> новая задача завтра !важно»...',
-                                hintStyle: AppTypography.bodyDesktop(c).copyWith(
-                                  height: 1.25,
-                                  leadingDistribution:
-                                      TextLeadingDistribution.even,
-                                  color: c.textMuted,
-                                ),
+                                hintText: desktop
+                                    ? 'Поиск по органайзеру или > для новой задачи'
+                                    : 'Поиск',
+                                hintStyle: AppTypography.bodyDesktop(c)
+                                    .copyWith(
+                                      height: 1.25,
+                                      leadingDistribution:
+                                          TextLeadingDistribution.even,
+                                      color: c.textMuted,
+                                    ),
                               ),
                               onSubmitted: (_) {
                                 if (entries.isNotEmpty) {
@@ -624,8 +670,17 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog> {
                           ),
                         ),
                       ),
-                      if (MediaQuery.sizeOf(context).width >=
-                          AppSpacing.desktopBreakpoint)
+                      if (_queryController.text.isNotEmpty)
+                        IconButton(
+                          tooltip: 'Очистить поиск',
+                          icon: const Icon(Icons.backspace_outlined, size: 18),
+                          onPressed: () {
+                            _queryController.clear();
+                            _inputFocus.requestFocus();
+                            _resetSelection();
+                          },
+                        ),
+                      if (desktop)
                         Container(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 6,
@@ -636,16 +691,18 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog> {
                             borderRadius: BorderRadius.circular(4),
                             border: Border.all(color: c.borderSubtle, width: 1),
                           ),
-                          child: Text(
-                            'Esc',
-                            style: AppTypography.meta(c).copyWith(
-                              fontSize: 10.5,
-                              color: c.textMuted,
+                          child: InkWell(
+                            onTap: () => Navigator.of(context).pop(),
+                            child: Text(
+                              'Esc',
+                              style: AppTypography.meta(c)
+                                  .copyWith(color: c.textMuted),
                             ),
                           ),
                         )
                       else
                         IconButton(
+                          tooltip: 'Закрыть поиск',
                           onPressed: () => Navigator.of(context).pop(),
                           icon: Icon(
                             Icons.close_rounded,
@@ -653,10 +710,6 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog> {
                             color: c.textMuted,
                           ),
                           padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(
-                            minWidth: 28,
-                            minHeight: 28,
-                          ),
                         ),
                     ],
                   ),
@@ -678,7 +731,8 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog> {
                           itemCount: entries.length,
                           itemBuilder: (ctx, index) {
                             final item = entries[index];
-                            final showGroup = index == 0 ||
+                            final showGroup =
+                                index == 0 ||
                                 entries[index - 1].group != item.group;
                             final isSelected = index == safeIdx;
                             final entryKey = _entryKeys.putIfAbsent(
@@ -700,11 +754,7 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog> {
                                     ),
                                     child: Text(
                                       item.group,
-                                      style: AppTypography.meta(c).copyWith(
-                                        fontSize: 10.5,
-                                        letterSpacing: 0.6,
-                                        color: c.textMuted,
-                                      ),
+                                      style: AppTypography.sectionTitle(c),
                                     ),
                                   ),
                                 InkWell(
@@ -714,15 +764,21 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog> {
                                       horizontal: 8,
                                       vertical: 1,
                                     ),
-                                    padding: const EdgeInsets.symmetric(
+                                    constraints: BoxConstraints(
+                                      minHeight: desktop ? 38 : 48,
+                                    ),
+                                    padding: EdgeInsets.symmetric(
                                       horizontal: 10,
-                                      vertical: 8,
+                                      vertical: item.onSecondaryAction == null
+                                          ? 8
+                                          : 4,
                                     ),
                                     decoration: BoxDecoration(
                                       color: isSelected
                                           ? Color.alphaBlend(
-                                              c.accentPrimary
-                                                  .withValues(alpha: 0.12),
+                                              c.accentPrimary.withValues(
+                                                alpha: 0.12,
+                                              ),
                                               c.bgSurface2,
                                             )
                                           : Colors.transparent,
@@ -731,15 +787,16 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog> {
                                       ),
                                       border: Border.all(
                                         color: isSelected
-                                            ? c.accentPrimary
-                                                .withValues(alpha: 0.38)
+                                            ? c.accentPrimary.withValues(
+                                                alpha: 0.38,
+                                              )
                                             : Colors.transparent,
                                         width: 1,
                                       ),
                                     ),
                                     child: Row(
                                       children: <Widget>[
-                                        if (item.group == 'ПРОЕКТЫ И СФЕРЫ' &&
+                                        if (item.group == 'Проекты и сферы' &&
                                             item.iconColor != null)
                                           ColorDot(
                                             color: item.iconColor,
@@ -749,7 +806,8 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog> {
                                           Icon(
                                             item.icon,
                                             size: 16,
-                                            color: item.iconColor ??
+                                            color:
+                                                item.iconColor ??
                                                 c.textSecondary,
                                           ),
                                         const SizedBox(width: 10),
@@ -762,9 +820,10 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog> {
                                                 item.title,
                                                 maxLines: 1,
                                                 overflow: TextOverflow.ellipsis,
-                                                style: AppTypography.bodyDesktop(
-                                                  c,
-                                                ),
+                                                style:
+                                                    AppTypography.bodyDesktop(
+                                                      c,
+                                                    ),
                                               ),
                                               if (item.subtitle != null)
                                                 Text(
@@ -774,35 +833,26 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog> {
                                                       TextOverflow.ellipsis,
                                                   style: AppTypography.meta(c)
                                                       .copyWith(
-                                                    fontSize: 11,
-                                                    color: c.textMuted,
-                                                  ),
+                                                        color: c.textMuted,
+                                                      ),
                                                 ),
                                             ],
                                           ),
                                         ),
-                                        if (item.onSecondaryAction != null) ...<Widget>[
+                                        if (item.onSecondaryAction !=
+                                            null) ...<Widget>[
                                           const SizedBox(width: 6),
-                                          Tooltip(
-                                            message: item.secondaryTooltip ??
-                                                'Открыть',
-                                            child: InkWell(
-                                              onTap: item.onSecondaryAction,
-                                              borderRadius:
-                                                  BorderRadius.circular(6),
-                                              child: Padding(
-                                                padding:
-                                                    const EdgeInsets.all(6),
-                                                child: Icon(
-                                                  Icons.open_in_new_rounded,
-                                                  size: 15,
-                                                  color: c.textSecondary,
-                                                ),
-                                              ),
+                                          IconButton(
+                                            tooltip: item.secondaryTooltip,
+                                            onPressed: item.onSecondaryAction,
+                                            icon: Icon(
+                                              item.secondaryIcon,
+                                              size: 20,
+                                              color: c.textSecondary,
                                             ),
                                           ),
                                         ],
-                                        if (item.shortcut != null)
+                                        if (desktop && item.shortcut != null)
                                           Container(
                                             padding: const EdgeInsets.symmetric(
                                               horizontal: 6,
@@ -821,9 +871,9 @@ class _CommandPaletteDialogState extends ConsumerState<_CommandPaletteDialog> {
                                               item.shortcut!,
                                               style: AppTypography.meta(c)
                                                   .copyWith(
-                                                fontSize: 10.5,
-                                                color: c.textMuted,
-                                              ),
+                                                    fontSize: 10.5,
+                                                    color: c.textMuted,
+                                                  ),
                                             ),
                                           ),
                                       ],

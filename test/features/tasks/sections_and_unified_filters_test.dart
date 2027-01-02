@@ -715,6 +715,12 @@ void main() {
             );
           });
 
+          env.container.read(uiPrefsProvider.notifier).setTableFilterState(
+                config: const TaskFilterConfig(groupBy: TaskGroupBy.section),
+                activeSavedFilterId: null,
+                filtersExpanded: false,
+              );
+
           final areas = await tester.runAsync(() => env.db.select(env.db.areas).get());
           final projects = await tester.runAsync(() => env.db.select(env.db.projects).get());
           final sections = await tester.runAsync(() => env.db.select(env.db.sections).get());

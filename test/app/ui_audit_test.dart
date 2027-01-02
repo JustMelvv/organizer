@@ -330,7 +330,7 @@ void main() {
   });
 
   testWidgets(
-      'TodayScreen shows anti-habits, omits sleep/energy strip, keeps note button at bottom',
+      'TodayScreen groups a relapse under recorded items without calling it a success',
       (tester) async {
     late AppDatabase db;
     late Directory tempDir;
@@ -388,7 +388,8 @@ void main() {
       expect(find.text('Без сладкого'), findsNothing);
       expect(find.text('Лимит исчерпан'), findsNothing);
       expect(find.byIcon(Icons.warning_amber_rounded), findsNothing);
-      await tester.tap(find.text('Выполнено сегодня'));
+      expect(find.text('Выполнено сегодня'), findsNothing);
+      await tester.tap(find.text('Отмечено сегодня'));
       await tester.pump();
       expect(find.text('Без сладкого'), findsOneWidget);
       expect(find.text('Срыв'), findsOneWidget);

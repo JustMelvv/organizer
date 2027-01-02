@@ -55,6 +55,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   int _customReminderUnitFactor = 1440; // 1 = min, 60 = hour, 1440 = day
   bool _davCredsLoaded = false;
   bool _davServerExpanded = false;
+  String _customDavUrl = '';
+  bool _validateDav = false;
+  final _davUrlFocus = FocusNode();
+  final _davUserFocus = FocusNode();
+  final _davPassFocus = FocusNode();
   bool _advancedSyncExpanded = false;
   bool _testingDav = false;
   final _syncSectionKey = GlobalKey();
@@ -62,6 +67,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   final _rulesSectionKey = GlobalKey();
   final _appearanceSectionKey = GlobalKey();
   final _resetSectionKey = GlobalKey();
+  final _windowsSectionKey = GlobalKey();
+  final _updatesSectionKey = GlobalKey();
   List<LocalBackupEntry> _autoBackups = const <LocalBackupEntry>[];
   bool _loadingAutoBackups = false;
   bool _autostartEnabled = false;
@@ -131,6 +138,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   @override
   void dispose() {
     _resetTimer?.cancel();
+    _davUrlFocus.dispose();
+    _davUserFocus.dispose();
+    _davPassFocus.dispose();
     _davUrlCtrl.dispose();
     _davUserCtrl.dispose();
     _davPassCtrl.dispose();
@@ -529,31 +539,144 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     pathCtrl.dispose();
   }
 
-  Future<void> _saveWebDavConfig({bool syncNow = true}) async {
+  String? _validateUrl(String url) {
+    final uri = Uri.tryParse(url.trim());
+    if (uri == null ||
+        !['https', 'http'].contains(uri.scheme) ||
+        uri.host.isEmpty ||
+        uri.host.contains('%20') ||
+        uri.userInfo.isNotEmpty ||
+        uri.port <= 0 ||
+        uri.port > 65535) {
+      return 'Введите адрес сервера с https:// или http://';
+    }
+    return null;
+  }
+
+  WebDavProviderPreset? get _davPreset {
+    final url = _davUrlCtrl.text.trim();
+    if (url.isEmpty) return null;
+    return WebDavProviderPreset.values
+            .where((p) => p.defaultUrl == url)
+            .firstOrNull ??
+        WebDavProviderPreset.custom;
+  }
+
+  void _chooseDavPreset(WebDavProviderPreset preset) {
+    if (_davPreset == WebDavProviderPreset.custom) {
+      _customDavUrl = _davUrlCtrl.text;
+    }
+    final custom = preset == WebDavProviderPreset.custom;
+    setState(
+      () => _davUrlCtrl.text = custom ? _customDavUrl : preset.defaultUrl,
+    );
+    if (custom) {
+      _davUrlFocus.requestFocus();
+    } else {
+      _davUserFocus.requestFocus();
+    }
+  }
+
+  Future<void> _toggleWebDav(bool enabled) async {
+    final prefs = ref.read(uiPrefsProvider);
+    if (enabled && _davServerExpanded) {
+      await _saveWebDavConfig();
+      return;
+    }
+    if (enabled &&
+        (!prefs.webDavConfig.isValid ||
+            _validateUrl(prefs.webDavUrl) != null)) {
+      setState(() => _davServerExpanded = true);
+      _davUrlFocus.requestFocus();
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      ref.read(uiPrefsProvider.notifier).setWebDavConfig(enabled: enabled);
+      await ref
+          .read(syncCoordinatorProvider)
+          .configureWebDav(enabled ? prefs.webDavConfig : null);
+    } catch (_) {
+      if (mounted) {
+        ref
+            .read(uiPrefsProvider.notifier)
+            .setWebDavConfig(enabled: prefs.webDavEnabled);
+        _showSnack('Не удалось изменить настройки синхронизации');
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  bool _validateConnection() {
+    setState(() => _validateDav = true);
+    final invalid = _validateUrl(_davUrlCtrl.text) != null
+        ? _davUrlFocus
+        : _davUserCtrl.text.trim().isEmpty
+        ? _davUserFocus
+        : _davPassCtrl.text.isEmpty
+        ? _davPassFocus
+        : null;
+    invalid?.requestFocus();
+    return invalid == null;
+  }
+
+  Future<void> _saveWebDavConfig() async {
+    if (_busy || !_validateConnection()) return;
     final url = _davUrlCtrl.text.trim();
     final user = _davUserCtrl.text.trim();
     final pass = _davPassCtrl.text;
     ref
         .read(uiPrefsProvider.notifier)
-        .setWebDavConfig(url: url, username: user, password: pass);
+        .setWebDavConfig(
+          enabled: true,
+          url: url,
+          username: user,
+          password: pass,
+        );
     final prefs = ref.read(uiPrefsProvider);
-    if (prefs.webDavEnabled && prefs.webDavConfig.isValid) {
-      setState(() => _busy = true);
-      try {
-        await ref
-            .read(syncCoordinatorProvider)
-            .configureWebDav(prefs.webDavConfig, syncImmediately: syncNow);
-        if (mounted) _showSnack('Параметры WebDAV сохранены');
-      } finally {
-        if (mounted) setState(() => _busy = false);
+    setState(() => _busy = true);
+    try {
+      await ref
+          .read(syncCoordinatorProvider)
+          .configureWebDav(prefs.webDavConfig, syncImmediately: true);
+      if (!mounted) return;
+      final status = ref.read(syncStatusProvider);
+      if (status.state == SyncConnectionState.error) {
+        _showSnack(status.errorMessage ?? 'Не удалось подключиться к WebDAV');
+      } else {
+        setState(() => _davServerExpanded = false);
+        _showSnack('Параметры WebDAV сохранены');
       }
-    } else {
-      _showSnack('Параметры WebDAV сохранены');
+    } catch (_) {
+      if (mounted) {
+        _showSnack('Не удалось подключиться. Проверьте настройки сервера.');
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _syncNow() async {
+    setState(() => _busy = true);
+    try {
+      await ref.read(syncCoordinatorProvider).syncNow();
+      if (!mounted) return;
+      final status = ref.read(syncStatusProvider);
+      _showSnack(
+        status.state == SyncConnectionState.error
+            ? (status.errorMessage ?? 'Ошибка синхронизации')
+            : 'Синхронизация завершена',
+      );
+    } catch (_) {
+      if (mounted) _showSnack('Не удалось синхронизировать данные');
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
   Future<void> _testWebDavConnection() async {
-    if (_testingDav) return;
+    if (_testingDav || !_validateConnection()) return;
     setState(() => _testingDav = true);
     try {
       final res = await WebDavClient(
@@ -569,6 +692,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       } else {
         _showSnack(res.message ?? 'Не удалось подключиться к WebDAV');
       }
+    } catch (_) {
+      if (mounted) _showSnack('Не удалось проверить подключение');
     } finally {
       if (mounted) setState(() => _testingDav = false);
     }
@@ -600,6 +725,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       _davCredsLoaded = true;
     }
     final updateState = ref.watch(updateControllerProvider);
+    final sections = {
+      _syncSectionKey: 'Синхронизация',
+      _backupSectionKey: 'Копии и импорт',
+      _rulesSectionKey: 'Правила задач и привычек',
+      _appearanceSectionKey: 'Оформление',
+      if (PlatformInfo.isWindows) _windowsSectionKey: 'Интеграция Windows',
+      _updatesSectionKey: 'Обновления',
+      _resetSectionKey: 'Сброс данных',
+    };
     final isDesktop =
         MediaQuery.sizeOf(context).width >= AppSpacing.desktopBreakpoint;
     final autoUrgentDays = settings?.autoUrgentDays ?? 2;
@@ -626,12 +760,36 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           children: <Widget>[
             ScreenHeader(
               title: 'Настройки',
-              subtitle: isDesktop
-                  ? 'WebDAV-синхронизация, бэкапы, логика и оформление'
-                  : 'Синхронизация, бэкапы и оформление',
+              trailing: AppPopupMenuButton<GlobalKey>(
+                tooltip: 'Разделы настроек',
+                onSelected: _scrollToSection,
+                itemBuilder: (_) => [
+                  for (final section in sections.entries)
+                    PopupMenuItem(
+                      value: section.key,
+                      child: Text(section.value),
+                    ),
+                ],
+                child: SizedBox(
+                  height: isDesktop ? 36 : 48,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (isDesktop)
+                        Text('Разделы', style: AppTypography.bodyDesktop(c)),
+                      const SizedBox(width: 8),
+                      SizedBox(
+                        width: isDesktop ? 24 : 48,
+                        child: const Icon(Icons.toc_rounded, size: 22),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
               onBack: () {
-                final back =
-                    ref.read(appShellActionsProvider).returnToLastMainBranch;
+                final back = ref
+                    .read(appShellActionsProvider)
+                    .returnToLastMainBranch;
                 if (back != null) {
                   back();
                 } else {
@@ -652,43 +810,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: <Widget>[
-                          Wrap(
-                            spacing: 6,
-                            runSpacing: 6,
-                            children: <Widget>[
-                              AppChoiceChip(
-                                label: 'Синхронизация',
-                                selected: false,
-                                onTap: () => _scrollToSection(_syncSectionKey),
-                              ),
-                              AppChoiceChip(
-                                label: 'Бэкап и импорт',
-                                selected: false,
-                                onTap: () =>
-                                    _scrollToSection(_backupSectionKey),
-                              ),
-                              AppChoiceChip(
-                                label: 'Правила',
-                                selected: false,
-                                onTap: () => _scrollToSection(_rulesSectionKey),
-                              ),
-                              AppChoiceChip(
-                                label: 'Оформление',
-                                selected: false,
-                                onTap: () =>
-                                    _scrollToSection(_appearanceSectionKey),
-                              ),
-                              AppChoiceChip(
-                                label: 'Сброс',
-                                selected: false,
-                                onTap: () => _scrollToSection(_resetSectionKey),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: AppSpacing.lg),
                           KeyedSubtree(
                             key: _syncSectionKey,
-                            child: _SettingsHeading('Синхронизация WebDAV'),
+                            child: _SettingsHeading('Синхронизация'),
                           ),
                           const SizedBox(height: 10),
                           AppSurface(
@@ -697,7 +821,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: <Widget>[
-                                Row(
+                                if (uiPrefs.webDavEnabled) Row(
                                   children: <Widget>[
                                     Container(
                                       width: 10,
@@ -718,7 +842,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                     ),
                                   ],
                                 ),
-                                const SizedBox(height: 8),
+                                if (uiPrefs.webDavEnabled) const SizedBox(height: 8),
                                 Row(
                                   children: <Widget>[
                                     Expanded(
@@ -727,47 +851,25 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                             CrossAxisAlignment.start,
                                         children: <Widget>[
                                           Text(
-                                            'Синхронизация WebDAV',
+                                            'Синхронизация через WebDAV',
                                             style: AppTypography.bodyDesktop(c),
                                           ),
                                           const SizedBox(height: 2),
                                           Text(
-                                            uiPrefs.webDavEnabled
-                                                ? 'Включена'
-                                                : 'Выключена · настройте сервер при необходимости',
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
+                                            uiPrefs.webDavEnabled ? 'Включена' : 'Данные хранятся на этом устройстве',
                                             style: AppTypography.meta(c),
                                           ),
                                         ],
                                       ),
                                     ),
-                                    Switch(
-                                      value: uiPrefs.webDavEnabled,
-                                      onChanged: (val) async {
-                                        ref
-                                            .read(uiPrefsProvider.notifier)
-                                            .setWebDavConfig(enabled: val);
-                                        if (val &&
-                                            !ref
-                                                .read(uiPrefsProvider)
-                                                .webDavConfig
-                                                .isValid) {
-                                          setState(
-                                            () => _davServerExpanded = true,
-                                          );
-                                          return;
-                                        }
-                                        await ref
-                                            .read(syncCoordinatorProvider)
-                                            .configureWebDav(
-                                              val
-                                                  ? ref
-                                                      .read(uiPrefsProvider)
-                                                      .webDavConfig
-                                                  : null,
-                                            );
-                                      },
+                                    Semantics(
+                                      label: 'Синхронизация через WebDAV',
+                                      child: Switch(
+                                        value: uiPrefs.webDavEnabled,
+                                        onChanged: _busy || _testingDav
+                                            ? null
+                                            : _toggleWebDav,
+                                      ),
                                     ),
                                   ],
                                 ),
@@ -776,52 +878,22 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                   spacing: 8,
                                   runSpacing: 8,
                                   children: <Widget>[
+                                    if (uiPrefs.webDavEnabled &&
+                                        uiPrefs.webDavConfig.isValid &&
+                                        !_davServerExpanded)
+                                      AppButton(
+                                        label: 'Синхронизировать сейчас',
+                                        variant: AppButtonVariant.primary,
+                                        size: AppButtonSize.sm,
+                                        onPressed: _busy || _testingDav ? null : _syncNow,
+                                      ),
                                     AppButton(
-                                      label: 'Синхронизировать сейчас',
-                                      variant: AppButtonVariant.primary,
-                                      size: AppButtonSize.sm,
-                                      onPressed: (_busy ||
-                                              !uiPrefs.webDavEnabled ||
-                                              !uiPrefs.webDavConfig.isValid)
-                                          ? null
-                                          : () async {
-                                              setState(() => _busy = true);
-                                              await ref
-                                                  .read(syncCoordinatorProvider)
-                                                  .syncNow();
-                                              if (mounted) {
-                                                setState(() => _busy = false);
-                                                final st = ref.read(
-                                                  syncStatusProvider,
-                                                );
-                                                _showSnack(
-                                                  st.state ==
-                                                          SyncConnectionState
-                                                              .error
-                                                      ? (st.errorMessage ??
-                                                          'Ошибка синхронизации')
-                                                      : 'WebDAV синхронизация выполнена',
-                                                );
-                                              }
-                                            },
-                                    ),
-                                    AppButton(
-                                      label: _testingDav
-                                          ? 'Проверка...'
-                                          : 'Проверить подключение',
-                                      size: AppButtonSize.sm,
-                                      onPressed: _testingDav
-                                          ? null
-                                          : _testWebDavConnection,
-                                    ),
-                                    AppButton(
-                                      label: (_davServerExpanded ||
-                                              (uiPrefs.webDavEnabled &&
-                                                  !uiPrefs
-                                                      .webDavConfig.isValid))
-                                          ? 'Скрыть сервер'
-                                          : 'Настроить провайдера',
-                                      variant: AppButtonVariant.ghost,
+                                      label: _davServerExpanded
+                                          ? 'Скрыть настройки'
+                                          : 'Настроить сервер',
+                                      icon: _davServerExpanded
+                                          ? Icons.expand_less
+                                          : Icons.expand_more,
                                       size: AppButtonSize.sm,
                                       onPressed: () => setState(
                                         () => _davServerExpanded =
@@ -830,7 +902,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                     ),
                                     AppButton(
                                       label: _advancedSyncExpanded
-                                          ? 'Скрыть доп.'
+                                          ? 'Скрыть сведения'
                                           : 'Дополнительно',
                                       variant: AppButtonVariant.ghost,
                                       size: AppButtonSize.sm,
@@ -880,10 +952,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                     ),
                                   ),
                                 ],
-                                if (_davServerExpanded ||
-                                    (uiPrefs.webDavEnabled &&
-                                        !uiPrefs
-                                            .webDavConfig.isValid)) ...<Widget>[
+                                if (_davServerExpanded) ...<Widget>[
                                   const SizedBox(height: 14),
                                   Divider(color: c.borderSubtle, height: 1),
                                   const SizedBox(height: 12),
@@ -892,68 +961,57 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                     style: AppTypography.meta(c),
                                   ),
                                   const SizedBox(height: 6),
-                                  Row(
+                                  Wrap(
+                                    spacing: 6,
+                                    runSpacing: 6,
                                     children: <Widget>[
-                                      for (final preset in WebDavProviderPreset
-                                          .values) ...<Widget>[
-                                        if (preset !=
-                                            WebDavProviderPreset.koofr)
-                                          const SizedBox(width: 6),
-                                        Expanded(
-                                          child: _SettingValueChip(
-                                            label: preset.label,
-                                            centered: true,
-                                            selected: preset
-                                                    .defaultUrl.isNotEmpty
-                                                ? _davUrlCtrl.text.trim() ==
-                                                    preset.defaultUrl
-                                                : (preset ==
-                                                        WebDavProviderPreset
-                                                            .custom &&
-                                                    _davUrlCtrl.text
-                                                        .trim()
-                                                        .isNotEmpty &&
-                                                    !WebDavProviderPreset.values
-                                                        .where(
-                                                          (p) => p != preset,
-                                                        )
-                                                        .any(
-                                                          (p) =>
-                                                              p.defaultUrl ==
-                                                              _davUrlCtrl.text
-                                                                  .trim(),
-                                                        )),
-                                            onTap: () => setState(() {
-                                              if (preset
-                                                  .defaultUrl.isNotEmpty) {
-                                                _davUrlCtrl.text =
-                                                    preset.defaultUrl;
-                                              }
-                                            }),
-                                          ),
+                                      for (final preset
+                                          in WebDavProviderPreset
+                                              .values) ...<Widget>[
+                                        _SettingValueChip(
+                                          label: preset.label,
+                                          selected: preset == _davPreset,
+                                          onTap: () => _chooseDavPreset(preset),
                                         ),
                                       ],
                                     ],
                                   ),
                                   const SizedBox(height: 12),
                                   Text(
-                                    'WebDAV URL',
+                                    'Адрес сервера',
                                     style: AppTypography.meta(c),
                                   ),
                                   const SizedBox(height: 4),
                                   AppInput(
                                     controller: _davUrlCtrl,
+                                    focusNode: _davUrlFocus,
+                                    keyboardType: TextInputType.url,
+                                    onChanged: (_) => setState(() {}),
+                                    textInputAction: TextInputAction.next,
+                                    errorText: _validateDav
+                                        ? _validateUrl(_davUrlCtrl.text)
+                                        : null,
                                     compact: true,
-                                    hintText: 'https://app.koofr.net/dav/Koofr',
+                                    hintText: 'https://example.com/webdav',
                                   ),
                                   const SizedBox(height: 10),
                                   Text(
-                                    'Логин / Email',
+                                    'Логин или почта',
                                     style: AppTypography.meta(c),
                                   ),
                                   const SizedBox(height: 4),
                                   AppInput(
                                     controller: _davUserCtrl,
+                                    focusNode: _davUserFocus,
+                                    textInputAction: TextInputAction.next,
+                                    onChanged: (_) {
+                                      if (_validateDav) setState(() {});
+                                    },
+                                    errorText:
+                                        _validateDav &&
+                                            _davUserCtrl.text.trim().isEmpty
+                                        ? 'Введите логин'
+                                        : null,
                                     compact: true,
                                     hintText: 'user@example.com',
                                   ),
@@ -965,23 +1023,44 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                   const SizedBox(height: 4),
                                   AppInput(
                                     controller: _davPassCtrl,
+                                    focusNode: _davPassFocus,
+                                    onChanged: (_) {
+                                      if (_validateDav) setState(() {});
+                                    },
+                                    errorText:
+                                        _validateDav &&
+                                            _davPassCtrl.text.isEmpty
+                                        ? 'Введите пароль'
+                                        : null,
                                     compact: true,
                                     obscureText: true,
-                                    hintText: 'Пароль или App Password',
+                                    hintText: 'Пароль',
                                   ),
                                   const SizedBox(height: 12),
-                                  AppButton(
-                                    label: 'Сохранить и подключить',
-                                    variant: AppButtonVariant.primary,
-                                    size: AppButtonSize.sm,
-                                    onPressed: _busy
-                                        ? null
-                                        : () {
-                                            ref
-                                                .read(uiPrefsProvider.notifier)
-                                                .setWebDavConfig(enabled: true);
-                                            _saveWebDavConfig(syncNow: true);
-                                          },
+                                  Wrap(
+                                    spacing: 8,
+                                    runSpacing: 8,
+                                    children: [
+                                      AppButton(
+                                        label: _busy
+                                            ? 'Подключение…'
+                                            : 'Сохранить и подключить',
+                                        variant: AppButtonVariant.primary,
+                                        size: AppButtonSize.sm,
+                                        onPressed: _busy || _testingDav
+                                            ? null
+                                            : _saveWebDavConfig,
+                                      ),
+                                      AppButton(
+                                        label: _testingDav
+                                            ? 'Проверка…'
+                                            : 'Проверить подключение',
+                                        size: AppButtonSize.sm,
+                                        onPressed: _busy || _testingDav
+                                            ? null
+                                            : _testWebDavConnection,
+                                      ),
+                                    ],
                                   ),
                                 ],
                               ],
@@ -1002,7 +1081,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: <Widget>[
                                 Text(
-                                  'Ежедневный автоматический бэкап хранит до 2 локальных копий на устройстве (по очереди). Можно экспортировать данные или импортировать JSON-копию.',
+                                  'При первом запуске за день создаётся копия. На устройстве хранятся две последние.',
                                   style: AppTypography.meta(c),
                                 ),
                                 const SizedBox(height: 12),
@@ -1086,13 +1165,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                       ),
                                     ),
                                   ],
-                                ] else if (!_loadingAutoBackups) ...<Widget>[
+                                ] else if (_loadingAutoBackups) ...<Widget>[
                                   const SizedBox(height: 10),
-                                  Text(
-                                    'Автокопия создаётся автоматически раз в сутки при запуске приложения.',
-                                    style: AppTypography.meta(c)
-                                        .copyWith(color: c.textMuted),
-                                  ),
+                                  const LinearProgressIndicator(),
                                 ],
                               ],
                             ),
@@ -1110,12 +1185,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: <Widget>[
                                 Text(
-                                  'Авто-срочность до дедлайна (дней)',
+                                  'Помечать задачи срочными до дедлайна за',
                                   style: AppTypography.bodyDesktop(c)
                                       .copyWith(fontWeight: FontWeight.w500),
                                 ),
                                 const SizedBox(height: 8),
-                                Row(
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 6,
                                   children: <Widget>[
                                     for (final d in <int>[
                                       1,
@@ -1124,11 +1201,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                       5,
                                       7,
                                     ]) ...<Widget>[
-                                      if (d != 1) const SizedBox(width: 6),
-                                      Expanded(
-                                        child: _SettingValueChip(
+                                        _SettingValueChip(
                                           label: '$d дн.',
-                                          centered: true,
                                           selected: autoUrgentDays == d,
                                           onTap: () => _updateSyncedSetting(
                                             <String, Object?>{
@@ -1136,18 +1210,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                             },
                                           ),
                                         ),
-                                      ),
                                     ],
                                   ],
                                 ),
                                 const SizedBox(height: 16),
                                 Text(
-                                  'Предупреждать о невыполненных привычках после',
+                                  'Выделять невыполненные привычки после',
                                   style: AppTypography.bodyDesktop(c)
                                       .copyWith(fontWeight: FontWeight.w500),
                                 ),
                                 const SizedBox(height: 8),
-                                Row(
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 6,
                                   children: <Widget>[
                                     for (final h in <int>[
                                       17,
@@ -1156,11 +1231,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                       20,
                                       21,
                                     ]) ...<Widget>[
-                                      if (h != 17) const SizedBox(width: 6),
-                                      Expanded(
-                                        child: _SettingValueChip(
+                                        _SettingValueChip(
                                           label: '$h:00',
-                                          centered: true,
                                           selected: habitAtRiskHour == h,
                                           onTap: () => _updateSyncedSetting(
                                             <String, Object?>{
@@ -1168,7 +1240,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                             },
                                           ),
                                         ),
-                                      ),
                                     ],
                                   ],
                                 ),
@@ -1183,7 +1254,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                             CrossAxisAlignment.start,
                                         children: <Widget>[
                                           Text(
-                                            'Напоминание о невыполненных привычках дня',
+                                            'Ежедневное напоминание',
                                             style: AppTypography.bodyDesktop(c)
                                                 .copyWith(
                                               fontWeight: FontWeight.w500,
@@ -1191,7 +1262,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                           ),
                                           const SizedBox(height: 2),
                                           Text(
-                                            'Ежедневная сводка по привычкам этого дня (недельные вроде «N раз в неделю» не учитываются).',
+                                            'Только о привычках на сегодня, без недельных целей.',
                                             style: AppTypography.meta(c),
                                           ),
                                         ],
@@ -1395,7 +1466,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                 LayoutBuilder(
                                   builder: (context, constraints) {
                                     final cols =
-                                        constraints.maxWidth >= 500 ? 3 : 1;
+                                        constraints.maxWidth >=
+                                            MediaQuery.textScalerOf(context)
+                                                .scale(540)
+                                        ? 3
+                                        : 1;
                                     return BalancedCardGrid(
                                       columns: cols,
                                       spacing: 8,
@@ -1427,7 +1502,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                 LayoutBuilder(
                                   builder: (context, constraints) {
                                     final cols =
-                                        constraints.maxWidth >= 500 ? 3 : 2;
+                                        (constraints.maxWidth /
+                                                MediaQuery.textScalerOf(context)
+                                                    .scale(154))
+                                            .floor()
+                                            .clamp(1, 3);
                                     return BalancedCardGrid(
                                       columns: cols,
                                       spacing: 8,
@@ -1611,7 +1690,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           ),
                           if (PlatformInfo.isWindows) ...<Widget>[
                             const SizedBox(height: AppSpacing.xl),
-                            const _SettingsHeading('Интеграция Windows'),
+                            KeyedSubtree(
+                              key: _windowsSectionKey,
+                              child: const _SettingsHeading(
+                                'Интеграция Windows',
+                              ),
+                            ),
                             const SizedBox(height: 10),
                             AppSurface(
                               level: AppSurfaceLevel.surface1,
@@ -1781,8 +1865,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             ),
                           ],
                           const SizedBox(height: 24),
-                          const _SettingsHeading(
-                            'ОБНОВЛЕНИЯ (GITHUB RELEASES)',
+                          KeyedSubtree(
+                            key: _updatesSectionKey,
+                            child: const _SettingsHeading(
+                              'ОБНОВЛЕНИЯ (GITHUB RELEASES)',
+                            ),
                           ),
                           const SizedBox(height: 10),
                           AppSurface(
@@ -2114,9 +2201,9 @@ class _SettingsHeading extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    return Text(
-      text,
-      style: AppTypography.meta(c).copyWith(color: c.textMuted),
+    return Semantics(
+      header: true,
+      child: Text(text, style: AppTypography.sectionTitle(c)),
     );
   }
 }
@@ -2125,13 +2212,11 @@ class _SettingValueChip extends StatelessWidget {
   final String label;
   final bool selected;
   final VoidCallback onTap;
-  final bool centered;
 
   const _SettingValueChip({
     required this.label,
     required this.selected,
     required this.onTap,
-    this.centered = false,
   });
 
   @override
@@ -2141,7 +2226,6 @@ class _SettingValueChip extends StatelessWidget {
       label: label,
       selected: selected,
       onTap: onTap,
-      centered: centered,
       activeBorderColor: c.borderStrong,
     );
   }
@@ -2166,60 +2250,63 @@ class _ThemeModeTile extends StatelessWidget {
       theme: preset,
     );
 
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: AppSpacing.anim(context),
-        height: 44,
-        padding: const EdgeInsets.symmetric(horizontal: 12),
-        decoration: BoxDecoration(
-          color: selected ? c.selectedSurface : c.controlSurface,
-          borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
-          border: Border.all(
-            color: selected ? c.borderStrong : c.borderSubtle,
-            width: 1,
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: InkWell(
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: AppSpacing.anim(context),
+          constraints: const BoxConstraints(minHeight: 48),
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          decoration: BoxDecoration(
+            color: selected ? c.selectedSurface : c.controlSurface,
+            borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
+            border: Border.all(
+              color: selected ? c.borderStrong : c.borderSubtle,
+              width: 1,
+            ),
           ),
-        ),
-        child: Row(
-          children: <Widget>[
-            Container(
-              width: 22,
-              height: 16,
-              decoration: BoxDecoration(
-                color: preview.bgCanvas,
-                borderRadius: BorderRadius.circular(4),
-                border: Border.all(color: preview.borderStrong, width: 1),
-              ),
-              child: Row(
-                children: <Widget>[
-                  Container(
-                    width: 7,
-                    decoration: BoxDecoration(
-                      color: preview.bgSurface1,
-                      borderRadius: const BorderRadius.horizontal(
-                        left: Radius.circular(3),
+          child: Row(
+            children: <Widget>[
+              Container(
+                width: 22,
+                height: 16,
+                decoration: BoxDecoration(
+                  color: preview.bgCanvas,
+                  borderRadius: BorderRadius.circular(4),
+                  border: Border.all(color: preview.borderStrong, width: 1),
+                ),
+                child: Row(
+                  children: <Widget>[
+                    Container(
+                      width: 7,
+                      decoration: BoxDecoration(
+                        color: preview.bgSurface1,
+                        borderRadius: const BorderRadius.horizontal(
+                          left: Radius.circular(3),
+                        ),
                       ),
                     ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                preset.label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: AppTypography.bodyDesktop(c).copyWith(
-                  fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-                  color: selected ? c.textPrimary : c.textSecondary,
+                  ],
                 ),
               ),
-            ),
-            if (selected)
-              Icon(Icons.check_rounded, size: 15, color: c.textPrimary),
-          ],
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  preset.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTypography.bodyDesktop(c).copyWith(
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                    color: selected ? c.textPrimary : c.textSecondary,
+                  ),
+                ),
+              ),
+              if (selected)
+                Icon(Icons.check_rounded, size: 15, color: c.textPrimary),
+            ],
+          ),
         ),
       ),
     );
@@ -2251,62 +2338,65 @@ class _AccentPresetChipState extends State<_AccentPresetChip> {
         ? const Color(0xFF22242A)
         : widget.preset.color;
 
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: AppSpacing.anim(context),
-          curve: AppSpacing.animCurve,
-          height: 42,
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          decoration: BoxDecoration(
-            color: widget.selected
-                ? (c.isLight
-                    ? Color.alphaBlend(
-                        (widget.preset == AccentPreset.monochrome
-                                ? const Color(0xFF64748B)
-                                : swatchColor)
-                            .withValues(alpha: 0.09),
-                        c.bgCanvas,
-                      )
-                    : swatchColor.withValues(alpha: 0.14))
-                : (_hovered ? c.hoverFill : c.controlSurface),
-            borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
-            border: Border.all(
+    return Semantics(
+      button: true,
+      selected: widget.selected,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: InkWell(
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: AppSpacing.anim(context),
+            curve: AppSpacing.animCurve,
+            constraints: const BoxConstraints(minHeight: 48),
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            decoration: BoxDecoration(
               color: widget.selected
-                  ? swatchColor.withValues(alpha: 0.8)
-                  : (_hovered ? c.borderStrong : c.borderSubtle),
-              width: 1,
-            ),
-          ),
-          child: Row(
-            children: <Widget>[
-              Container(
-                width: 12,
-                height: 12,
-                decoration: BoxDecoration(
-                  color: swatchColor,
-                  shape: BoxShape.circle,
-                ),
+                  ? (c.isLight
+                        ? Color.alphaBlend(
+                            (widget.preset == AccentPreset.monochrome
+                                    ? const Color(0xFF64748B)
+                                    : swatchColor)
+                                .withValues(alpha: 0.09),
+                            c.bgCanvas,
+                          )
+                        : swatchColor.withValues(alpha: 0.14))
+                  : (_hovered ? c.hoverFill : c.controlSurface),
+              borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
+              border: Border.all(
+                color: widget.selected
+                    ? swatchColor.withValues(alpha: 0.8)
+                    : (_hovered ? c.borderStrong : c.borderSubtle),
+                width: 1,
               ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  widget.preset.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppTypography.meta(c).copyWith(
-                    color: widget.selected ? c.textPrimary : c.textSecondary,
+            ),
+            child: Row(
+              children: <Widget>[
+                Container(
+                  width: 12,
+                  height: 12,
+                  decoration: BoxDecoration(
+                    color: swatchColor,
+                    shape: BoxShape.circle,
                   ),
                 ),
-              ),
-              if (widget.selected)
-                Icon(Icons.check_rounded, size: 14, color: swatchColor),
-            ],
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    widget.preset.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTypography.meta(c).copyWith(
+                      color: widget.selected ? c.textPrimary : c.textSecondary,
+                    ),
+                  ),
+                ),
+                if (widget.selected)
+                  Icon(Icons.check_rounded, size: 14, color: swatchColor),
+              ],
+            ),
           ),
         ),
       ),

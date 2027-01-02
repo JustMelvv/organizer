@@ -63,7 +63,6 @@ class _AppShellState extends ConsumerState<AppShell> {
   final GlobalKey<ScaffoldState> _mobileScaffoldKey = GlobalKey<ScaffoldState>(
     debugLabel: 'MobileAppScaffold',
   );
-  double? _mobileSwipeDelta;
   late final AppShellActions _actions;
 
   @override
@@ -368,18 +367,6 @@ class _AppShellState extends ConsumerState<AppShell> {
     } else {
       final isSubPage = currentIndex == DesktopSidebar.settingsBranchIndex ||
           currentIndex == DesktopSidebar.archiveBranchIndex;
-      final viewMode = ref.watch(taskViewModeProvider);
-      final dynamicsActive = ref.watch(isDynamicsActiveProvider);
-      final showQuickCaptureFab = !isSubPage &&
-          !_mobileDrawerOpen &&
-          fullWindowTaskId == null &&
-          !dynamicsActive &&
-          currentIndex == DesktopSidebar.tasksBranchIndex &&
-          viewMode == TaskViewMode.calendar;
-      final isHorizontalTaskBoard =
-          currentIndex == DesktopSidebar.tasksBranchIndex &&
-              (viewMode == TaskViewMode.kanban ||
-                  viewMode == TaskViewMode.calendar);
 
       shellBody = PopScope(
         canPop: !isSubPage && !_mobileDrawerOpen && fullWindowTaskId == null,
@@ -416,67 +403,7 @@ class _AppShellState extends ConsumerState<AppShell> {
             onOpenCommandPalette: _openCommandPalette,
             onOpenQuickCapture: _openQuickCapture,
           ),
-          body: GestureDetector(
-            behavior: HitTestBehavior.translucent,
-            onHorizontalDragStart:
-                isHorizontalTaskBoard ? null : (_) => _mobileSwipeDelta = 0.0,
-            onHorizontalDragUpdate: isHorizontalTaskBoard
-                ? null
-                : (details) {
-                    if (_mobileSwipeDelta == null) return;
-                    _mobileSwipeDelta = _mobileSwipeDelta! + details.delta.dx;
-                    if (_mobileSwipeDelta! > 56.0) {
-                      _mobileSwipeDelta = null;
-                      _mobileScaffoldKey.currentState?.openDrawer();
-                    } else if (_mobileSwipeDelta! < -24.0) {
-                      _mobileSwipeDelta = null;
-                    }
-                  },
-            onHorizontalDragEnd: isHorizontalTaskBoard
-                ? null
-                : (details) {
-                    if (_mobileSwipeDelta != null &&
-                        (details.primaryVelocity ?? 0) > 380) {
-                      _mobileScaffoldKey.currentState?.openDrawer();
-                    }
-                    _mobileSwipeDelta = null;
-                  },
-            onHorizontalDragCancel: () => _mobileSwipeDelta = null,
-            child: contentArea,
-          ),
-          floatingActionButton: !showQuickCaptureFab
-              ? null
-              : Semantics(
-                  button: true,
-                  label: 'Новая задача',
-                  child: Tooltip(
-                    message: 'Новая задача',
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () {
-                        HapticFeedback.lightImpact();
-                        _openQuickCapture();
-                      },
-                      child: Container(
-                        width: 56,
-                        height: 56,
-                        decoration: BoxDecoration(
-                          color: c.bgSurface2,
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(
-                            color: c.accentPrimary.withValues(alpha: 0.65),
-                            width: 1,
-                          ),
-                        ),
-                        child: Icon(
-                          Icons.add_rounded,
-                          size: 24,
-                          color: c.accentPrimary,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
+          body: contentArea,
           bottomNavigationBar: isSubPage
               ? null
               : MobileBottomNav(
@@ -562,7 +489,8 @@ class _UpdateBanner extends StatelessWidget {
                 onPressed: onUpdate,
               ),
               const SizedBox(width: 4),
-              IconButton(
+               IconButton(
+                tooltip: 'Скрыть уведомление об обновлении',
                 onPressed: onDismiss,
                 icon: Icon(Icons.close_rounded, size: 16, color: c.textMuted),
                 padding: EdgeInsets.zero,

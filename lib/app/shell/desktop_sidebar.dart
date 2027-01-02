@@ -131,7 +131,7 @@ class DesktopSidebar extends ConsumerWidget {
             child: ListView(
               padding: EdgeInsets.symmetric(horizontal: collapsed ? 8 : 10),
               children: <Widget>[
-                for (final module in AppModuleRegistry.coreModules) ...<Widget>[
+                for (final module in AppModuleRegistry.allModules) ...<Widget>[
                   _SidebarNavItem(
                     icon: module.icon,
                     activeIcon: module.activeIcon,
@@ -147,7 +147,10 @@ class DesktopSidebar extends ConsumerWidget {
                   const SizedBox(height: 2),
                 ],
                 if (!collapsed) ...<Widget>[
-                  const SizedBox(height: 14),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    child: Divider(color: c.borderSubtle, height: 1),
+                  ),
                   Padding(
                     padding: const EdgeInsets.only(left: 10, right: 2),
                     child: Row(
@@ -158,7 +161,7 @@ class DesktopSidebar extends ConsumerWidget {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: AppTypography.meta(c).copyWith(
-                              fontSize: 11.5,
+                              fontSize: 13,
                               fontWeight: FontWeight.w500,
                               color: c.textMuted,
                             ),
@@ -768,24 +771,6 @@ class DesktopSidebar extends ConsumerWidget {
                         );
                       },
                     ),
-                ],
-                if (AppModuleRegistry.extensionModules.isNotEmpty) ...<Widget>[
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                    child: Divider(color: c.borderSubtle, height: 1),
-                  ),
-                  for (final module
-                      in AppModuleRegistry.extensionModules) ...<Widget>[
-                    _SidebarNavItem(
-                      icon: module.icon,
-                      activeIcon: module.activeIcon,
-                      label: module.label,
-                      selected: currentBranchIndex == module.branchIndex,
-                      collapsed: collapsed,
-                      onTap: () => onSelectBranch(module.branchIndex),
-                    ),
-                    const SizedBox(height: 2),
-                  ],
                 ],
               ],
             ),
