@@ -285,9 +285,11 @@ class _AppShellState extends ConsumerState<AppShell> {
     final currentIndex = widget.navigationShell.currentIndex;
     final updateState = ref.watch(updateControllerProvider);
     final fullWindowTaskId = ref.watch(fullWindowTaskIdProvider);
+    final inspectorPanelWidth =
+        ref.watch(uiPrefsProvider.select((p) => p.inspectorPanelWidth));
     final isCompactDesktop = width <
         AppSpacing.sidebarWidth +
-            AppSpacing.detailPanelWidth +
+            inspectorPanelWidth +
             AppSpacing.minContentWidthWithInspector;
     final effectiveSidebarCollapsed = _sidebarCollapsed ||
         width < AppSpacing.desktopBreakpoint ||

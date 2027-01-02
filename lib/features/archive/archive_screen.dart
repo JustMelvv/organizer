@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/shell/app_shell.dart';
+import '../../app/shell/resizable_inspector_panel.dart';
 import '../../app/theme/app_colors.dart';
 import '../../app/theme/app_spacing.dart';
 import '../../app/theme/app_typography.dart';
@@ -368,21 +369,27 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
       color: c.bgCanvas,
       child: SafeArea(
         bottom: false,
-        child: Row(
-          children: <Widget>[
-            Expanded(child: mainColumn),
-            if (_tabIndex == 0 &&
-                isDesktop &&
-                _selectedTaskId != null &&
-                allTasks.any((t) => t.id == _selectedTaskId))
-              SizedBox(
-                width: AppSpacing.detailPanelWidth,
-                child: TaskDetailPanel(
-                  taskId: _selectedTaskId!,
-                  onClose: () => setState(() => _selectedTaskId = null),
-                ),
-              ),
-          ],
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final showSideInspector = isDesktop &&
+                AppSpacing.canShowSideInspector(constraints.maxWidth);
+            return Row(
+              children: <Widget>[
+                Expanded(child: mainColumn),
+                if (_tabIndex == 0 &&
+                    showSideInspector &&
+                    _selectedTaskId != null &&
+                    allTasks.any((t) => t.id == _selectedTaskId))
+                  ResizableInspectorPanel(
+                    availableWidth: constraints.maxWidth,
+                    child: TaskDetailPanel(
+                      taskId: _selectedTaskId!,
+                      onClose: () => setState(() => _selectedTaskId = null),
+                    ),
+                  ),
+              ],
+            );
+          },
         ),
       ),
     );

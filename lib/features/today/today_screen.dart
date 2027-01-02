@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/shell/quick_capture_dialog.dart';
+import '../../app/shell/resizable_inspector_panel.dart';
 import '../../app/theme/app_colors.dart';
 import '../../app/theme/app_spacing.dart';
 import '../../app/theme/app_typography.dart';
@@ -528,8 +529,8 @@ class _TodayScreenState extends ConsumerState<TodayScreen> {
                     selectedTaskId != null &&
                     (tasksAsync.isLoading ||
                         allTasks.any((t) => t.id == selectedTaskId)))
-                  SizedBox(
-                    width: AppSpacing.detailPanelWidth,
+                  ResizableInspectorPanel(
+                    availableWidth: constraints.maxWidth,
                     child: TaskDetailPanel(
                       taskId: selectedTaskId,
                       onClose: () => ref
